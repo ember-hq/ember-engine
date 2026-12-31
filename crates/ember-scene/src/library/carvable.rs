@@ -35,10 +35,6 @@ pub struct SpriteSplit {
     pub pieces: Vec<NodeId>,
 }
 
-/// The pictures of a `CarvableSprite`: texture, normal map, carved mask and
-/// core mask, each a path in the project or empty.
-pub type Paths = [String; 5];
-
 /// A node that gives a physics body convex shapes (v0.5 C1): the
 /// pieces in the node's own space, in metres, and a number that changes
 /// whenever they do. A rigid body reads it after each frame's cuts and
@@ -146,8 +142,11 @@ pub struct CarvableSprite {
     // --- Runtime state (not saved) ---
     /// The picture as loaded, with what cuts laid bare painted in.
     source: Option<Image>,
-    /// What is inside it (`inner_texture`).
+    /// What is inside it (`inner_texture`), and the path it was read from.
     inner: Option<Image>,
+    inner_loaded: String,
+    /// The path the core mask was read from.
+    core_loaded: String,
     /// The picture now: `source` with cut pixels made clear.
     image: Option<Image>,
     normal_source: Option<Image>,
@@ -173,7 +172,7 @@ pub struct CarvableSprite {
     version: u64,
     /// The paths the images came from; a picture the game gave
     /// (`set_image`) has none and stays.
-    loaded: Paths,
+    loaded: (String, String, String),
     set_by_game: bool,
     /// Pieces split off so far (their names count up).
     split_count: u32,
@@ -204,11 +203,13 @@ impl Default for CarvableSprite {
             z: 0.0,
             source: None,
             inner: None,
+            inner_loaded: String::new(),
             image: None,
             normal_source: None,
             normal_image: None,
             mask: Mask::new(0, 0),
             core: None,
+            core_loaded: String::new(),
             solid: Mask::new(0, 0),
             texture_id: None,
             normal_id: None,
@@ -255,11 +256,13 @@ impl Clone for CarvableSprite {
             z: self.z,
             source: self.source.clone(),
             inner: self.inner.clone(),
+            inner_loaded: self.inner_loaded.clone(),
             image: self.image.clone(),
             normal_source: self.normal_source.clone(),
             normal_image: self.normal_image.clone(),
             mask: self.mask.clone(),
             core: self.core.clone(),
+            core_loaded: self.core_loaded.clone(),
             solid: self.solid.clone(),
             texture_id: None,
             normal_id: None,
@@ -335,7 +338,9 @@ impl CarvableSprite {
     pub fn set_image(&mut self, image: Image) {
         self.set_by_game = true;
         self.core = None;
+        self.core_loaded = self.core_mask.clone();
         self.inner = None;
+        self.inner_loaded = self.inner_texture.clone();
         self.start(image, None);
     }
 
@@ -674,15 +679,103 @@ impl CarvableSprite {
     /// The paths (texture, normal map, carved mask, core mask, inner texture) when they changed
     /// since they were last loaded: what [`load_images`](Self::load_images)
     /// wants. `None`: the pictures are current.
-    pub fn paths_to_load(&self) -> Option<Paths> {
-        let paths = [
+    pub fn paths_to_load(&self) -> Option<(String, String, String)> {
+        let paths = (
             self.texture.clone(),
             self.normal_map.clone(),
             self.carved_mask.clone(),
-            self.core_mask.clone(),
-            self.inner_texture.clone(),
-        ];
+        );
         (self.loaded != paths && !(self.set_by_game && self.texture.is_empty())).then_some(paths)
+    }
+
+    /// The `inner_texture` still to be read: what
+    /// [`set_inner_image`](Self::set_inner_image) wants, after the other
+    /// pictures. `None`: it is current.
+    pub fn inner_to_load(&self) -> Option<String> {
+        (self.inner_loaded != self.inner_texture).then(|| self.inner_texture.clone())
+    }
+
+    /// Take the picture of what is inside, read from `path`. One that is not
+    /// the size of the texture is ignored, and said.
+    pub fn set_inner_image(&mut self, path: String, inner: Option<Image>) {
+        self.inner_loaded = path;
+        self.inner = inner.filter(|i| {
+            let size = self.source.as_ref().map(|s| (s.width(), s.height()));
+            let fits = size == Some((i.width(), i.height()));
+            if !fits {
+                ember_core::log_warn!(
+                    "⚠️  {}: the inner texture is not the size of the texture; ignored",
+                    self.name
+                );
+            }
+            fits
+        });
+    }
+
+    /// The `core_mask` still to be read: what
+    /// [`set_core_image`](Self::set_core_image) wants, after the other
+    /// pictures. `None`: it is current.
+    pub fn core_to_load(&self) -> Option<String> {
+        (self.core_loaded != self.core_mask).then(|| self.core_mask.clone())
+    }
+
+    /// Take the picture of what carries weight, read from `path`. One that is
+    /// not the size of the texture is ignored, and said.
+    pub fn set_core_image(&mut self, path: String, core: Option<Image>) {
+        self.core_loaded = path;
+        let size = self.source.as_ref().map(|s| (s.width(), s.height()));
+        let core = core.filter(|i| {
+            let fits = size == Some((i.width(), i.height()));
+            if !fits {
+                ember_core::log_warn!(
+                    "⚠️  {}: the core mask is not the size of the texture; ignored",
+                    self.name
+                );
+            }
+            fits
+        });
+        let threshold = self.threshold();
+        self.core =
+            core.and_then(|c| Mask::from_alpha(c.width(), c.height(), c.as_bytes(), threshold));
+        self.reshape = true;
+    }
+
+    fn load_core(&mut self, ctx: &mut NodeContext) {
+        // Waits for the texture, whose size it has to match.
+        if self.paths_to_load().is_some() {
+            return;
+        }
+        let Some(path) = self.core_to_load() else {
+            return;
+        };
+        let Some(assets) = ctx.assets() else {
+            return;
+        };
+        let (core, _, _) = read_images(
+            assets,
+            &self.name,
+            &(path.clone(), String::new(), String::new()),
+        );
+        self.set_core_image(path, core);
+    }
+
+    fn load_inner(&mut self, ctx: &mut NodeContext) {
+        // Waits for the texture, whose size it has to match.
+        if self.paths_to_load().is_some() {
+            return;
+        }
+        let Some(path) = self.inner_to_load() else {
+            return;
+        };
+        let Some(assets) = ctx.assets() else {
+            return;
+        };
+        let (inner, _, _) = read_images(
+            assets,
+            &self.name,
+            &(path.clone(), String::new(), String::new()),
+        );
+        self.set_inner_image(path, inner);
     }
 
     /// Load what the paths name, when they changed.
@@ -702,8 +795,8 @@ impl CarvableSprite {
     /// frame can count and cut them before its first `process` (v0.5 P1).
     pub fn load_images(
         &mut self,
-        paths: Paths,
-        [image, normal, cut, core, inner]: [Option<Image>; 5],
+        paths: (String, String, String),
+        (image, normal, cut): (Option<Image>, Option<Image>, Option<Image>),
     ) {
         let fits = |i: &Option<Image>, what: &str| match (i, &image) {
             (Some(i), Some(m)) if (i.width(), i.height()) != (m.width(), m.height()) => {
@@ -721,13 +814,13 @@ impl CarvableSprite {
         };
         let normal = fits(&normal, "normal map").then_some(normal).flatten();
         let cut = fits(&cut, "carved mask").then_some(cut).flatten();
-        let core = fits(&core, "core mask").then_some(core).flatten();
-        self.inner = fits(&inner, "inner texture").then_some(inner).flatten();
-        let threshold = self.threshold();
-        self.core =
-            core.and_then(|c| Mask::from_alpha(c.width(), c.height(), c.as_bytes(), threshold));
         self.loaded = paths;
         self.set_by_game = false;
+        // Read again, against the new texture's size.
+        self.core = None;
+        self.core_loaded.clear();
+        self.inner = None;
+        self.inner_loaded.clear();
         self.normal_source = normal;
         self.normal_image = None;
         match image {
@@ -851,6 +944,8 @@ impl CarvableSprite {
                 core_mask: self.core_mask.clone(),
                 inner_texture: self.inner_texture.clone(),
                 inner_depth: self.inner_depth,
+                inner_loaded: self.inner_loaded.clone(),
+                core_loaded: self.core_loaded.clone(),
                 loaded: self.loaded.clone(),
                 transform: Transform2D {
                     position: place.transform_point2(centre),
@@ -898,6 +993,8 @@ impl CarvableSprite {
     /// signals.
     fn update(&mut self, ctx: &mut NodeContext) {
         self.load(ctx);
+        self.load_core(ctx);
+        self.load_inner(ctx);
         let mut pieces = Vec::new();
         if self.reshape && self.removed > 0 {
             pieces = self.split(ctx);
@@ -923,14 +1020,14 @@ impl CarvableSprite {
     }
 }
 
-/// The pictures `paths` (texture, normal map, carved mask, core mask, inner texture) name, read
+/// The pictures `paths` (texture, normal map, carved mask) name, read
 /// from `assets`; an empty path or a file that cannot be read is `None`
 /// (said once, under `name`).
 pub fn read_images(
     assets: &ember_assets::AssetServer,
     name: &str,
-    paths: &Paths,
-) -> [Option<Image>; 5] {
+    paths: &(String, String, String),
+) -> (Option<Image>, Option<Image>, Option<Image>) {
     let read = |path: &str| -> Option<Image> {
         if path.is_empty() {
             return None;
@@ -943,7 +1040,7 @@ pub fn read_images(
             }
         }
     };
-    paths.each_ref().map(|path| read(path))
+    (read(&paths.0), read(&paths.1), read(&paths.2))
 }
 
 impl ConvexShapeSource for CarvableSprite {

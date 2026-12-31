@@ -295,6 +295,7 @@ impl PlaySession {
             scene_changes: 0,
             serial: NEXT_SESSION.fetch_add(1, Ordering::Relaxed),
         };
+        play.tree.set_action_map(play.base_actions.clone());
         play.sync_scene_actions();
         // Sets found next to the scene, for maps the project's paths
         // missed, before `ready` loads their atlas.
@@ -596,6 +597,7 @@ impl PlaySession {
         };
         // The same map goes on as it is, its held keys with it.
         if self.actions.as_ref().map(ActionResolver::map) != map.as_ref() {
+            self.tree.set_action_map(map.clone());
             self.actions = map.map(ActionResolver::new);
         }
     }

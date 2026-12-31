@@ -29,6 +29,12 @@ pub trait AudioServer {
     fn set_volume(&mut self, sound: SoundId, volume: f32);
 
     fn stop(&mut self, sound: SoundId);
+
+    /// Whether `sound` still plays: not stopped, and not past its end (a
+    /// looped sound has none). A backend that cannot tell says `false`.
+    fn is_playing(&self, _sound: SoundId) -> bool {
+        false
+    }
     fn stop_all(&mut self);
 
     /// Master volume, 0..1, of everything: what is playing follows it.

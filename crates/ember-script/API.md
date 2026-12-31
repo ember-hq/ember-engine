@@ -83,6 +83,8 @@ The game's actions (`actions.ron`) and the pointer.
 | `input.stick(side) → vector` | The `"left"` or `"right"` stick, each part -1 to 1, `y` down like the screen, with no dead zone. With several pads, the one pushed furthest. |
 | `input.trigger(side) → number` | How far the `"left"` or `"right"` trigger is pulled, 0 to 1. |
 | `input.gamepads() → {string}` | The names of the pads plugged in, oldest first; empty without one. Every pad drives the same actions. In a browser a pad shows once one of its buttons is pressed. |
+| `input.last_device() → string` | What the player used last: `"keyboard"` (the mouse's buttons too), `"gamepad"` or `"touch"`. For button prompts. |
+| `input.bindings(action) → {keys, gamepad, mouse}?` | What triggers an action, as lists of names (`keys` as `key_down` takes them). `nil` for an action the game does not have. |
 
 ## `tree`
 
@@ -101,6 +103,9 @@ The scene tree: finding, spawning, scenes, pause.
 | `tree.is_paused() → bool` | Whether the tree is paused. |
 | `tree.set_time_scale(scale)` | Multiplies every `dt` and the clock: 0.5 is slow motion. Negative is 0. |
 | `tree.time_scale() → number` | The time scale (1 by default). |
+| `tree.after(seconds, fn)` | Runs `fn` once, after that much game time, as this node's script. It waits while the node is paused, and is dropped with it. |
+| `tree.keep(node)` | Takes the node out of the scene, with its children, so it outlives `tree.change_scene` and runs before the scene. From the end of the pass. Its place is then in the world's, not its old parent's. An error for the scene's root, or a second kept node of one name. |
+| `tree.kept(name) → node?` | The kept node of that name, in any scene; `nil` if there is none. |
 | `tree.view_size() → vector` | The size of the screen in screen units, the ones of `input.pointer()` and of a `CanvasLayer`: what a HUD needs to stay at the bottom of a taller window. |
 | `tree.set_shadows(on)` | Turns every light's shadows off (`false`) or back on, through scene changes: for a game's settings or a slow machine. A `Light2D` casts them only if its own `shadows` are on. |
 | `tree.shadows() → bool` | Whether lights may cast shadows (`true` unless turned off). |
@@ -111,7 +116,8 @@ Sounds.
 
 | Call | |
 |---|---|
-| `audio.play(clip, volume?, pitch?)` | Plays a sound file once; `pitch` is how fast and high (1 is normal). Clips load on first use and stay loaded. |
+| `audio.play(clip, volume?, pitch?) → sound` | Plays a sound file once and gives back that sound: `sound:stop()`, `sound:set_volume(v)` (0 to 1), `sound:is_playing()`. `pitch` is how fast and high (1 is normal). Clips load on first use and stay loaded. |
+| `audio.is_ready(clip) → bool` | Loads the clip and says whether it can play now. The web decodes in the background, and a `play` before that is skipped. |
 | `audio.set_master_volume(volume)` | The volume of every sound and music, 0 to 1. |
 | `audio.master_volume() → number` | The volume of every sound and music (1 by default). |
 
@@ -269,6 +275,13 @@ node. The engine warns about it once; rename the export (`deck_width`).
 |---|---|
 | `h:get_node(path) → node?` | A node by path from `h` (`"Gun"`, `"../Hud/Score"`), or `nil`. |
 | `h:call(method, …) → value` | Runs another scripted node's function with the arguments; its first result. |
+| `h:reparent(parent)` | Moves the node under `parent` and leaves it where it is on screen. `add_child` keeps its own `position` instead. |
+| `h:duplicate() → node` | A copy of the node and its children, as new nodes with the same properties: their scripts start afresh. Put it in with `add_child`. A node cannot copy itself from its own callback. |
+| `h:to_local(point) → vec2` | A world point as seen from the node. |
+| `h:to_global(point) → vec2` | A point of the node's own space in the world. |
+| `h:global_rotation() → number` | How far the node is turned in the world, in radians. |
+| `h:disconnect(source, signal, method) → bool` | Takes back a `connect` of `h`'s function `method` to `source`'s `signal`, one from the scene file too. `false` if there was none. |
+| `h:has_property(name) → bool` | Whether the node has the property `name`, or its script exports it. |
 | `h:emit(signal, …)` | Emits a signal the script declares in `signals = { … }`. |
 | `h:connect(source, signal, method)` | Calls `h`'s function `method` when `source` (a node or a path from `h`) emits `signal`. |
 | `h:free()` | Removes the node and its children at the end of the pass. |
@@ -393,6 +406,7 @@ On a node of that class only. A script's own field or function of the same name 
 | Camera2D | `camera:zoom_to(factor, seconds?, ease?)` | Glides `zoom` to `factor` over `seconds` (0.5 by default; 0 at once), along an ease named as a `Tween`'s (`"QuadInOut"` by default). With `whole_zoom` on, the view steps through whole zooms, so pixels stay sharp. |
 | Camera2D | `camera:frame(targets, margin?, seconds?)` | Keeps every target (a `vec2` or a node, followed as it moves) in view: moves to their middle and zooms out as far as they need, with `margin` canvas pixels of room (16), never in past `zoom`; blends there over `seconds` (0.5). For a falling tree: `{stump, top}`. |
 | Camera2D | `camera:release(seconds?)` | Stops framing: back to the camera's own view over `seconds` (0.5). |
+| Camera2D | `camera:shown_center() → vec2?` | The world point in the middle of the view: following, `offset`, a `frame`, the limits and `nudge` included, a shake left out. `nil` before the camera has run. |
 | Camera2D | `camera:shown_zoom() → number` | The zoom the view shows this frame: `zoom`, or what a `frame` pulled it back to, made whole with `whole_zoom`. The camera's `nudge` and `camera:shake` move the view after its limits; `offset` stays inside them. |
 | Decals2D | `decals:stamp(texture?, position, rotation?, scale?)` | Leaves a mark: the picture at `texture` (a path; `nil` or `""`, the layer's own) centred on a world point, turned `rotation` radians, `scale` times its size (a number or a `vec2`; 1 by default, a negative axis mirrors it). Past `max_stamps` the oldest goes. An error past 64 different pictures. |
 | Decals2D | `decals:clear()` | Forgets every mark. |

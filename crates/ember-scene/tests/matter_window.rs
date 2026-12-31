@@ -173,7 +173,7 @@ impl Play {
         }
         let mut wood = CarvableSprite::new("a.png");
         let paths = wood.paths_to_load().unwrap();
-        wood.load_images(paths, [Some(picture), None, None, None, None]);
+        wood.load_images(paths, (Some(picture), None, None));
         let mut body = StaticBody2D::new().at(Vec2::new(x, Self::surface(x) - 200.0));
         body.collision_layer = 2;
         let body = self.tree.insert(body);

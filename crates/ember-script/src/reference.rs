@@ -414,6 +414,24 @@ pub const ENTRIES: &[Entry] = &[
     ),
     table(
         "tree",
+        "after",
+        "tree.after(seconds, fn)",
+        "Runs `fn` once, after that much game time, as this node's script. It waits while the node is paused, and is dropped with it.",
+    ),
+    table(
+        "tree",
+        "keep",
+        "tree.keep(node)",
+        "Takes the node out of the scene, with its children, so it outlives `tree.change_scene` and runs before the scene. From the end of the pass. Its place is then in the world's, not its old parent's. An error for the scene's root, or a second kept node of one name.",
+    ),
+    table(
+        "tree",
+        "kept",
+        "tree.kept(name) → node?",
+        "The kept node of that name, in any scene; `nil` if there is none.",
+    ),
+    table(
+        "tree",
         "view_size",
         "tree.view_size() → vector",
         "The size of the screen in screen units, the ones of `input.pointer()` and of a `CanvasLayer`: what a HUD needs to stay at the bottom of a taller window.",
@@ -433,8 +451,26 @@ pub const ENTRIES: &[Entry] = &[
     table(
         "audio",
         "play",
-        "audio.play(clip, volume?, pitch?)",
-        "Plays a sound file once; `pitch` is how fast and high (1 is normal). Clips load on first use and stay loaded.",
+        "audio.play(clip, volume?, pitch?) → sound",
+        "Plays a sound file once and gives back that sound: `sound:stop()`, `sound:set_volume(v)` (0 to 1), `sound:is_playing()`. `pitch` is how fast and high (1 is normal). Clips load on first use and stay loaded.",
+    ),
+    table(
+        "input",
+        "last_device",
+        "input.last_device() → string",
+        "What the player used last: `\"keyboard\"` (the mouse's buttons too), `\"gamepad\"` or `\"touch\"`. For button prompts.",
+    ),
+    table(
+        "input",
+        "bindings",
+        "input.bindings(action) → {keys, gamepad, mouse}?",
+        "What triggers an action, as lists of names (`keys` as `key_down` takes them). `nil` for an action the game does not have.",
+    ),
+    table(
+        "audio",
+        "is_ready",
+        "audio.is_ready(clip) → bool",
+        "Loads the clip and says whether it can play now. The web decodes in the background, and a `play` before that is skipped.",
     ),
     table(
         "audio",
@@ -757,6 +793,41 @@ pub const ENTRIES: &[Entry] = &[
         "call",
         "h:call(method, …) → value",
         "Runs another scripted node's function with the arguments; its first result.",
+    ),
+    node(
+        "reparent",
+        "h:reparent(parent)",
+        "Moves the node under `parent` and leaves it where it is on screen. `add_child` keeps its own `position` instead.",
+    ),
+    node(
+        "duplicate",
+        "h:duplicate() → node",
+        "A copy of the node and its children, as new nodes with the same properties: their scripts start afresh. Put it in with `add_child`. A node cannot copy itself from its own callback.",
+    ),
+    node(
+        "to_local",
+        "h:to_local(point) → vec2",
+        "A world point as seen from the node.",
+    ),
+    node(
+        "to_global",
+        "h:to_global(point) → vec2",
+        "A point of the node's own space in the world.",
+    ),
+    node(
+        "global_rotation",
+        "h:global_rotation() → number",
+        "How far the node is turned in the world, in radians.",
+    ),
+    node(
+        "disconnect",
+        "h:disconnect(source, signal, method) → bool",
+        "Takes back a `connect` of `h`'s function `method` to `source`'s `signal`, one from the scene file too. `false` if there was none.",
+    ),
+    node(
+        "has_property",
+        "h:has_property(name) → bool",
+        "Whether the node has the property `name`, or its script exports it.",
     ),
     node(
         "emit",
@@ -1433,6 +1504,12 @@ pub const ENTRIES: &[Entry] = &[
         "release",
         "camera:release(seconds?)",
         "Stops framing: back to the camera's own view over `seconds` (0.5).",
+    ),
+    class(
+        "Camera2D",
+        "shown_center",
+        "camera:shown_center() → vec2?",
+        "The world point in the middle of the view: following, `offset`, a `frame`, the limits and `nudge` included, a shake left out. `nil` before the camera has run.",
     ),
     class(
         "Camera2D",

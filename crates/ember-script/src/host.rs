@@ -139,6 +139,9 @@ pub(crate) struct Shared {
     pub late: RefCell<Option<Table>>,
     /// Live instances, by id.
     pub instances: RefCell<HashMap<u64, Instance>>,
+    /// What `tree.after` waits to run, by the instance that asked.
+    pub timers: RefCell<HashMap<u64, (u64, Function)>>,
+    pub next_timer: Cell<u64>,
     /// The (file, export) pairs already warned about.
     warned: RefCell<HashSet<(String, String)>>,
     /// Where `print` writes; stdout when `None`.
@@ -343,6 +346,8 @@ impl LuaHost {
             methods: RefCell::new(None),
             late: RefCell::new(None),
             instances: RefCell::new(HashMap::new()),
+            timers: RefCell::default(),
+            next_timer: Cell::new(0),
             warned: RefCell::default(),
             print: RefCell::new(None),
             capture: RefCell::new(None),
@@ -860,6 +865,28 @@ impl ScriptHost for LuaHost {
             .map_err(|e| Self::fail(&path, e))
     }
 
+    fn run_timer(
+        &self,
+        instance: u64,
+        timer: u64,
+        node: &mut dyn Node,
+        ctx: &mut NodeContext,
+    ) -> Result<(), String> {
+        let Some((_, function)) = self.shared.timers.borrow_mut().remove(&timer) else {
+            return Ok(());
+        };
+        let path = self
+            .shared
+            .instances
+            .borrow()
+            .get(&instance)
+            .map(|i| i.loaded.script.path().to_string())
+            .unwrap_or_default();
+        self.run(instance, &function, MultiValue::new(), node, ctx)
+            .map(|_| ())
+            .map_err(|e| Self::fail(&path, e))
+    }
+
     fn call_method(
         &self,
         instance: u64,
@@ -882,7 +909,17 @@ impl ScriptHost for LuaHost {
         let result = self
             .run(instance, &function, values, node, ctx)
             .map_err(|e| Self::fail(&path, e))?;
-        Ok(from_lua_whole(&result).unwrap_or(Variant::Nil))
+        Ok(from_lua_whole(&result).unwrap_or_else(|e| {
+            // Still `nil`, as games may not use it, but said once.
+            let key = (path.to_string(), format!("return:{method}"));
+            if self.shared.warned.borrow_mut().insert(key) {
+                ember_core::log_warn!(
+                    "⚠️  {path}: what `{method}` returns cannot be handed to another \
+                     script, so the caller gets nil: {e}"
+                );
+            }
+            Variant::Nil
+        }))
     }
 
     fn export(&self, instance: u64, key: &str) -> Option<Variant> {
@@ -921,6 +958,10 @@ impl ScriptHost for LuaHost {
     }
 
     fn free(&self, instance: u64) {
+        self.shared
+            .timers
+            .borrow_mut()
+            .retain(|_, (of, _)| *of != instance);
         if let Some(i) = self.shared.instances.borrow_mut().remove(&instance) {
             i.free();
         }

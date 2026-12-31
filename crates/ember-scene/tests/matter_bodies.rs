@@ -641,7 +641,9 @@ fn a_fallen_trunk_lies_on_the_ground_and_its_twigs_snap() {
         let mut wood = CarvableSprite::new("a.png");
         wood.core_mask = "b.png".into();
         let paths = wood.paths_to_load().unwrap();
-        wood.load_images(paths, [Some(all), None, None, Some(core), None]);
+        wood.load_images(paths, (Some(all), None, None));
+        let path = wood.core_to_load().unwrap();
+        wood.set_core_image(path, Some(core));
         let mut body = RigidBody2D::new().at(Vec2::new(120.0, 50.0));
         body.density = 100.0;
         let id = g.tree.insert(body);
