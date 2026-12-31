@@ -81,6 +81,11 @@ pub struct Tap<R> {
     /// the window's.
     in_picture: bool,
     font: Option<FontId>,
+    /// Set to keep a copy of the next frame, overlay and all.
+    pub(crate) keep: bool,
+    /// The frame kept: read before it is sent to the window, after which
+    /// there is nothing to read.
+    pub(crate) kept: Option<Image>,
 }
 
 impl<R: RenderingServer> Tap<R> {
@@ -93,6 +98,8 @@ impl<R: RenderingServer> Tap<R> {
             seq: 0,
             in_picture: false,
             font: None,
+            keep: false,
+            kept: None,
         }
     }
 
@@ -187,6 +194,10 @@ impl<R: RenderingServer> RenderingServer for Tap<R> {
         self.seen = std::mem::take(&mut self.frame);
         if self.overlay.shows() {
             overlay::draw(&mut self.inner, &mut self.overlay);
+        }
+        if std::mem::take(&mut self.keep) {
+            let area = self.inner.viewport();
+            self.kept = self.inner.read_back(area);
         }
         self.inner.end_frame();
     }

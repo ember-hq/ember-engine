@@ -9,8 +9,12 @@ the starter kit.
 
 ### Added
 
-- **Bones demo.** A third built-in demo, *Bones and Meshes*, on a puppet
+- **Bones demo.** A third built-in demo, *Bones and Meshes*, on a fox
   added to the sample game.
+- **Filming demos.** `demo --record` saves frames again (it saved none),
+  and with `--check` films off screen, with no window.
+- **Game tab.** A small game is shown scaled up by whole times (2x, 3x),
+  no longer at most at its own size.
 - **Fixes.** Cmd+S saves the scene while the Timeline has the keys, and the
   Scene tree follows after **Make Mesh** (its row kept the old sprite). A double click opens a file low in the
   Project list: the details card waits for it.

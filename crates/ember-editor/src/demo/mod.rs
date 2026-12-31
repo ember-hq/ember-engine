@@ -94,16 +94,17 @@ macro_rules! sample {
 pub const SAMPLE_GAME: &[(&str, &[u8])] = sample![
     "actions.ron",
     "art/flame.png",
-    "art/puppet_arm.png",
-    "art/puppet_head.png",
-    "art/puppet_leg.png",
-    "art/puppet_torso.png",
+    "art/fox_night.png",
+    "art/fox_parts.png",
+    "art/fox_paw.png",
+    "art/fox_tail.png",
     "art/spark.png",
     "art/tiles.png",
+    "fox_paw.emesh",
     "game.eproject",
+    "scenes/fox.eanim",
+    "scenes/fox.escene",
     "scenes/main.escene",
-    "scenes/puppet.eanim",
-    "scenes/puppet.escene",
     "scripts/coin.luau",
     "scripts/flame.luau",
     "sprites/spark.esprites",
@@ -203,18 +204,17 @@ impl<R: RenderingServer, A: AudioServer> MainLoop for DemoLoop<R, A> {
     fn draw(&mut self) {
         let overlay = self.player.overlay();
         self.inner.rendering_mut().overlay = overlay;
-        self.inner.draw();
-        self.player.dialog_buttons = self.inner.rendering().overlay.dialog_buttons.clone();
         // The Shell dialog is not part of the film, nor the first
         // moments, while the window takes its size.
-        if let Some(rec) = self.recorder.as_mut()
+        self.inner.rendering_mut().keep = self.recorder.is_some()
             && *self.player.status() != player::Status::Asking
-            && self.player.started()
+            && self.player.started();
+        self.inner.draw();
+        self.player.dialog_buttons = self.inner.rendering().overlay.dialog_buttons.clone();
+        if let Some(rec) = self.recorder.as_mut()
+            && let Some(image) = self.inner.rendering_mut().kept.take()
         {
-            let vp = self.inner.rendering().viewport();
-            if let Some(image) = self.inner.rendering_mut().read_back(vp) {
-                rec.frame(&image);
-            }
+            rec.frame(&image);
         }
     }
 
@@ -590,6 +590,15 @@ pub fn play(args: DemoArgs, classes: ClassDB) -> i32 {
             return 1;
         }
     };
+    if args.check && args.record.is_some() {
+        let opts = Options {
+            speed: args.speed,
+            shell: ShellPolicy::Skip,
+            ..Options::default()
+        };
+        let recorder = args.record.as_ref().map(|dir| Recorder::new(dir, &name));
+        return record_off_screen(tree, Player::new(script, &path, opts), recorder);
+    }
     if args.check {
         let opts = Options {
             fast: true,
@@ -633,6 +642,36 @@ pub fn play(args: DemoArgs, classes: ClassDB) -> i32 {
         demo
     });
     0
+}
+
+/// Film a demo with no window: every frame is drawn off screen, so it
+/// does not matter what covers the screen meanwhile.
+fn record_off_screen(tree: NodeTree, player: Player, recorder: Option<Recorder>) -> i32 {
+    use ember_servers::Backend;
+    let (w, h) = (crate::app::WINDOW_W, crate::app::WINDOW_H);
+    let renderer = crate::backend::Wgpu::offscreen(w as u32, h as u32);
+    let editor = SceneLoop::new(
+        tree,
+        Tap::new(renderer),
+        ember_servers::MockAudio::new(),
+        Rect::new(0.0, 0.0, w, h),
+    );
+    let mut demo = DemoLoop::new(editor, player);
+    if let Some(recorder) = recorder {
+        demo = demo.recording(recorder);
+    }
+    if !demo.init() {
+        return 1;
+    }
+    for _ in 0..HEADLESS_FRAMES {
+        demo.set_input(Input::default());
+        if !demo.process(1.0 / record::FPS as f32) {
+            break;
+        }
+        demo.draw();
+    }
+    demo.finalize();
+    i32::from(*demo.player.status() != player::Status::Finished)
 }
 
 /// A demo with no window: the editor drawn on a stand-in renderer.

@@ -191,7 +191,8 @@ same script runs in tests at full speed (docs/guides/demos.md).
                      system's temp folder)
   --record <folder>  save every frame: an mp4 with ffmpeg on the PATH, else
                      numbered PNG files; the window closes when the demo ends
-  --check            no window, full speed, Shell steps skipped: exits 0 when
+  --check            no window, full speed, Shell steps skipped (with --record:
+                     films at the demo's own pace, off screen); exits 0 when
                      the demo reaches its end, 1 with the step that failed
 
 While it plays: Space pauses and resumes, Escape stops, + and - change the
