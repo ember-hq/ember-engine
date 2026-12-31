@@ -9,6 +9,11 @@ the starter kit.
 
 ### Added
 
+- **Animation state machines.** An `.eanim` file can hold machines: states
+  that play animations, and transitions taken on a parameter, a trigger or
+  an animation's end. A player runs one with its `machine` property or
+  `start_machine`; scripts `set_param` and `trigger`, and editor scripts and
+  AI tools write them with `set_machine`.
 - **A Timeline in the editor.** The new tab of the bottom dock shows an
   `AnimationPlayer`'s keys on lanes: scrub and play in the scene view, drag,
   add and remove keys, pick eases and shape curves. Rec turns what you change

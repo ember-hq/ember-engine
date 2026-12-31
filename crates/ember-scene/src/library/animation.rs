@@ -6,7 +6,9 @@ use ember_macros::Node;
 use ember_servers::SoundId;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
-use crate::animation::{Animation, AnimationFile, AnimationRepeat, SoundKey, Track, blend, sample};
+use crate::animation::{
+    Animation, AnimationFile, AnimationRepeat, Machine, SoundKey, Track, Transition, blend, sample,
+};
 use crate::script::ScriptArg;
 use crate::sprites::AnimationFinished;
 use crate::{Node, NodeContext, NodeId};
@@ -31,6 +33,29 @@ struct Run {
     starting: bool,
     /// Reached the end of one that does not repeat.
     ended: bool,
+    /// One that repeats finished a lap in the last step.
+    lapped: bool,
+}
+
+impl Run {
+    fn new(animation: &str) -> Self {
+        Self {
+            name: animation.into(),
+            starting: true,
+            ..Self::default()
+        }
+    }
+}
+
+/// A state machine running on a layer.
+#[derive(Debug, Clone)]
+struct Driver {
+    machine: String,
+    /// Empty until the file is there and the first state is entered.
+    state: String,
+    /// The crossfade into that first state.
+    blend: f32,
+    speed: f32,
 }
 
 /// What a crossfade comes from.
@@ -82,6 +107,7 @@ struct Layer {
     stale: bool,
     /// What it gave last, before its weight.
     last: Pose,
+    driver: Option<Driver>,
 }
 
 impl Layer {
@@ -129,10 +155,16 @@ pub struct AnimationPlayer {
     /// The animation it starts with. Empty: waits for play.
     #[export]
     pub autoplay: String,
+    /// The state machine it runs from the start, in place of `autoplay`.
+    #[export]
+    pub machine: String,
     /// Multiplies time: 1 is the file's pace, 0 holds.
     #[export]
     pub speed: f32,
     layers: BTreeMap<u32, Layer>,
+    /// What the state machines' transitions ask about.
+    params: BTreeMap<String, Variant>,
+    triggers: BTreeSet<String>,
     /// What a property held before something covered it.
     rest: Pose,
     handle: Option<Handle<AnimationFile>>,
@@ -152,8 +184,11 @@ impl Default for AnimationPlayer {
             file: String::new(),
             root: "..".into(),
             autoplay: String::new(),
+            machine: String::new(),
             speed: 1.0,
             layers: BTreeMap::new(),
+            params: BTreeMap::new(),
+            triggers: BTreeSet::new(),
             rest: Pose::new(),
             handle: None,
             loaded: String::new(),
@@ -192,19 +227,29 @@ impl AnimationPlayer {
         self.play_with(animation, PlayOptions::default())
     }
 
-    /// [`play`](Self::play) on any layer, with a crossfade or a weight.
+    /// [`play`](Self::play) on any layer, with a crossfade or a weight. A
+    /// state machine on that layer gives way to it.
     pub fn play_with(&mut self, animation: &str, options: PlayOptions) -> bool {
         if !self.has(animation) {
             return false;
         }
+        let layer = options.layer;
+        self.switch(animation, options, false);
+        if let Some(l) = self.layers.get_mut(&layer) {
+            l.driver = None;
+        }
+        if let Some(from) = options.from {
+            self.seek_layer(layer, from);
+        }
+        true
+    }
+
+    /// Put `animation` on a layer. `restart`: from its start even when it
+    /// is the one already there.
+    fn switch(&mut self, animation: &str, options: PlayOptions, restart: bool) {
         let blend = options.blend.max(0.0);
         let weight = options.weight.map(|w| w.clamp(0.0, 1.0));
-        let run = Run {
-            name: animation.into(),
-            phase: 0.0,
-            starting: true,
-            ended: false,
-        };
+        let run = Run::new(animation);
         match self.layers.get_mut(&options.layer) {
             None => {
                 let fade = (blend > 0.0).then(|| Fade::new(blend, Source::Nothing));
@@ -218,11 +263,12 @@ impl AnimationPlayer {
                         leaving: false,
                         stale: false,
                         last: Pose::new(),
+                        driver: None,
                     },
                 );
             }
             Some(layer) => {
-                if layer.run.name != animation || layer.leaving {
+                if restart || layer.run.name != animation || layer.leaving {
                     let old = std::mem::replace(&mut layer.run, run);
                     let from = match layer.fade {
                         Some(_) => Source::Pose(layer.last.clone()),
@@ -242,10 +288,155 @@ impl AnimationPlayer {
                 }
             }
         }
-        if let Some(from) = options.from {
-            self.seek_layer(options.layer, from);
+    }
+
+    /// Run the state machine `machine` of the file on a layer, from its
+    /// first state. The one already running goes on. `from` is not used.
+    /// `false` when the file is loaded and has no machine of that name.
+    pub fn start_machine(&mut self, machine: &str, options: PlayOptions) -> bool {
+        match &self.handle {
+            Some(h) if self.loaded == self.file && !h.get().machines.contains_key(machine) => {
+                return false;
+            }
+            _ => {}
+        }
+        if let Some(l) = self.layers.get_mut(&options.layer)
+            && !l.leaving
+            && l.driver.as_ref().is_some_and(|d| d.machine == machine)
+        {
+            l.paused = false;
+            return true;
+        }
+        let driver = Driver {
+            machine: machine.into(),
+            state: String::new(),
+            blend: options.blend,
+            speed: 1.0,
+        };
+        let weight = options.weight.map(|w| w.clamp(0.0, 1.0));
+        match self.layers.get_mut(&options.layer) {
+            Some(l) => {
+                l.leaving = false;
+                l.paused = false;
+                if let Some(weight) = weight {
+                    l.weight = weight;
+                }
+                l.driver = Some(driver);
+            }
+            // The first state gives the layer its animation.
+            None => {
+                self.switch("", options, false);
+                if let Some(l) = self.layers.get_mut(&options.layer) {
+                    l.fade = None;
+                    l.driver = Some(driver);
+                }
+            }
         }
         true
+    }
+
+    /// The state the base layer's machine is in; empty without one.
+    pub fn state(&self) -> &str {
+        self.state_on(0)
+    }
+
+    pub fn state_on(&self, layer: u32) -> &str {
+        match self.layers.get(&layer) {
+            Some(l) if !l.leaving => l.driver.as_ref().map_or("", |d| &d.state),
+            _ => "",
+        }
+    }
+
+    /// Set what the machines' transitions ask about; `Nil` unsets it.
+    pub fn set_param(&mut self, name: &str, value: Variant) {
+        if value == Variant::Nil {
+            self.params.remove(name);
+            self.triggers.remove(name);
+        } else {
+            self.params.insert(name.into(), value);
+        }
+    }
+
+    pub fn param(&self, name: &str) -> Option<&Variant> {
+        self.params.get(name)
+    }
+
+    /// Pull a trigger: it stays pulled until a transition uses it.
+    pub fn trigger(&mut self, name: &str) {
+        self.triggers.insert(name.into());
+    }
+
+    /// Take at most one transition on each layer that runs a machine.
+    fn step_machines(&mut self, file: &AnimationFile, step: f32) {
+        let mut enter = Vec::new();
+        let mut used = Vec::new();
+        let mut gone = Vec::new();
+        for (&number, layer) in &self.layers {
+            let Some(driver) = &layer.driver else {
+                continue;
+            };
+            if layer.leaving || layer.paused {
+                continue;
+            }
+            let Some(machine) = file.machines.get(&driver.machine) else {
+                gone.push((number, format!("no machine {:?}", driver.machine)));
+                continue;
+            };
+            let next = if driver.state.is_empty() {
+                Some((machine.start.as_str(), driver.blend))
+            } else if step > 0.0 {
+                let taken = taken(machine, driver, &layer.run, &self.params, &self.triggers);
+                taken.map(|t| {
+                    used.extend(t.when.iter().filter_map(|c| match c {
+                        crate::animation::Condition::Trigger(name) => Some(name.clone()),
+                        _ => None,
+                    }));
+                    (t.to.as_str(), t.blend)
+                })
+            } else {
+                None
+            };
+            let Some((to, blend)) = next else {
+                continue;
+            };
+            match machine.states.get(to) {
+                Some(state) => enter.push((number, to.to_string(), state.clone(), blend)),
+                None => gone.push((number, format!("no state {to:?}"))),
+            }
+        }
+        for name in used {
+            self.triggers.remove(&name);
+        }
+        for (number, why) in gone {
+            self.warn(format!("{}: {why}", self.file));
+            if let Some(l) = self.layers.get_mut(&number) {
+                l.driver = None;
+            }
+        }
+        for (number, name, state, blend) in enter {
+            let options = PlayOptions {
+                layer: number,
+                blend,
+                ..PlayOptions::default()
+            };
+            let first = self
+                .layers
+                .get(&number)
+                .is_some_and(|l| l.run.name.is_empty());
+            self.switch(&state.animation, options, true);
+            if let Some(l) = self.layers.get_mut(&number) {
+                // Nothing came before the first: fade from what is there.
+                if first {
+                    let fade = (blend > 0.0).then(|| Fade::new(blend, Source::Nothing));
+                    l.fade = fade;
+                }
+                l.stale = true;
+                if let Some(d) = &mut l.driver {
+                    d.state = name;
+                    d.speed = state.speed.max(0.0);
+                }
+            }
+        }
     }
 
     /// Stop every layer, and forget what played. Values stay as they are.
@@ -556,6 +747,21 @@ impl AnimationPlayer {
     }
 }
 
+/// The first transition that holds for a layer in `driver`'s state.
+fn taken<'a>(
+    machine: &'a Machine,
+    driver: &Driver,
+    run: &Run,
+    params: &BTreeMap<String, Variant>,
+    triggers: &BTreeSet<String>,
+) -> Option<&'a Transition> {
+    machine.transitions.iter().find(|t| {
+        let from = t.from == driver.state || (t.from == "*" && t.to != driver.state);
+        from && (!t.at_end || run.ended || run.lapped)
+            && t.when.iter().all(|c| c.holds(params, triggers))
+    })
+}
+
 impl Run {
     /// Where in the animation it is.
     fn time(&self, length: f32) -> f32 {
@@ -570,6 +776,7 @@ impl Run {
     /// `true` when an animation that does not repeat reached its end.
     fn advance(&mut self, animation: &Animation, step: f32, events: &mut Vec<Event>) -> bool {
         let length = animation.length;
+        self.lapped = false;
         if std::mem::take(&mut self.starting) {
             let at = self.time(animation.length);
             gather(animation, events, |k| k == at);
@@ -602,10 +809,14 @@ impl Run {
             match animation.repeat {
                 AnimationRepeat::Once => return true,
                 AnimationRepeat::Loop => {
+                    self.lapped = true;
                     self.phase = 0.0;
                     gather(animation, events, |k| k == 0.0);
                 }
-                AnimationRepeat::PingPong if back => self.phase = 0.0,
+                AnimationRepeat::PingPong if back => {
+                    self.lapped = true;
+                    self.phase = 0.0;
+                }
                 AnimationRepeat::PingPong => {}
             }
         }
@@ -656,7 +867,12 @@ impl Node for AnimationPlayer {
 
     fn ready(&mut self, ctx: &mut NodeContext) {
         self.load(ctx);
-        if !self.autoplay.is_empty() && self.current().is_empty() {
+        if !self.machine.is_empty() {
+            let name = self.machine.clone();
+            if !self.layers.contains_key(&0) && !self.start_machine(&name, PlayOptions::default()) {
+                self.warn(format!("{} has no machine {name:?}", self.file));
+            }
+        } else if !self.autoplay.is_empty() && self.current().is_empty() {
             let name = self.autoplay.clone();
             if !self.play(&name) {
                 self.warn(format!("{} has no animation {name:?}", self.file));
@@ -669,6 +885,11 @@ impl Node for AnimationPlayer {
         let stop = std::mem::take(&mut self.silence);
         self.drop_sounds(ctx, stop);
         let step = (dt * self.speed).max(0.0);
+        if self.layers.values().any(|l| l.driver.is_some())
+            && let Some(handle) = self.handle.clone()
+        {
+            self.step_machines(&handle.get(), step);
+        }
         let moved: Vec<u32> = self
             .layers
             .iter()
@@ -690,6 +911,9 @@ impl Node for AnimationPlayer {
         let file = handle.get();
         let mut layers = std::mem::take(&mut self.layers);
         layers.retain(|number, layer| {
+            if layer.driver.as_ref().is_some_and(|d| d.state.is_empty()) {
+                return true;
+            }
             let Some(animation) = file.animations.get(&layer.run.name) else {
                 let why = format!("{} has no animation {:?}", self.file, layer.run.name);
                 self.warn(why);
@@ -698,6 +922,7 @@ impl Node for AnimationPlayer {
             if step <= 0.0 || !moved.contains(number) || !layer.moves() {
                 return true;
             }
+            let pace = layer.driver.as_ref().map_or(1.0, |d| d.speed);
             if let Some(fade) = &mut layer.fade {
                 fade.elapsed += step;
                 if let Source::Run(run) = &mut fade.from
@@ -709,7 +934,7 @@ impl Node for AnimationPlayer {
                     run.ended = run.advance(before, step, &mut Vec::new());
                 }
             }
-            if layer.is_playing() && layer.run.advance(animation, step, &mut events) {
+            if layer.is_playing() && layer.run.advance(animation, step * pace, &mut events) {
                 layer.run.ended = true;
                 finished.push(layer.run.name.clone());
             }

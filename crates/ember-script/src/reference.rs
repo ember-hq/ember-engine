@@ -1008,6 +1008,36 @@ pub const ENTRIES: &[Entry] = &[
         "Seconds into the current animation.",
     ),
     class(
+        "AnimationPlayer",
+        "start_machine",
+        "player:start_machine(name, {layer?, blend?, weight?}?)",
+        "Runs a state machine of its file: its first state, then whatever its transitions say. The one already running goes on; `play` on the same layer ends it. An error for a name the file does not have.",
+    ),
+    class(
+        "AnimationPlayer",
+        "state",
+        "player:state(layer?) → string",
+        "The state that layer's machine is in; `\"\"` without one.",
+    ),
+    class(
+        "AnimationPlayer",
+        "set_param",
+        "player:set_param(name, value)",
+        "Sets what machine transitions ask about; `nil` unsets it.",
+    ),
+    class(
+        "AnimationPlayer",
+        "param",
+        "player:param(name) → any",
+        "What `set_param` set, or `nil`.",
+    ),
+    class(
+        "AnimationPlayer",
+        "trigger",
+        "player:trigger(name)",
+        "Pulls a trigger: it stays pulled until a transition takes it.",
+    ),
+    class(
         "AnimatedSprite",
         "play",
         "sprite:play(clip?)",

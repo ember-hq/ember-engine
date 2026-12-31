@@ -1142,3 +1142,49 @@ fn a_script_writes_and_reads_an_animation() {
         assert!(script(&mut ws, wrong).is_err(), "{wrong}");
     }
 }
+
+#[test]
+fn a_script_writes_and_reads_a_state_machine() {
+    let dir = game();
+    let mut ws = workspace(&dir);
+    let out = script(
+        &mut ws,
+        r#"
+        local f = "anims/hero.eanim"
+        editor.set_animation(f, "idle")
+        editor.set_animation(f, "walk")
+        editor.set_machine(f, "hero", {
+            start = "idle",
+            states = { idle = "idle", walk = { animation = "walk", speed = 1.5 } },
+            transitions = {
+                { from = "idle", to = "walk", blend = 0.2, when = { { "speed", "above", 10 } } },
+                { from = "walk", to = "idle", at_end = true, when = { { "stop" } } },
+                { from = "*", to = "idle", when = { { "dead", "is", true } } },
+            },
+        })
+        local m = editor.machines(f).hero
+        print(m.start, m.states.walk.speed, #m.transitions, m.transitions[1].when[1][2])
+        -- What is read can be written back.
+        editor.set_machine(f, "copy", m)
+        editor.remove_machine(f, "copy")
+        "#,
+    )
+    .unwrap();
+    assert_eq!(out[0], "idle\t1.5\t3\tabove");
+    let text = std::fs::read_to_string(dir.join("anims/hero.eanim")).unwrap();
+    assert!(
+        text.contains("Trigger(\"stop\")") && !text.contains("copy"),
+        "{text}"
+    );
+    for wrong in [
+        r#"editor.set_machine("anims/hero.eanim", "m", { start = "a", states = {} })"#,
+        r#"editor.set_machine("anims/hero.eanim", "m", { start = "a", states = { a = "none" } })"#,
+        r#"editor.set_machine("anims/hero.eanim", "m", { start = "a", states = { a = "idle" },
+            transitions = { { from = "a", to = "b" } } })"#,
+        r#"editor.set_machine("anims/hero.eanim", "m", { start = "a", states = { a = "idle" },
+            transitions = { { from = "a", to = "a", when = { { "x", "near", 1 } } } } })"#,
+        r#"editor.remove_machine("anims/hero.eanim", "m")"#,
+    ] {
+        assert!(script(&mut ws, wrong).is_err(), "{wrong}");
+    }
+}

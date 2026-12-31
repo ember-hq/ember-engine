@@ -359,3 +359,129 @@ fn a_script_layers_and_blends() {
     assert_eq!(g.field(root, "on"), Some(Variant::Bool(true)));
     assert_eq!(g.field(root, "off"), Some(Variant::Bool(false)));
 }
+
+const MACHINE: &str = r#"(format: 1, animations: {
+    "idle": (length: 1.0, repeat: Loop, tracks: [
+        Value(node: "Door", property: "rotation", keys: [(at: 0.0, value: Float(1.0))]),
+    ]),
+    "walk": (length: 0.5, repeat: Loop, tracks: [
+        Value(node: "Door", property: "rotation", keys: [(at: 0.0, value: Float(3.0))]),
+    ]),
+    "jump": (length: 0.5, tracks: [
+        Value(node: "Door", property: "rotation", keys: [(at: 0.0, value: Float(5.0))]),
+        Call(node: ".", keys: [(at: 0.0, method: "tick")]),
+    ]),
+}, machines: {
+    "hero": (
+        start: "idle",
+        states: {
+            "idle": (animation: "idle"),
+            "walk": (animation: "walk"),
+            "jump": (animation: "jump"),
+        },
+        transitions: [
+            (from: "*", to: "jump", when: [Trigger("jump")]),
+            (from: "idle", to: "walk", blend: 0.5, when: [Above("speed", 10.0)]),
+            (from: "walk", to: "idle", when: [Below("speed", 10.0), Is("tired", Bool(true))], at_end: true),
+            (from: "jump", to: "idle", at_end: true),
+        ],
+    ),
+})"#;
+
+/// A root running `script`, with a `Door` and a player of [`MACHINE`].
+fn hero(script: &str) -> (Game, NodeId, NodeId, NodeId) {
+    let mut tree = NodeTree::with_root(Node2D::default());
+    let root = tree.root().unwrap();
+    let door = tree.insert(Node2D::default().named("Door"));
+    tree.attach(door, root).unwrap();
+    let mut player = AnimationPlayer::new("hero.eanim").named("Anim");
+    player.machine = "hero".into();
+    let player = tree.insert(player);
+    tree.attach(player, root).unwrap();
+    tree.set_script(root, ScriptRef::new("a.luau"));
+    let files: &[(&str, &[u8])] = &[
+        ("a.luau", script.as_bytes()),
+        ("hero.eanim", MACHINE.as_bytes()),
+    ];
+    (Game::project(tree, files), root, door, player)
+}
+
+#[test]
+fn a_machine_goes_where_its_parameters_and_ends_lead() {
+    let (mut g, _, door, player) = hero("export = {} function tick(self) end");
+    macro_rules! anim {
+        () => {
+            g.tree.get_as_mut::<AnimationPlayer>(player).unwrap()
+        };
+    }
+    g.frames(1);
+    assert_eq!(
+        g.tree
+            .get_as_mut::<AnimationPlayer>(player)
+            .unwrap()
+            .state(),
+        "idle"
+    );
+    assert_eq!(angle(&g, door), 1.0);
+    anim!().set_param("speed", Variant::Int(20));
+    g.frames(1);
+    assert_eq!(anim!().state(), "walk");
+    assert_eq!(angle(&g, door), 2.0, "half way through the blend");
+    g.frames(1);
+    assert_eq!(angle(&g, door), 3.0);
+    // Slow is not enough: both conditions, and only at a lap's end.
+    anim!().set_param("speed", Variant::Float(0.0));
+    g.frames(3);
+    assert_eq!(anim!().state(), "walk");
+    anim!().set_param("tired", Variant::Bool(true));
+    g.frames(2);
+    assert_eq!(anim!().state(), "idle");
+    // A trigger is used by the transition that takes it.
+    anim!().trigger("jump");
+    g.frames(1);
+    assert_eq!(anim!().state(), "jump");
+    assert_eq!(angle(&g, door), 5.0);
+    g.frames(3);
+    assert_eq!(
+        anim!().state(),
+        "idle",
+        "back at its end, and no second jump"
+    );
+    // Playing by hand ends the machine.
+    assert!(anim!().play("walk"));
+    g.frames(1);
+    assert_eq!(anim!().state(), "");
+    assert_eq!(angle(&g, door), 3.0);
+    assert_eq!(g.errors(), Vec::<String>::new());
+}
+
+#[test]
+fn a_script_drives_a_machine() {
+    let (mut g, root, _, _) = hero(
+        "export = { n = 0, a = \"\", b = \"\", speed = 0, bad = false, ticks = 0 }
+         function tick(self) self.ticks += 1 end
+         function process(self)
+           local anim = self:get_node(\"Anim\")
+           self.n += 1
+           if self.n == 1 then
+             self.bad = not pcall(function() anim:start_machine(\"nope\") end)
+             anim:set_param(\"speed\", 20)
+             self.speed = anim:param(\"speed\")
+           elseif self.n == 3 then
+             self.a = anim:state()
+             anim:trigger(\"jump\")
+           elseif self.n == 4 then
+             self.b = anim:state()
+             anim:set_param(\"speed\", nil)
+             anim:start_machine(\"hero\", { layer = 1 })
+           end
+         end",
+    );
+    g.frames(6);
+    assert_eq!(g.errors(), Vec::<String>::new());
+    assert_eq!(g.field(root, "bad"), Some(Variant::Bool(true)));
+    assert_eq!(g.field(root, "speed"), Some(Variant::Int(20)));
+    assert_eq!(g.field(root, "a"), Some(Variant::String("walk".into())));
+    assert_eq!(g.field(root, "b"), Some(Variant::String("jump".into())));
+    assert!(matches!(g.field(root, "ticks"), Some(Variant::Int(n)) if n >= 1));
+}

@@ -79,6 +79,11 @@ const BY_CLASS: &[(&str, &[&str])] = &[
             "is_playing",
             "current",
             "time",
+            "start_machine",
+            "state",
+            "set_param",
+            "param",
+            "trigger",
         ],
     ),
     (
@@ -475,6 +480,62 @@ pub(crate) fn table(shared: &Rc<Shared>) -> mlua::Result<Table> {
             let layer = layer_of(layer.as_ref());
             on(lua, &ud, "time", |n| {
                 cast::<AnimationPlayer>(n).map(|x| x.time_on(layer.unwrap_or(0)))
+            })
+        })?,
+    )?;
+    t.raw_set(
+        "start_machine",
+        lua.create_function(
+            |lua, (ud, name, opts): (AnyUserData, String, Option<Table>)| {
+                let (options, _) = play_options(opts.as_ref())?;
+                let known = on(lua, &ud, "start_machine", |n| {
+                    cast::<AnimationPlayer>(n).map(|x| x.start_machine(&name, options))
+                })?;
+                if known {
+                    Ok(())
+                } else {
+                    Err(located(
+                        lua,
+                        format!("`start_machine`: no machine {name:?}"),
+                    ))
+                }
+            },
+        )?,
+    )?;
+    t.raw_set(
+        "state",
+        lua.create_function(|lua, (ud, layer): (AnyUserData, Option<mlua::Value>)| {
+            let layer = layer_of(layer.as_ref());
+            on(lua, &ud, "state", |n| {
+                cast::<AnimationPlayer>(n).map(|x| x.state_on(layer.unwrap_or(0)).to_string())
+            })
+        })?,
+    )?;
+    t.raw_set(
+        "set_param",
+        lua.create_function(
+            |lua, (ud, name, value): (AnyUserData, String, mlua::Value)| {
+                let value = crate::bridge::from_lua(&value).map_err(|m| located(lua, m))?;
+                on(lua, &ud, "set_param", |n| {
+                    cast::<AnimationPlayer>(n).map(|x| x.set_param(&name, value.clone()))
+                })
+            },
+        )?,
+    )?;
+    t.raw_set(
+        "param",
+        lua.create_function(|lua, (ud, name): (AnyUserData, String)| {
+            let value = on(lua, &ud, "param", |n| {
+                cast::<AnimationPlayer>(n).map(|x| x.param(&name).cloned())
+            })?;
+            crate::bridge::to_lua(lua, &value.unwrap_or(Variant::Nil))
+        })?,
+    )?;
+    t.raw_set(
+        "trigger",
+        lua.create_function(|lua, (ud, name): (AnyUserData, String)| {
+            on(lua, &ud, "trigger", |n| {
+                cast::<AnimationPlayer>(n).map(|x| x.trigger(&name))
             })
         })?,
     )?;

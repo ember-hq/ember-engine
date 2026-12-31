@@ -777,4 +777,13 @@ fn the_animation_tools_change_a_file_and_read_it_back() {
         json!({ "file": f, "op": "read", "name": "hop" }),
     );
     assert_eq!(r["isError"], true, "{r}");
+    let machine = json!({ "file": f, "op": "set_machine", "name": "m", "start": "a",
+        "states": { "a": "hop" },
+        "transitions": [{ "from": "*", "to": "a", "when": [["go"]] }] });
+    let r = tool(&mut e, &sessions, "animation_change", machine);
+    assert_ne!(r["isError"], true, "{r}");
+    let args = json!({ "file": f, "machines": true });
+    let r = text(&tool(&mut e, &sessions, "animation_read", args));
+    assert_eq!(r["m"]["states"]["a"]["animation"], "hop");
+    assert_eq!(r["m"]["transitions"][0]["when"][0][0], "go");
 }

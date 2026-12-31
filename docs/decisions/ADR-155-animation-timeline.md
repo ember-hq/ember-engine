@@ -80,6 +80,14 @@ animation, and transitions with a blend time, taken at the end of an
 animation or when a parameter a script set (`set_param`) meets a
 condition. It is data, so the editor can draw it and a tool can write it.
 
+- One transition a step, the first that holds, in file order. `*` stands
+  for any other state.
+- A trigger is kept until a transition takes it. Entering a state restarts
+  its animation.
+- A machine runs on a layer; `play` on that layer ends it.
+- The editor does not draw machines yet: scripts, the editor API and the
+  MCP tools write them, and the timeline edits their animations.
+
 ### The editor and tools
 
 - A timeline panel along the bottom: scrub, add, move and remove keys,
