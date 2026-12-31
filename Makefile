@@ -147,7 +147,10 @@ fmt-check: ## Fail if code is not formatted
 layers: ## xtask: engine crates only depend on lower layers
 	$(CARGO) run -q -p xtask -- check-layers
 
-gates: layers ## The architecture check
+tests-layout: ## xtask: the large crates keep their tests in one program
+	$(CARGO) run -q -p xtask -- check-tests
+
+gates: layers tests-layout ## The architecture and test layout checks
 
 ci: fmt-check check check-web gates test ## Everything CI should run
 
