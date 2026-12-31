@@ -158,6 +158,12 @@ pub struct AnimationPlayer {
     /// The state machine it runs from the start, in place of `autoplay`.
     #[export]
     pub machine: String,
+    /// The animation it plays: setting it plays that one, empty stops.
+    /// Key it on another player's timeline to run this one inside it.
+    #[export]
+    pub animation: String,
+    /// The `animation` last obeyed.
+    obeyed: String,
     /// Multiplies time: 1 is the file's pace, 0 holds.
     #[export]
     pub speed: f32,
@@ -185,6 +191,8 @@ impl Default for AnimationPlayer {
             root: "..".into(),
             autoplay: String::new(),
             machine: String::new(),
+            animation: String::new(),
+            obeyed: String::new(),
             speed: 1.0,
             layers: BTreeMap::new(),
             params: BTreeMap::new(),
@@ -882,6 +890,15 @@ impl Node for AnimationPlayer {
 
     fn process(&mut self, dt: f32, ctx: &mut NodeContext) {
         self.load(ctx);
+        if self.animation != self.obeyed && self.handle.is_some() {
+            self.obeyed = self.animation.clone();
+            let name = self.animation.clone();
+            if name.is_empty() {
+                self.stop();
+            } else if !self.play(&name) {
+                self.warn(format!("{} has no animation {name:?}", self.file));
+            }
+        }
         let stop = std::mem::take(&mut self.silence);
         self.drop_sounds(ctx, stop);
         let step = (dt * self.speed).max(0.0);

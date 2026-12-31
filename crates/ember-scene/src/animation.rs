@@ -299,6 +299,10 @@ pub fn mix(a: &Variant, b: &Variant, t: f32) -> Variant {
             lerp(x.b, y.b),
             lerp(x.a, y.a),
         )),
+        // Lists of the same length mix item by item: a mesh's `deform`.
+        (Variant::Array(x), Variant::Array(y)) if x.len() == y.len() => {
+            Variant::Array(x.iter().zip(y).map(|(a, b)| mix(a, b, t)).collect())
+        }
         _ => match (num(a), num(b)) {
             (Some(x), Some(y)) => Variant::Float(f64::from(lerp(x, y))),
             _ => a.clone(),
@@ -313,6 +317,7 @@ pub fn blend(a: &Variant, b: &Variant, t: f32) -> Variant {
         (a, b),
         (Variant::Vec2(_), Variant::Vec2(_))
             | (Variant::Color(_), Variant::Color(_))
+            | (Variant::Array(_), Variant::Array(_))
             | (
                 Variant::Float(_) | Variant::Int(_),
                 Variant::Float(_) | Variant::Int(_)

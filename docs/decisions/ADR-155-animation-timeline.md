@@ -1,6 +1,6 @@
 # ADR-155: the animation timeline
 
-Status: proposed 2026-12-31.
+Status: accepted 2026-12-31. Rounds 1 to 5 built.
 
 ## Context
 

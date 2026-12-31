@@ -326,6 +326,18 @@ impl SceneEditor for Workspace {
         self.doc_mut()?.save_skin(id, name).map_err(text)
     }
 
+    fn import_spine(&mut self, json: &str, into: &str) -> Result<String, String> {
+        // A script reads only what is in the game.
+        let inside = Path::new(json)
+            .components()
+            .all(|c| matches!(c, std::path::Component::Normal(_)));
+        if !inside {
+            return Err(format!("{json}: give a path inside the game folder"));
+        }
+        let made = crate::spine::import(&self.dir, &self.dir.join(json), into)?;
+        Ok(made.report())
+    }
+
     fn make_mesh(&mut self, node: &str, spacing: f32) -> Result<usize, String> {
         let id = self.node(node)?;
         let (_, corners) = self.doc_mut()?.make_mesh(id, spacing).map_err(text)?;

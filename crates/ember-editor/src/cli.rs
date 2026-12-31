@@ -2,6 +2,7 @@
 //!
 //! ```text
 //! ember-editor run <project> <script.luau>   edit scenes with a Luau script
+//! ember-editor import-spine <game> <json>   make a scene from a Spine export
 //! ember-editor classes [--json]              every node class: properties, signals, methods;
 //!                                             the built-in shaders and their parameters
 //! ember-editor check [<project>]             find what is wrong in a project's files
@@ -32,6 +33,11 @@ pub enum Command {
     Run {
         project: String,
         script: String,
+    },
+    ImportSpine {
+        project: String,
+        json: String,
+        into: String,
     },
     Classes {
         json: bool,
@@ -74,6 +80,7 @@ pub enum Command {
 
 pub const USAGE: &str = "\
 usage: ember-editor run <game folder> <script.luau>
+       ember-editor import-spine <game folder> <skeleton.json> [<folder in the game>]
        ember-editor classes [--json]
        ember-editor check [<game folder>]
        ember-editor render <game folder> [<scene>] [-o shot.png] [--size WxH] [--frames N]
@@ -194,7 +201,18 @@ its commands first and types them only if you agree.";
 /// The words that start a command; any other first argument is a path
 /// to open (`./run` opens a folder named `run`).
 pub const NAMES: &[&str] = &[
-    "run", "classes", "check", "render", "play", "mcp", "export", "demo", "docs", "perf", "test",
+    "run",
+    "import-spine",
+    "classes",
+    "check",
+    "render",
+    "play",
+    "mcp",
+    "export",
+    "demo",
+    "docs",
+    "perf",
+    "test",
     "plugins",
 ];
 
@@ -305,6 +323,21 @@ impl Command {
                 };
                 Self::Docs { out: out.clone() }
             }
+            "import-spine" => {
+                if let Some(f) = flags.first() {
+                    return bad(format!("unknown option {f}"));
+                }
+                let (project, json, into) = match words[..] {
+                    [project, json] => (project, json, ""),
+                    [project, json, into] => (project, json, into.as_str()),
+                    _ => return bad("import-spine takes a game folder and a .json file".into()),
+                };
+                Self::ImportSpine {
+                    project: project.clone(),
+                    json: json.clone(),
+                    into: into.into(),
+                }
+            }
             "classes" => {
                 if let Some(f) = flags.iter().find(|f| **f != "--json") {
                     return bad(format!("unknown option {f}"));
@@ -335,6 +368,20 @@ impl Command {
     pub fn run(self, classes: ClassDB) -> i32 {
         match self {
             Self::Run { project, script } => run_script(&project, &script, classes),
+            Self::ImportSpine {
+                project,
+                json,
+                into,
+            } => match crate::spine::import(Path::new(&project), Path::new(&json), &into) {
+                Ok(made) => {
+                    println!("{}", made.report());
+                    0
+                }
+                Err(e) => {
+                    eprintln!("ember-editor: {e}");
+                    1
+                }
+            },
             Self::Classes { json } => {
                 let classes = with_library(classes);
                 print!(
