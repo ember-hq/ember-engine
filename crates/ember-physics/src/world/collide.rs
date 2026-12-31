@@ -12,7 +12,7 @@
 use super::World;
 use crate::body::BodySim;
 use crate::constants::{GRAPH_COLOR_COUNT, speculative_distance};
-use crate::contact::{Contact, ContactSim, ContactUpdateContext, contact_flags, update_contact};
+use crate::contact::{Contact, ContactSim, ContactUpdateContext, contact_flags, update_contact_on};
 use crate::core::NULL_INDEX;
 use crate::events::{ContactBeginTouchEvent, ContactEndTouchEvent};
 use crate::id::{ContactId, ShapeId};
@@ -241,7 +241,7 @@ fn collide_contact(
     let touching = {
         let shape_a = &world.shapes[contact_sim.shape_id_a as usize];
         let shape_b = &world.shapes[contact_sim.shape_id_b as usize];
-        update_contact(
+        update_contact_on(
             update_context,
             contact_sim,
             shape_a,

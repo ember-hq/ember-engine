@@ -115,6 +115,30 @@ pub fn update_contact(
     shape_b: &Shape,
     transform_b: WorldTransform,
     center_offset_b: Vec2,
+) -> bool {
+    update_contact_on(
+        ctx,
+        contact_sim,
+        shape_a,
+        transform_a,
+        center_offset_a,
+        shape_b,
+        transform_b,
+        center_offset_b,
+        None,
+    )
+}
+
+/// [`update_contact`], where `shape_a` may be a piece of solid ground.
+pub(crate) fn update_contact_on(
+    ctx: &ContactUpdateContext,
+    contact_sim: &mut ContactSim,
+    shape_a: &Shape,
+    transform_a: WorldTransform,
+    center_offset_a: Vec2,
+    shape_b: &Shape,
+    transform_b: WorldTransform,
+    center_offset_b: Vec2,
     ground_a: Option<&GroundTop>,
 ) -> bool {
     // Save old manifold
