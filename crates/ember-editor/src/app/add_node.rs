@@ -110,6 +110,11 @@ pub fn class_info(class: &str) -> ClassInfo {
             "Counts down its wait time in seconds, then emits timeout. Once, or again and again; it can start by itself with the scene.",
             None,
         ),
+        "AnimationPlayer" => (
+            "Plays keyed animations on one clock",
+            "Plays the animations of an .eanim file on the nodes under its root: properties that move, script methods called and sounds, then emits animation_finished.",
+            None,
+        ),
         "Tween" => (
             "Animates one property of a node",
             "Moves one property of a node from one value to another over time, along an easing curve, then emits tween_finished.",
@@ -1709,7 +1714,7 @@ mod tests {
 
     fn all() -> Vec<Entry> {
         let groups: Vec<(&'static str, Vec<&'static str>)> = vec![
-            ("Node", vec!["Node", "Timer", "Tween"]),
+            ("Node", vec!["Node", "Timer", "Tween", "AnimationPlayer"]),
             ("Node2D", vec!["Node2D", "Camera2D"]),
             (
                 "CanvasItem",

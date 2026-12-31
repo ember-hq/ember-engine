@@ -71,7 +71,7 @@ impl FileKind {
             "ttf" | "otf" | "fnt" => Self::Font,
             "eshader" => Self::Shader,
             "eproject" => Self::Project,
-            "ron" => Self::Data,
+            "ron" | "eanim" => Self::Data,
             "md" | "markdown" => Self::Note,
             _ => return None,
         })

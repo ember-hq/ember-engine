@@ -178,6 +178,7 @@ pub const BUILTIN_GROUPS: &[(&str, NodeGroup)] = &[
     ("Node", NodeGroup::Node),
     ("Timer", NodeGroup::Node),
     ("Tween", NodeGroup::Node),
+    ("AnimationPlayer", NodeGroup::Node),
     ("AudioPlayer", NodeGroup::Node),
     ("MusicPlayer", NodeGroup::Node),
     ("WorldSeed", NodeGroup::Node),
@@ -224,6 +225,7 @@ pub const BUILTIN_CLASSES: &[&str] = &[
     "Node",
     "Timer",
     "Tween",
+    "AnimationPlayer",
     "AudioPlayer",
     "MusicPlayer",
     "WorldSeed",
@@ -283,6 +285,7 @@ pub fn register_builtin(classes: &mut ClassDB) {
     add::<crate::PlainNode>(classes);
     add::<crate::Timer>(classes);
     add::<crate::Tween>(classes);
+    add::<crate::AnimationPlayer>(classes);
     add::<crate::AudioPlayer>(classes);
     add::<crate::MusicPlayer>(classes);
     add::<crate::WorldSeedNode>(classes);

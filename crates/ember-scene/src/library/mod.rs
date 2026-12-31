@@ -24,6 +24,7 @@
 //! | [`HingeJoint2D`] | pins two bodies so they turn around it; breaks ([`JointBroken`]) |
 //! | [`WeldJoint2D`] | glues two bodies; breaks ([`JointBroken`]) |
 //! | [`Tween`] | animates one property of a node, then emits [`TweenFinished`] |
+//! | [`AnimationPlayer`] | plays the keyed animations of a `.eanim` file |
 //! | [`Path2D`] | a line of points |
 //! | [`PathFollow2D`] | rides its parent path ([`PathEnded`]) |
 //! | [`Darkness2D`] | darkens what is below its `z` (v0.4 L3) |
@@ -43,6 +44,7 @@
 //! without one sets what they need itself (`Sprite::set_texture`, …).
 //! The drawable ones share the [`CanvasItem`] behaviour.
 
+mod animation;
 mod audio;
 mod camera;
 mod canvas;
@@ -71,6 +73,7 @@ mod timer;
 mod tween;
 mod wind;
 
+pub use animation::AnimationPlayer;
 pub use audio::{AudioPlayer, MusicPlayer};
 pub use camera::{Camera2D, FrameTarget, WorldView, whole_zoom};
 pub use canvas::CanvasItem;
