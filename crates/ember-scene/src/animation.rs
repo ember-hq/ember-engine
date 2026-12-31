@@ -1,7 +1,7 @@
 //! Animation files (`.eanim`, ADR-155): named animations of keyed tracks,
 //! as data, and how a value is read out of them at a time.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use ember_assets::{Asset, AssetError, AssetLoadContext};
 use ember_core::{Color, Variant};
@@ -18,6 +18,112 @@ pub struct AnimationFile {
     pub format: u32,
     #[serde(default)]
     pub animations: BTreeMap<String, Animation>,
+    /// State machines over those animations, by name.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub machines: BTreeMap<String, Machine>,
+}
+
+/// States that each play an animation, and when to go from one to another.
+#[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
+pub struct Machine {
+    /// The state it begins in.
+    pub start: String,
+    pub states: BTreeMap<String, MachineState>,
+    /// In order: the first that holds is taken.
+    #[serde(default)]
+    pub transitions: Vec<Transition>,
+}
+
+/// One state of a [`Machine`].
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct MachineState {
+    pub animation: String,
+    /// Multiplies the player's speed while in this state.
+    #[serde(default = "one")]
+    pub speed: f32,
+}
+
+/// A way from one state to another.
+#[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
+pub struct Transition {
+    /// A state, or `*` for any but `to`.
+    pub from: String,
+    pub to: String,
+    /// Seconds of crossfade.
+    #[serde(default)]
+    pub blend: f32,
+    /// All of these must hold.
+    #[serde(default)]
+    pub when: Vec<Condition>,
+    /// Only once the animation reaches its end, or the end of a lap.
+    #[serde(default)]
+    pub at_end: bool,
+}
+
+/// What a [`Transition`] asks of the parameters a script sets.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub enum Condition {
+    Is(String, Variant),
+    /// Also holds while the parameter is not set.
+    Not(String, Variant),
+    Above(String, f64),
+    Below(String, f64),
+    /// The trigger was pulled; taking the transition uses it up.
+    Trigger(String),
+}
+
+impl Condition {
+    /// Whether it holds for these parameters and pulled triggers.
+    pub fn holds(&self, params: &BTreeMap<String, Variant>, triggers: &BTreeSet<String>) -> bool {
+        let number = |name: &str| match params.get(name) {
+            Some(Variant::Int(i)) => Some(*i as f64),
+            Some(Variant::Float(f)) => Some(*f),
+            _ => None,
+        };
+        let is = |name: &str, value: &Variant| match value {
+            Variant::Int(i) => number(name) == Some(*i as f64),
+            Variant::Float(f) => number(name) == Some(*f),
+            _ => params.get(name) == Some(value),
+        };
+        match self {
+            Self::Is(name, value) => is(name, value),
+            Self::Not(name, value) => !is(name, value),
+            Self::Above(name, limit) => number(name).is_some_and(|n| n > *limit),
+            Self::Below(name, limit) => number(name).is_some_and(|n| n < *limit),
+            Self::Trigger(name) => triggers.contains(name),
+        }
+    }
+}
+
+impl Machine {
+    /// What is wrong with it against the animations of `file`, if anything.
+    pub fn check(&self, file: &AnimationFile) -> Result<(), String> {
+        let state = |name: &str| {
+            self.states
+                .contains_key(name)
+                .then_some(())
+                .ok_or_else(|| format!("there is no state {name:?}"))
+        };
+        state(&self.start)?;
+        for (name, s) in &self.states {
+            if !file.animations.contains_key(&s.animation) {
+                return Err(format!(
+                    "state {name:?}: there is no animation {:?}",
+                    s.animation
+                ));
+            }
+            if !(s.speed >= 0.0 && s.speed.is_finite()) {
+                return Err(format!("state {name:?}: `speed` is 0 or more"));
+            }
+        }
+        for t in &self.transitions {
+            if t.from != "*" {
+                state(&t.from)?;
+            }
+            state(&t.to)?;
+        }
+        Ok(())
+    }
 }
 
 /// What an animation does at its end.

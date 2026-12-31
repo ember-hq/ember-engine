@@ -223,6 +223,21 @@ pub const ENTRIES: &[(&str, &str, &str)] = &[
         "Takes an animation out of its file.",
     ),
     (
+        "machines",
+        "editor.machines(file) -> table",
+        "The state machines of a `.eanim` file, by name: `{ start, states, transitions }`.",
+    ),
+    (
+        "set_machine",
+        "editor.set_machine(file, name, { start, states, transitions? })",
+        "Makes or replaces a state machine. `states` maps a name to an animation, or to `{ animation, speed? }`. A transition is `{ from, to, blend?, at_end?, when? }`; `from` may be `\"*\"`, and `when` lists `{ param }` (a trigger) or `{ param, \"is\"|\"not\"|\"above\"|\"below\", value }`.",
+    ),
+    (
+        "remove_machine",
+        "editor.remove_machine(file, name)",
+        "Takes a state machine out of its file.",
+    ),
+    (
         "set_key",
         "editor.set_key(file, name, at, key)",
         "A key at `at` seconds, in place of one there. `{ node, property, value, ease? }` moves a property, `{ node?, method, args? }` calls a script method, `{ clip, volume?, pitch? }` plays a sound.",
@@ -425,6 +440,9 @@ pub(crate) fn api<'scope, 'env, 'a: 'env, 'b: 'env>(
         ("animation", "read"),
         ("set_animation", "set"),
         ("remove_animation", "remove"),
+        ("machines", "machines"),
+        ("set_machine", "set_machine"),
+        ("remove_machine", "remove_machine"),
         ("set_key", "set_key"),
         ("remove_key", "remove_key"),
         ("move_key", "move_key"),
@@ -707,8 +725,8 @@ fn animation_args(
     values: mlua::MultiValue,
 ) -> mlua::Result<std::collections::BTreeMap<String, Variant>> {
     let leading: &[&str] = match op {
-        "read" => &["file"],
-        "set" | "remove" => &["file", "name"],
+        "read" | "machines" => &["file"],
+        "set" | "remove" | "set_machine" | "remove_machine" => &["file", "name"],
         "move_key" => &["file", "name", "from", "to"],
         _ => &["file", "name", "at"],
     };

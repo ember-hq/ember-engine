@@ -4,7 +4,8 @@
 
 use ember_core::{Color, Variant};
 use ember_scene::animation::{
-    ANIMATION_FORMAT, Animation, AnimationFile, AnimationRepeat, KeyData, KeyEase, Track, TrackId,
+    ANIMATION_FORMAT, Animation, AnimationFile, AnimationRepeat, Condition, KeyData, KeyEase,
+    Machine, MachineState, Track, TrackId, Transition,
 };
 use glam::Vec2;
 use std::collections::BTreeMap;
@@ -50,6 +51,7 @@ pub fn load(dir: &Path, rel: &str) -> Result<AnimationFile, String> {
         None => Ok(AnimationFile {
             format: ANIMATION_FORMAT,
             animations: BTreeMap::new(),
+            machines: BTreeMap::new(),
         }),
     }
 }
@@ -67,17 +69,22 @@ pub fn save(dir: &Path, rel: &str, file: &AnimationFile) -> Result<(), String> {
 }
 
 /// One of the operations of `editor.*` and the MCP tools: `read`, `set`,
-/// `remove`, `set_key`, `remove_key` or `move_key`.
+/// `remove`, `set_key`, `remove_key`, `move_key`, `machines`,
+/// `set_machine` or `remove_machine`.
 pub fn run(dir: &Path, op: &str, args: &Args) -> Result<Variant, String> {
     let rel = string(args, "file")?.ok_or("`file` is needed: the .eanim file")?;
     let mut file = load(dir, &rel)?;
-    if op == "read" {
+    if op == "read" || op == "machines" {
         if text(dir, &rel)?.is_none() {
             return Err(format!("{rel}: there is no such file"));
         }
-        return Ok(describe(&file));
+        return Ok(if op == "read" {
+            describe(&file)
+        } else {
+            describe_machines(&file)
+        });
     }
-    let name = string(args, "name")?.ok_or("`name` is needed: the animation")?;
+    let name = string(args, "name")?.ok_or("`name` is needed")?;
     change(&mut file, op, &name, args)?;
     save(dir, &rel, &file)?;
     Ok(Variant::Nil)
@@ -112,6 +119,19 @@ pub fn change(file: &mut AnimationFile, op: &str, name: &str, args: &Args) -> Re
             };
         }
         return Ok(());
+    }
+    if op == "set_machine" {
+        let machine = machine(args)?;
+        machine.check(file)?;
+        file.machines.insert(name.into(), machine);
+        return Ok(());
+    }
+    if op == "remove_machine" {
+        return file
+            .machines
+            .remove(name)
+            .map(drop)
+            .ok_or_else(|| format!("there is no machine {name:?}"));
     }
     let missing = || format!("there is no animation {name:?}");
     if op == "remove" {
@@ -178,6 +198,143 @@ fn key_data(id: &TrackId, args: &Args) -> Result<KeyData, String> {
             pitch: number(args, "pitch")?.unwrap_or(1.0),
         },
     })
+}
+
+/// Named entries; an empty list is no entries too.
+fn entries<'a>(
+    v: Option<&'a Variant>,
+    what: &str,
+) -> Result<Vec<(&'a String, &'a Variant)>, String> {
+    match v {
+        Some(Variant::Map(m)) => Ok(m.iter().collect()),
+        Some(Variant::Array(a)) if a.is_empty() => Ok(Vec::new()),
+        None | Some(Variant::Nil) => Ok(Vec::new()),
+        Some(_) => Err(format!("{what} is a table of names")),
+    }
+}
+
+fn list<'a>(v: Option<&'a Variant>, what: &str) -> Result<&'a [Variant], String> {
+    match v {
+        Some(Variant::Array(a)) => Ok(a),
+        Some(Variant::Map(m)) if m.is_empty() => Ok(&[]),
+        None | Some(Variant::Nil) => Ok(&[]),
+        Some(_) => Err(format!("{what} is a list")),
+    }
+}
+
+fn fields(v: &Variant, what: &str) -> Result<Args, String> {
+    match v {
+        Variant::Map(m) => Ok(m.clone()),
+        _ => Err(format!("{what} is a table")),
+    }
+}
+
+fn machine(args: &Args) -> Result<Machine, String> {
+    let mut states = BTreeMap::new();
+    for (name, v) in entries(args.get("states"), "`states`")? {
+        let state = match v {
+            Variant::String(animation) => MachineState {
+                animation: animation.clone(),
+                speed: 1.0,
+            },
+            v => {
+                let f = fields(v, "a state")?;
+                MachineState {
+                    animation: string(&f, "animation")?.ok_or("a state needs `animation`")?,
+                    speed: number(&f, "speed")?.unwrap_or(1.0),
+                }
+            }
+        };
+        states.insert(name.clone(), state);
+    }
+    let mut transitions = Vec::new();
+    for v in list(args.get("transitions"), "`transitions`")? {
+        let f = fields(v, "a transition")?;
+        transitions.push(Transition {
+            from: string(&f, "from")?.ok_or("a transition needs `from`")?,
+            to: string(&f, "to")?.ok_or("a transition needs `to`")?,
+            blend: number(&f, "blend")?.unwrap_or(0.0),
+            at_end: f.get("at_end") == Some(&Variant::Bool(true)),
+            when: list(f.get("when"), "`when`")?
+                .iter()
+                .map(condition)
+                .collect::<Result<_, _>>()?,
+        });
+    }
+    Ok(Machine {
+        start: string(args, "start")?.ok_or("`start` is needed: the first state")?,
+        states,
+        transitions,
+    })
+}
+
+/// `{ param }` is a trigger, else `{ param, op, value }`.
+fn condition(v: &Variant) -> Result<Condition, String> {
+    let shape = "a condition is { param } or { param, \"is\"|\"not\"|\"above\"|\"below\", value }";
+    let Variant::Array(items) = v else {
+        return Err(shape.into());
+    };
+    match items.as_slice() {
+        [Variant::String(p)] => Ok(Condition::Trigger(p.clone())),
+        [Variant::String(p), Variant::String(op), v] => {
+            let limit = || as_number(v).map(f64::from).ok_or_else(|| shape.to_string());
+            match op.as_str() {
+                "is" => Ok(Condition::Is(p.clone(), value(v))),
+                "not" => Ok(Condition::Not(p.clone(), value(v))),
+                "above" => Ok(Condition::Above(p.clone(), limit()?)),
+                "below" => Ok(Condition::Below(p.clone(), limit()?)),
+                _ => Err(shape.into()),
+            }
+        }
+        _ => Err(shape.into()),
+    }
+}
+
+/// The machines as plain values, in the shape `set_machine` takes.
+fn describe_machines(file: &AnimationFile) -> Variant {
+    let text = |s: &str| Variant::String(s.into());
+    let condition = |c: &Condition| {
+        let items = match c {
+            Condition::Trigger(p) => vec![text(p)],
+            Condition::Is(p, v) => vec![text(p), text("is"), v.clone()],
+            Condition::Not(p, v) => vec![text(p), text("not"), v.clone()],
+            Condition::Above(p, n) => vec![text(p), text("above"), Variant::Float(*n)],
+            Condition::Below(p, n) => vec![text(p), text("below"), Variant::Float(*n)],
+        };
+        Variant::Array(items)
+    };
+    let machine = |m: &Machine| {
+        let states = m.states.iter().map(|(name, s)| {
+            let state = map([
+                ("animation", text(&s.animation)),
+                ("speed", seconds(s.speed)),
+            ]);
+            (name.clone(), state)
+        });
+        let transitions = m.transitions.iter().map(|t| {
+            map([
+                ("from", text(&t.from)),
+                ("to", text(&t.to)),
+                ("blend", seconds(t.blend)),
+                ("at_end", Variant::Bool(t.at_end)),
+                (
+                    "when",
+                    Variant::Array(t.when.iter().map(condition).collect()),
+                ),
+            ])
+        });
+        map([
+            ("start", text(&m.start)),
+            ("states", Variant::Map(states.collect())),
+            ("transitions", Variant::Array(transitions.collect())),
+        ])
+    };
+    Variant::Map(
+        file.machines
+            .iter()
+            .map(|(name, m)| (name.clone(), machine(m)))
+            .collect(),
+    )
 }
 
 fn numbers(v: &Variant) -> Option<Vec<f32>> {

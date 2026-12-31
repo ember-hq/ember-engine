@@ -323,6 +323,11 @@ On a node of that class only. A script's own field or function of the same name 
 | AnimationPlayer | `player:is_playing(layer?) → bool` | Whether the clock of that layer, or of any, is running. |
 | AnimationPlayer | `player:current(layer?) → string` | The animation playing or paused; `""` when stopped. |
 | AnimationPlayer | `player:time(layer?) → number` | Seconds into the current animation. |
+| AnimationPlayer | `player:start_machine(name, {layer?, blend?, weight?}?)` | Runs a state machine of its file: its first state, then whatever its transitions say. The one already running goes on; `play` on the same layer ends it. An error for a name the file does not have. |
+| AnimationPlayer | `player:state(layer?) → string` | The state that layer's machine is in; `""` without one. |
+| AnimationPlayer | `player:set_param(name, value)` | Sets what machine transitions ask about; `nil` unsets it. |
+| AnimationPlayer | `player:param(name) → any` | What `set_param` set, or `nil`. |
+| AnimationPlayer | `player:trigger(name)` | Pulls a trigger: it stays pulled until a transition takes it. |
 | AnimatedSprite | `sprite:play(clip?)` | Plays a clip: another one from its start, the one playing goes on undisturbed. An error for a clip it does not have. |
 | AnimatedSprite | `sprite:restart()` | Plays the clip again from its first frame. |
 | AnimatedSprite | `sprite:stop()` | Stops on the clip's first frame. |
@@ -489,6 +494,9 @@ Only in an **editor script**, run by `ember-editor run <project> <script.luau>`,
 | `editor.animation(file) -> table` | The animations of a `.eanim` file, by name: `{ length, repeat, tracks }`, each track with its `node`, `property` and `keys`. |
 | `editor.set_animation(file, name, { length?, repeat? }?)` | Makes an animation, and its file, or changes its length or `repeat` (`"Once"`, `"Loop"`, `"PingPong"`). Written at once, like every change to a `.eanim` file. |
 | `editor.remove_animation(file, name)` | Takes an animation out of its file. |
+| `editor.machines(file) -> table` | The state machines of a `.eanim` file, by name: `{ start, states, transitions }`. |
+| `editor.set_machine(file, name, { start, states, transitions? })` | Makes or replaces a state machine. `states` maps a name to an animation, or to `{ animation, speed? }`. A transition is `{ from, to, blend?, at_end?, when? }`; `from` may be `"*"`, and `when` lists `{ param }` (a trigger) or `{ param, "is"|"not"|"above"|"below", value }`. |
+| `editor.remove_machine(file, name)` | Takes a state machine out of its file. |
 | `editor.set_key(file, name, at, key)` | A key at `at` seconds, in place of one there. `{ node, property, value, ease? }` moves a property, `{ node?, method, args? }` calls a script method, `{ clip, volume?, pitch? }` plays a sound. |
 | `editor.remove_key(file, name, at, track?)` | Takes a key away. `track` is `{ node, property }`, `{ node }` for calls, or nothing for sounds. |
 | `editor.move_key(file, name, from, to, track?)` | Moves the key at `from` seconds to `to`, on the same track. |
@@ -567,6 +575,7 @@ What `h.name` reads and writes on each built-in class, with its kind, its defaul
 | `file` | string | `""` | The animation file (.eanim) it plays from. |
 | `root` | string | `".."` | The node the paths of the tracks start from, as a path from the player (.. is its parent). |
 | `autoplay` | string | `""` | The animation it starts with. Empty: waits for play. |
+| `machine` | string | `""` | The state machine it runs from the start, in place of autoplay. |
 | `speed` | number | `1` | Multiplies time: 1 is the file's pace, 0 holds. |
 
 ### Area2D

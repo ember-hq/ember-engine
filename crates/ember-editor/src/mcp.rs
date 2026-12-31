@@ -363,12 +363,13 @@ fn tools() -> Vec<Tool> {
                 node plays: each animation's length, repeat and tracks. A value track has a node \
                 (a path from the player's root), a property and keys {at, value, ease}; a call \
                 track a node and keys {at, method, args}; the sound track keys {at, clip, volume, \
-                pitch}."
+                pitch}. With machines: true, the file's state machines instead."
                 .into(),
             schema: json!({
                 "type": "object",
                 "properties": {
                     "file": { "type": "string", "description": "From the game folder, ending in .eanim." },
+                    "machines": { "type": "boolean" },
                 },
                 "required": ["file"],
                 "additionalProperties": false,
@@ -385,14 +386,18 @@ fn tools() -> Vec<Tool> {
                 node and property moves that property (value: a number, true/false, text, [x, y] \
                 or [r, g, b, a]); with method it calls a script method; with clip it plays a \
                 sound. For remove_key and move_key, node and property name the track, node alone \
-                the calls, neither the sounds."
+                the calls, neither the sounds. set_machine makes or replaces a state machine \
+                (name, start, states, transitions) and remove_machine takes one out."
                 .into(),
             schema: json!({
                 "type": "object",
                 "properties": {
                     "file": { "type": "string", "description": "From the game folder, ending in .eanim." },
-                    "op": { "type": "string", "enum": ["set", "remove", "set_key", "remove_key", "move_key"] },
-                    "name": { "type": "string", "description": "The animation." },
+                    "op": { "type": "string", "enum": ["set", "remove", "set_key", "remove_key", "move_key", "set_machine", "remove_machine"] },
+                    "name": { "type": "string", "description": "The animation, or the machine." },
+                    "start": { "type": "string", "description": "set_machine: the first state." },
+                    "states": { "type": "object", "description": "set_machine: name to an animation, or to {animation, speed}." },
+                    "transitions": { "type": "array", "description": "set_machine: {from, to, blend, at_end, when}; from may be *; when lists [param] (a trigger) or [param, is|not|above|below, value]." },
                     "length": { "type": "number", "description": "set: seconds." },
                     "repeat": { "type": "string", "enum": ["Once", "Loop", "PingPong"] },
                     "at": { "type": "number", "description": "set_key, remove_key: seconds." },

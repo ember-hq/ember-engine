@@ -189,7 +189,7 @@ impl EditorApp {
             .map(|(k, v)| (k.clone(), variant_of(v)))
             .collect();
         let out = crate::animations::run(&root, op, &args)?;
-        if op != "read" {
+        if op != "read" && op != "machines" {
             self.status = format!("{who} changed an animation");
         }
         Ok(json_of(&out))
@@ -214,14 +214,18 @@ impl EditorApp {
             "select" => self.bridge_select(args, who),
             "run_luau" if self.play.is_some() => editing().map(|()| Value::Null),
             "run_luau" => self.bridge_luau(args, who, ctx),
+            "animation_read" if args["machines"] == true => {
+                self.bridge_animation(args, "machines", who)
+            }
             "animation_read" => self.bridge_animation(args, "read", who),
             "animation_change" => {
                 let op = args["op"].as_str().unwrap_or_default();
                 match op {
-                    "set" | "remove" | "set_key" | "remove_key" | "move_key" => {
-                        self.bridge_animation(args, op, who)
-                    }
-                    _ => Err("`op` is set, remove, set_key, remove_key or move_key".into()),
+                    "set" | "remove" | "set_key" | "remove_key" | "move_key" | "set_machine"
+                    | "remove_machine" => self.bridge_animation(args, op, who),
+                    _ => Err("`op` is set, remove, set_key, remove_key, move_key, \
+                         set_machine or remove_machine"
+                        .into()),
                 }
             }
             "console" => self.bridge_console(args, who, ctx),

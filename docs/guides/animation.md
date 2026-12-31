@@ -87,6 +87,9 @@ editor.set_key(file, "open", 0.8, { node = "Door", property = "rotation", value 
 editor.set_key(file, "open", 0.4, { node = ".", method = "let_light_in" })
 ```
 
+`editor.set_machine(file, name, { start = "idle", states = {...},
+transitions = {...} })` writes a machine (`when = { { "speed", "above", 10 } }`),
+`editor.machines(file)` reads them and `remove_machine` takes one out.
 `editor.animation(file)` reads it back; `remove_key`, `move_key` and
 `remove_animation` take things away. An AI working through the editor bridge
 has `animation_read` and `animation_change`. Every change is written to the
@@ -124,6 +127,55 @@ anim:stop({ layer = 1, blend = 0.2 })
   values as they are.
 - `animation_finished` gives the animation's name, whatever its layer.
 
+## State machines
+
+A machine says which animation plays, and when to go to another. It lives in
+the same file, next to the animations:
+
+```ron
+machines: {
+    "hero": (
+        start: "idle",
+        states: {
+            "idle": (animation: "idle"),
+            "walk": (animation: "walk", speed: 1.5),
+            "jump": (animation: "jump"),
+        },
+        transitions: [
+            (from: "*", to: "jump", when: [Trigger("jump")]),
+            (from: "idle", to: "walk", blend: 0.2, when: [Above("speed", 10.0)]),
+            (from: "walk", to: "idle", blend: 0.2, when: [Below("speed", 10.0)]),
+            (from: "jump", to: "idle", at_end: true),
+        ],
+    ),
+},
+```
+
+Set the player's `machine` to `hero`, then tell it what happens:
+
+```lua
+local anim = self:get_node("Anim")
+anim:set_param("speed", math.abs(velocity.x))
+if input.is_action_just_pressed("jump") then
+    anim:trigger("jump")
+end
+```
+
+- Each step takes at most one transition: the first in the list that holds.
+  `from: "*"` means any state but the one it goes to.
+- All conditions of `when` must hold: `Trigger`, `Is`, `Not`, `Above`,
+  `Below`. An unset parameter is above and below nothing, and is no value,
+  so only `Not` holds.
+- With `at_end`, it waits for the animation to end, or to finish a lap of
+  one that repeats.
+- A trigger stays pulled until a transition takes it, so a jump pressed a
+  little early is not lost. `set_param(name, nil)` lets it go.
+- Entering a state starts its animation from the beginning, after `blend`
+  seconds of crossfade. A state's `speed` multiplies the player's.
+- `anim:state()` says where it is. `anim:start_machine(name, {layer, blend,
+  weight})` runs one on any layer, and `play` on that layer ends it.
+- Paused layers and a `speed` of 0 take no transitions.
+
 ## The node
 
 | Property | |
@@ -131,6 +183,7 @@ anim:stop({ layer = 1, blend = 0.2 })
 | `file` | the `.eanim` file |
 | `root` | where the tracks' paths start (`..`) |
 | `autoplay` | the animation to start with |
+| `machine` | the state machine to run from the start, in place of `autoplay` |
 | `speed` | 1 is the file's pace, 0 holds |
 
 ## From a script
@@ -148,7 +201,8 @@ end
 
 `play(name?, {blend?, from?, speed?, layer?, weight?}?)`,
 `stop({layer?, blend?}?)`, `pause(layer?)`, `seek(seconds, layer?)`,
-`is_playing(layer?)`, `current(layer?)` and `time(layer?)`. Without a layer,
+`is_playing(layer?)`, `current(layer?)`, `time(layer?)`, and for machines
+`start_machine`, `state(layer?)`, `set_param`, `param` and `trigger`. Without a layer,
 `stop`, `pause` and `is_playing` mean all of them, and the others the base.
 `speed` belongs to the player, so every layer shares it.
 
