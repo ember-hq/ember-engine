@@ -12,9 +12,9 @@ use super::overlay::{self, Overlay};
 use ember_core::math::Rect;
 use ember_core::{Color, Image};
 use ember_servers::{
-    BlendMode, Camera2d, Circle, ColorVertex, FontId, Light, Material, Outlines, Picture,
-    RenderFeature, RenderingServer, ServerError, ShaderCode, ShaderId, SpriteFx, TextMetrics,
-    TextureFilter, TextureId,
+    BlendMode, Camera2d, Circle, ColorVertex, FontId, Light, Material, MeshVertex, Outlines,
+    Picture, RenderFeature, RenderingServer, ServerError, ShaderCode, ShaderId, SpriteFx,
+    TextMetrics, TextureFilter, TextureId,
 };
 use glam::{Affine2, Vec2};
 
@@ -320,6 +320,9 @@ impl<R: RenderingServer> RenderingServer for Tap<R> {
     }
     fn draw_triangles(&mut self, vertices: &[ColorVertex]) {
         self.inner.draw_triangles(vertices);
+    }
+    fn draw_mesh(&mut self, texture: TextureId, vertices: &[MeshVertex], indices: &[u16]) {
+        self.inner.draw_mesh(texture, vertices, indices);
     }
     fn draw_sprite(&mut self, texture: TextureId, dst: Rect, src: Option<Rect>, tint: Color) {
         self.inner.draw_sprite(texture, dst, src, tint);

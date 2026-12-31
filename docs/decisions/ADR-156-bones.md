@@ -1,6 +1,6 @@
 # ADR-156: bones
 
-Status: accepted 2026-12-31. Rounds 1 and 2 built.
+Status: accepted 2026-12-31. Rounds 1 to 3 built.
 
 ## Context
 
@@ -63,9 +63,10 @@ and region each shows. `Skeleton2D.skin` picks one; scripts change it.
   bones by weight. Its mesh and weights are a `.emesh` text file.
 - It needs textured triangles in the renderer: a new `RenderingServer`
   method with a default, drawn by wgpu on desktop and web.
-- The editor traces an outline from the picture's transparency, fills it
-  with triangles, gives first weights by distance to the bones, and lets a
-  person move corners and paint weights.
+- The editor covers the picture's solid pixels with a grid of triangles
+  (even triangles bend better than ones fanned from an outline), gives
+  first weights by distance to the bones lying over the picture, and lets
+  a person move corners and paint weights.
 
 ### The editor and tools
 

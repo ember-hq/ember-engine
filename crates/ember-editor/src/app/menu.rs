@@ -98,6 +98,8 @@ fn menus() -> Vec<(&'static str, Vec<Entry>)> {
                 Item("Set Rest Pose", String::new(), C::SetRestPose),
                 Item("Reset to Rest Pose", String::new(), C::ResetPose),
                 Item("Save Skin", String::new(), C::SaveSkin),
+                Item("Make Mesh", String::new(), C::MakeMesh),
+                Item("Paint Weights", String::new(), C::PaintWeights),
                 Separator,
                 Item(
                     "Settings…",

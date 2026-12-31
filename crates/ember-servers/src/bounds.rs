@@ -223,6 +223,11 @@ impl RenderingServer for BoundsRecorder<'_> {
             self.point(p);
         }
     }
+    fn draw_mesh(&mut self, _texture: TextureId, vertices: &[crate::MeshVertex], _indices: &[u16]) {
+        for v in vertices {
+            self.point(v.pos);
+        }
+    }
     fn draw_sprite(&mut self, _texture: TextureId, dst: Rect, _src: Option<Rect>, _tint: Color) {
         self.rect(dst);
     }

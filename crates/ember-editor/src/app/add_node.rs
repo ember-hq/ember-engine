@@ -130,6 +130,11 @@ pub fn class_info(class: &str) -> ClassInfo {
             "Put it under a bone to make that bone lag behind and settle: a tail, ears, hair.",
             None,
         ),
+        "Mesh2D" => (
+            "A picture that bends",
+            "A picture cut into triangles that follow the bones of its skeleton. Edit > Make Mesh turns a Sprite into one.",
+            None,
+        ),
         "Bone2D" => (
             "A bone that carries pictures",
             "A bone, from its joint to its tip. Put pictures and hitboxes under it, and turn it to pose them.",

@@ -93,6 +93,22 @@ pub trait SceneEditor {
     fn save_skin(&mut self, _node: &str, _name: &str) -> Result<usize, String> {
         Err("no skins here".into())
     }
+    /// Make the mesh of a `Sprite` or `Mesh2D`. How many corners.
+    fn make_mesh(&mut self, _node: &str, _spacing: f32) -> Result<usize, String> {
+        Err("no meshes here".into())
+    }
+    /// Give or take a bone's hold on the corners near a point of the
+    /// picture. How many corners.
+    fn paint_weight(
+        &mut self,
+        _node: &str,
+        _bone: &str,
+        _at: (f32, f32),
+        _radius: f32,
+        _amount: f32,
+    ) -> Result<usize, String> {
+        Err("no meshes here".into())
+    }
     /// An operation on a `.eanim` file, for `editor.animation` and the
     /// functions that change one.
     fn animation(
@@ -211,6 +227,16 @@ pub const ENTRIES: &[(&str, &str, &str)] = &[
         "save_skin",
         "editor.save_skin(node, name) -> count",
         "Writes the pictures the parts of a `Skeleton2D` show now into its `.eskin` file as the skin `name`.",
+    ),
+    (
+        "make_mesh",
+        "editor.make_mesh(node, spacing?) -> count",
+        "Makes the mesh of a `Sprite` or `Mesh2D` under a skeleton: triangles `spacing` pixels wide that follow the bones over the picture. Returns how many corners.",
+    ),
+    (
+        "paint_weight",
+        "editor.paint_weight(node, bone, x, y, radius, amount) -> count",
+        "Gives (`amount` up to 1) or takes (down to -1) a bone's hold on the mesh corners within `radius` of the picture pixel `x, y`. `bone` is a path from the skeleton.",
     ),
     (
         "group",
@@ -544,6 +570,22 @@ pub(crate) fn api<'scope, 'env, 'a: 'env, 'b: 'env>(
         scope.create_function(move |lua, (node, name): (String, String)| {
             step(lua, ed, |e| e.save_skin(&node, &name))
         })?,
+    )?;
+    t.set(
+        "make_mesh",
+        scope.create_function(move |lua, (node, spacing): (String, Option<f32>)| {
+            step(lua, ed, |e| e.make_mesh(&node, spacing.unwrap_or(0.0)))
+        })?,
+    )?;
+    t.set(
+        "paint_weight",
+        scope.create_function(
+            move |lua, (node, bone, x, y, radius, amount): (String, String, f32, f32, f32, f32)| {
+                step(lua, ed, |e| {
+                    e.paint_weight(&node, &bone, (x, y), radius, amount)
+                })
+            },
+        )?,
     )?;
     t.set(
         "rename",

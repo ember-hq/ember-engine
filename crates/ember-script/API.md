@@ -491,6 +491,8 @@ Only in an **editor script**, run by `ember-editor run <project> <script.luau>`,
 | `editor.set_rest(node) -> count` | Keeps the pose of the bones of `node` and under it as their rest pose. |
 | `editor.reset_pose(node) -> count` | Puts the bones of `node` and under it back in their rest pose. |
 | `editor.save_skin(node, name) -> count` | Writes the pictures the parts of a `Skeleton2D` show now into its `.eskin` file as the skin `name`. |
+| `editor.make_mesh(node, spacing?) -> count` | Makes the mesh of a `Sprite` or `Mesh2D` under a skeleton: triangles `spacing` pixels wide that follow the bones over the picture. Returns how many corners. |
+| `editor.paint_weight(node, bone, x, y, radius, amount) -> count` | Gives (`amount` up to 1) or takes (down to -1) a bone's hold on the mesh corners within `radius` of the picture pixel `x, y`. `bone` is a path from the skeleton. |
 | `editor.group(node, group, on?)` | Puts the node in a group, or takes it out with `on = false`. |
 | `editor.connect(from, signal, to, method)` | Connects a signal of `from` to a function of `to`, saved with the scene. |
 | `editor.undo() -> boolean` | Undoes the last change (one `editor` call is one change); false if there was none. |
@@ -937,6 +939,21 @@ What `h.name` reads and writes on each built-in class, with its kind, its defaul
 | `visible` | bool | `true` | Off hides the node and its children. They still run. |
 | `z` | number | `0` | Draw order: higher draws on top. It adds to the parent's z; nodes with the same z draw in tree order. |
 | `edits` | table | `{}` | What was changed since it was filled, packed: what a game saves and gives back. With scrolls only the blocks that differ from what matter_needed filled in; without, all the matter in the box. |
+
+### Mesh2D
+
+| Property | Kind | Default | What it does |
+|---|---|---|---|
+| `position` | vector | `vec2(0, 0)` | Where the node is, in pixels from its parent's origin. |
+| `rotation` | number | `0` | How far the node is turned, in radians. Positive turns clockwise. |
+| `scale` | vector | `vec2(1, 1)` | How big the node is drawn on each axis: 1 is its own size, -1 flips it. |
+| `texture` | string | `""` | The picture. |
+| `mesh` | string | `""` | Its triangles and weights (.emesh). |
+| `centered` | bool | `true` | The picture's middle is on the node's place. |
+| `modulate` | color | `{ r = 1, g = 1, b = 1, a = 1 }` | Tints the picture: white keeps its colours, and its alpha fades it. |
+| `filter` | string | `"Linear"` | Nearest keeps pixel art sharp when it grows. Linear smooths it. |
+| `visible` | bool | `true` | Off hides the node and its children. They still run. |
+| `z` | number | `0` | Draw order: higher draws on top. It adds to the parent's z; nodes with the same z draw in tree order. |
 
 ### MusicPlayer
 

@@ -74,14 +74,14 @@ pub use library::{
     AnimationPlayer, Area2D, AudioPlayer, BodyEntered, BodyExited, Bone2D, Camera2D, CanvasItem,
     CanvasLayer, CarvableSprite, CollisionObject2D, CollisionShape2D, CollisionShapeKind,
     ConvexShapeSource, Darkness2D, EmissionShape, Grains2D, GroundHit, HingeJoint2D, JointBroken,
-    KinematicBody2D, Label2D, LayerNoise, Light2D, LoadedTexture, MusicPlayer, NoiseGround,
-    NoiseLayer, NoisePreview, NoiseThumb, Occluder2D, Parallax, ParallaxLayer, ParallaxView,
-    Particles2D, ParticlesFinished, Path2D, PathEnded, PathFollow2D, PlainNode, PlayOptions,
-    Reach2D, RigidBody2D, Scatter2D, ScatterKind, ScatterMarker, ScatterSetup, ScreenEffect,
-    Shape2D, ShapeKind, Skeleton2D, Skin, SkinFile, SlideCollision, Spring2D, Sprite, SpriteCarved,
-    SpriteSplit, StaticBody2D, TextAlign, Timeout, Timer, Tween, TweenFinished, WeldJoint2D,
-    WorldSeedNode, WorldView, load_texture_by_path, preview_procgen, preview_procgen_of,
-    read_images, scatter_setup, world_seed,
+    KinematicBody2D, Label2D, LayerNoise, Light2D, LoadedTexture, Mesh2D, MeshFile, MusicPlayer,
+    NoiseGround, NoiseLayer, NoisePreview, NoiseThumb, Occluder2D, Parallax, ParallaxLayer,
+    ParallaxView, Particles2D, ParticlesFinished, Path2D, PathEnded, PathFollow2D, PlainNode,
+    PlayOptions, Reach2D, RigidBody2D, Scatter2D, ScatterKind, ScatterMarker, ScatterSetup,
+    ScreenEffect, Shape2D, ShapeKind, Skeleton2D, Skin, SkinFile, SlideCollision, Spring2D, Sprite,
+    SpriteCarved, SpriteSplit, StaticBody2D, TextAlign, Timeout, Timer, Tween, TweenFinished,
+    WeldJoint2D, WorldSeedNode, WorldView, load_texture_by_path, preview_procgen,
+    preview_procgen_of, read_images, scatter_setup, skeleton_of, to_skeleton, world_seed,
 };
 // Pixel UI: the 9-slice node and its slicing (v0.5 E1).
 pub use library::{

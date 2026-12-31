@@ -4,7 +4,7 @@
 use crate::common::Harness;
 use ember_core::Color;
 use ember_scene::prelude::*;
-use ember_scene::{Bone2D, Reach2D, Shape2D, Skeleton2D, Spring2D};
+use ember_scene::{Bone2D, Mesh2D, MeshFile, Reach2D, Shape2D, Skeleton2D, Spring2D};
 use ember_servers::RecordedCall;
 use glam::Vec2;
 
@@ -193,4 +193,76 @@ fn a_skeleton_puts_its_skin_on_and_takes_it_off() {
     tree.get_as_mut::<Skeleton2D>(root).unwrap().skin.clear();
     step(&mut tree);
     assert_eq!(colour(&tree), own);
+}
+
+/// A 100×10 strip covered by a grid, on an arm of two bones along it.
+fn strip() -> (NodeTree, NodeId, NodeId, NodeId) {
+    let mut tree = NodeTree::with_root(Skeleton2D::default());
+    let root = tree.root().unwrap();
+    let (upper, lower) = arm(&mut tree, root);
+    for bone in [upper, lower] {
+        tree.get_as_mut::<Bone2D>(bone).unwrap().set_rest();
+    }
+    let picture = ember_core::Image::from_rgba8(100, 10, vec![255; 4000]).unwrap();
+    let mut data = MeshFile::from_picture(&picture, 10.0).unwrap();
+    let corners: Vec<Vec2> = data.vertices.iter().map(|&v| v.into()).collect();
+    data.weigh(
+        &[
+            ("Upper".into(), Vec2::ZERO, Vec2::new(50.0, 0.0)),
+            (
+                "Upper/Lower".into(),
+                Vec2::new(50.0, 0.0),
+                Vec2::new(100.0, 0.0),
+            ),
+        ],
+        &corners,
+    );
+    let mut mesh = Mesh2D::default();
+    mesh.centered = false;
+    mesh.set_data(data);
+    let mesh = tree.insert(mesh);
+    tree.attach(mesh, root).unwrap();
+    (tree, upper, lower, mesh)
+}
+
+#[test]
+fn a_mesh_covers_the_picture_and_bends_with_the_bones() {
+    let (mut tree, _, lower, mesh) = strip();
+    let data = tree.get_as::<Mesh2D>(mesh).unwrap().data().unwrap().clone();
+    assert_eq!((data.vertices.len(), data.triangles.len()), (22, 20));
+    for held in &data.weights {
+        assert!((held.iter().map(|w| w.1).sum::<f32>() - 1.0).abs() < 1e-5);
+    }
+    // At rest nothing moves.
+    Mesh2D::pose(&mut tree, mesh, None);
+    let rest = tree.get_as::<Mesh2D>(mesh).unwrap().corners();
+    for (now, &(x, y)) in rest.iter().zip(&data.vertices) {
+        assert!(now.distance(Vec2::new(x, y)) < 1e-4);
+    }
+    // The elbow turns a quarter: the far end goes with it, the near stays.
+    tree.get_as_mut::<Bone2D>(lower).unwrap().transform.rotation = std::f32::consts::FRAC_PI_2;
+    Mesh2D::pose(&mut tree, mesh, None);
+    let bent = tree.get_as::<Mesh2D>(mesh).unwrap().corners();
+    let at = |x: f32| data.vertices.iter().position(|&v| v == (x, 0.0)).unwrap();
+    assert!(bent[at(0.0)].distance(Vec2::ZERO) < 0.1);
+    assert!(
+        bent[at(100.0)].distance(Vec2::new(50.0, 50.0)) < 0.5,
+        "{}",
+        bent[at(100.0)]
+    );
+}
+
+#[test]
+fn painting_moves_a_corner_from_one_bone_to_another() {
+    let mut data = MeshFile::default();
+    data.bones = vec!["A".into(), "B".into()];
+    data.vertices = vec![(0.0, 0.0)];
+    data.weights = vec![vec![(0, 1.0)]];
+    data.paint(0, 0, -0.5);
+    assert_eq!(data.weight(0, 0), 1.0, "nothing else would hold it");
+    data.paint(0, 1, 0.25);
+    assert_eq!((data.weight(0, 0), data.weight(0, 1)), (0.75, 0.25));
+    data.paint(0, 1, 1.0);
+    assert_eq!((data.weight(0, 0), data.weight(0, 1)), (0.0, 1.0));
+    assert!(MeshFile::from_ron(&data.to_ron().unwrap()).unwrap() == data);
 }

@@ -46,7 +46,7 @@ pub use clip::ClipStack;
 pub use error::ServerError;
 pub use host::{FetchStep, Fetched, FrameDriver, Host, HostWindow, WindowConfig, WindowIcon};
 pub use looks::{BlendMode, LIGHT_HEIGHT, Light, Outlines, Picture, SpriteFx};
-pub use mock::{MockAudio, MockRenderer, RecordedAudioCall, RecordedCall};
+pub use mock::{DrawnMesh, MockAudio, MockRenderer, RecordedAudioCall, RecordedCall};
 pub use physics::{
     CollisionMask, EmberRigid, LinearPhysics, PhysicsServer, RayHit, RigidServer,
     Shape as PhysicsShape,
@@ -60,6 +60,6 @@ pub use shader::{
 pub use stats::RenderStats;
 pub use transform::TransformStack;
 pub use types::{
-    AudioClipId, AudioFeature, Circle, ColorVertex, FontId, RenderFeature, SoundId, TextMetrics,
-    TextureFilter, TextureId, average_color,
+    AudioClipId, AudioFeature, Circle, ColorVertex, FontId, MeshVertex, RenderFeature, SoundId,
+    TextMetrics, TextureFilter, TextureId, average_color,
 };

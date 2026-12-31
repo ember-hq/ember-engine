@@ -160,6 +160,7 @@ pub struct NodeTree {
     /// The `Spring2D`s and `Reach2D`s to solve once the pass is done.
     springs: Vec<NodeId>,
     reaches: Vec<NodeId>,
+    meshes: Vec<NodeId>,
     wind_list: Arc<[crate::library::Wind]>,
     /// The pass's step before the time scale (v0.5 E1): what
     /// `NodeContext::real_delta` reads, so a hit-stop does not freeze
@@ -347,6 +348,7 @@ impl NodeTree {
         self.winds_next.clear();
         self.springs.clear();
         self.reaches.clear();
+        self.meshes.clear();
         self.wind_list = Arc::from([]);
         self.shape += 1;
     }
@@ -1324,9 +1326,14 @@ impl NodeTree {
         self.reaches.push(id);
     }
 
-    /// Springs, then reaches (ADR-156): after everything that poses.
+    pub(crate) fn queue_mesh(&mut self, id: NodeId) {
+        self.meshes.push(id);
+    }
+
+    /// Springs, then reaches, then the meshes over the bones (ADR-156):
+    /// after everything that poses.
     fn solve_bones(&mut self, servers: &mut Servers) {
-        if self.springs.is_empty() && self.reaches.is_empty() {
+        if self.springs.is_empty() && self.reaches.is_empty() && self.meshes.is_empty() {
             return;
         }
         for id in std::mem::take(&mut self.springs) {
@@ -1336,6 +1343,9 @@ impl NodeTree {
             crate::library::Reach2D::apply(self, id);
         }
         self.catch_up(servers);
+        for id in std::mem::take(&mut self.meshes) {
+            crate::library::Mesh2D::pose(self, id, servers.assets);
+        }
     }
 
     /// A `WindZone2D` says what it blows this frame (`None`: nothing).

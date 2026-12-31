@@ -36,9 +36,10 @@ use ember_servers::mesh::shapes::Shape;
 use ember_servers::rounded::{self, RoundedMesh};
 use ember_servers::text::{Fonts, GlyphQuad};
 use ember_servers::{
-    BlendMode, Camera2d, Circle, ClipStack, ColorVertex, FontId, Light, Material, Outlines,
-    ParamKind, RenderFeature, RenderStats, RenderingServer, ServerError, ShaderCode, ShaderId,
-    ShaderTarget, SpriteFx, TextMetrics, TextureFilter, TextureId, TransformStack, shader,
+    BlendMode, Camera2d, Circle, ClipStack, ColorVertex, FontId, Light, Material, MeshVertex,
+    Outlines, ParamKind, RenderFeature, RenderStats, RenderingServer, ServerError, ShaderCode,
+    ShaderId, ShaderTarget, SpriteFx, TextMetrics, TextureFilter, TextureId, TransformStack,
+    shader,
 };
 use glam::{Affine2, Vec2};
 
@@ -2220,6 +2221,48 @@ impl RenderingServer for WgpuRenderer {
         indices.clear();
         self.shape.indices = indices;
         self.corners = corners;
+    }
+
+    fn draw_mesh(&mut self, texture: TextureId, vertices: &[MeshVertex], indices: &[u16]) {
+        self.begin_draw();
+        let Some((picture, _)) = self.textures.get(&texture.raw()) else {
+            return;
+        };
+        let size = Vec2::new(picture.width as f32, picture.height as f32);
+        // What sixteen-bit indices can name.
+        if vertices.len() > usize::from(u16::MAX) + 1 {
+            return;
+        }
+        let cam = self.draw_cam;
+        let corners: Vec<Vertex> = vertices
+            .iter()
+            .map(|v| {
+                let p = self.place(cam.world_to_screen(v.pos));
+                let uv = v.uv / size;
+                Vertex {
+                    position: [p.x, p.y],
+                    uv: [uv.x, uv.y],
+                    color: bytes(v.color),
+                }
+            })
+            .collect();
+        let indices: Vec<u16> = indices
+            .as_chunks::<3>()
+            .0
+            .iter()
+            .filter(|t| t.iter().all(|&i| usize::from(i) < corners.len()))
+            .flatten()
+            .copied()
+            .collect();
+        if indices.is_empty() {
+            return;
+        }
+        if self.relief_under() {
+            let spot = corners.iter().map(|v| (Vec2::from(v.position), v.color[3]));
+            let spot: Vec<(Vec2, u8)> = spot.collect();
+            self.note_flat(&spot, &indices);
+        }
+        self.emit(Source::Texture(texture.raw()), &corners, &indices);
     }
 
     fn draw_sprite(&mut self, texture: TextureId, dst: Rect, src: Option<Rect>, tint: Color) {

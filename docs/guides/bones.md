@@ -77,6 +77,30 @@ parts as the scene has them. A script changes it with
 the name in `skin`, then **Edit > Save Skin** (or
 `editor.save_skin(node, "knight")`).
 
+## Bending
+
+A `Mesh2D` is a picture cut into triangles whose corners follow bones, so a
+sleeve bends at the elbow in place of breaking there.
+
+1. Put a `Sprite` under the skeleton (not under one bone), over the bones it
+   should follow, with them in their rest pose.
+2. **Edit > Make Mesh** turns it into a `Mesh2D`: a grid of triangles over
+   the solid pixels, each corner following the bones lying over the picture,
+   the nearest most. A bone without a rest pose gets one.
+3. Turn the bones. To mend a joint, **Edit > Paint Weights**: drag gives the
+   bone named in the status bar, Shift takes it away, Tab goes to the next
+   bone (Alt+click picks one), Ctrl or Cmd+drag moves a corner over the
+   picture, Cmd+Z takes back a stroke and Esc ends.
+
+The triangles and weights are in the `.emesh` file named by `mesh`. Make
+Mesh again writes new ones over it. A sprite with a region, an offset or a
+flip cannot become a mesh.
+
+From a script or an AI tool: `editor.make_mesh(node, spacing)` (a smaller
+spacing bends more smoothly and costs more) and
+`editor.paint_weight(node, bone, x, y, radius, amount)`, where `x, y` are
+picture pixels and `bone` a path from the skeleton.
+
 ## Animating
 
 A pose is just the bones' properties, so the timeline animates it: press

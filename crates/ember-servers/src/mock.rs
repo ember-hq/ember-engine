@@ -12,6 +12,16 @@ use ember_core::{Color, Image};
 use glam::Vec2;
 use std::collections::HashSet;
 
+/// A [`draw_mesh`](RenderingServer::draw_mesh) the mock saw, its corners
+/// in screen space.
+#[derive(Debug, Clone, PartialEq)]
+pub struct DrawnMesh {
+    pub texture: TextureId,
+    pub vertices: Vec<crate::MeshVertex>,
+    pub indices: Vec<u16>,
+    pub z: f32,
+}
+
 #[derive(Debug, Clone, PartialEq)]
 pub enum RecordedCall {
     SetClearColor(Color),
@@ -242,6 +252,7 @@ pub enum RecordedCall {
 #[derive(Debug, Clone, Default)]
 pub struct MockRenderer {
     calls: Vec<RecordedCall>,
+    meshes: Vec<DrawnMesh>,
     /// Draw requests so far (`draw_count`, v0.4 D3).
     draws: u64,
     viewport: Rect,
@@ -292,11 +303,17 @@ impl MockRenderer {
     pub fn calls(&self) -> &[RecordedCall] {
         &self.calls
     }
+    /// The meshes drawn, in order, kept as long as [`Self::calls`].
+    pub fn meshes(&self) -> &[DrawnMesh] {
+        &self.meshes
+    }
     pub fn take_calls(&mut self) -> Vec<RecordedCall> {
+        self.meshes.clear();
         std::mem::take(&mut self.calls)
     }
     pub fn clear_calls(&mut self) {
         self.calls.clear();
+        self.meshes.clear();
     }
     pub fn grant(&mut self, feature: RenderFeature) {
         self.capabilities.insert(feature);
@@ -349,6 +366,7 @@ impl RenderingServer for MockRenderer {
         assert!(!self.in_frame, "begin_frame called twice without end_frame");
         assert_eq!(self.layers, 0, "a layer was never ended");
         if self.forget_each_frame {
+            self.meshes.clear();
             self.calls.clear();
         }
         self.viewport = viewport;
@@ -673,6 +691,21 @@ impl RenderingServer for MockRenderer {
             .collect();
         self.calls.push(RecordedCall::DrawTriangles {
             vertices,
+            z: self.current_z,
+        });
+    }
+
+    fn draw_mesh(&mut self, texture: TextureId, vertices: &[crate::MeshVertex], indices: &[u16]) {
+        self.draws += 1;
+        let m = self.local_map();
+        let vertices = vertices
+            .iter()
+            .map(|v| crate::MeshVertex::new(m.world_to_screen(v.pos), v.uv, v.color))
+            .collect();
+        self.meshes.push(DrawnMesh {
+            texture,
+            vertices,
+            indices: indices.to_vec(),
             z: self.current_z,
         });
     }
