@@ -250,6 +250,7 @@ fn collide_contact(
             shape_b,
             transform_b,
             center_offset_b,
+            world.ground_tops.get(&contact_sim.shape_id_a),
         )
     };
 

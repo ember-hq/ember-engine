@@ -89,6 +89,15 @@ impl RowPiece {
 
     /// The piece's shape and centre after `global` (whose scale only is
     /// used for the size: tile colliders do not turn).
+    /// How far under a placed ramp's top the ground past each side ends;
+    /// `None`: it goes all the way down.
+    fn ends_under(&self, global: Affine2) -> Option<[f32; 2]> {
+        let ramp = self.drop != [0.0; 2] || self.ramp;
+        let ends = ramp && self.under.iter().any(|u| *u < f32::MAX);
+        let scale = global.matrix2.y_axis.length();
+        ends.then(|| self.under.map(|u| u * scale))
+    }
+
     pub(crate) fn placed(&self, global: Affine2) -> (Shape, Vec2) {
         let r = self.rect;
         let scale = Vec2::new(
@@ -104,7 +113,6 @@ impl RowPiece {
                 half_size,
                 drop: self.drop.map(|d| d * scale.y),
                 joined: self.joined,
-                under: self.under.map(|u| u * scale.y),
             }
         };
         (shape, center)
@@ -226,6 +234,9 @@ impl TileBodies {
                 .map(|piece| {
                     let (shape, center) = piece.placed(global);
                     let h = physics.register(shape, center, CollisionMask::from_bits(layer));
+                    if let Some(under) = piece.ends_under(global) {
+                        physics.set_ramp_under(h, under);
+                    }
                     owners.insert(h, id);
                     if piece.one_way {
                         self.one_way.insert(h);

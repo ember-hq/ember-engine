@@ -506,7 +506,7 @@ fn a_walker_of_80_kilograms_on_ice() {
         g.matter().collision_mask = 2;
         let heard = listen(&mut g);
         let mut body = KinematicBody2D::new().at(Vec2::new(128.0, 80.0));
-        body.mass = mass;
+        body.matter_mass = mass;
         let id = g.add(body, CollisionShape2D::capsule(4.0, 30.0));
         let driver = g.driver;
         g.tree.get_as_mut::<Driver>(driver).unwrap().body = Some(id);

@@ -11,6 +11,7 @@
 // See snapshot_structs.rs: assignment order IS the wire order.
 #![allow(clippy::field_reassign_with_default)]
 
+use super::snapshot::SNAP_FLAG_GROUND;
 use super::snapshot::{
     SnapHeader, SnapReader, des_bitset, des_hashset, des_id_pool, des_tree, ser_bitset,
     ser_hashset, ser_id_pool, ser_tree,
@@ -226,7 +227,11 @@ fn des_chain(r: &mut SnapReader) -> ChainShape {
 
 /// Serialize the complete simulation state. (b2SerializeWorld)
 pub fn serialize_world(world: &World, buf: &mut Vec<u8>) {
-    SnapHeader::current().write(buf);
+    let mut header = SnapHeader::current();
+    if !world.ground_tops.is_empty() {
+        header.flags |= SNAP_FLAG_GROUND;
+    }
+    header.write(buf);
 
     ser_world_config(buf, world);
 
@@ -297,6 +302,15 @@ pub fn serialize_world(world: &World, buf: &mut Vec<u8>) {
     // Constraint graph
     for (c, color) in world.constraint_graph.colors.iter().enumerate() {
         ser_graph_color(buf, color, c as i32 == GRAPH_COLOR_COUNT - 1);
+    }
+
+    // At the end and only when there is any, so that other images are as
+    // they were.
+    if !world.ground_tops.is_empty() {
+        rec_w_i32(buf, world.ground_tops.len() as i32);
+        for (&id, ground) in &world.ground_tops {
+            ser_ground(buf, id, ground);
+        }
     }
 }
 
@@ -394,6 +408,19 @@ pub fn world_restore(world: &mut World, image: &[u8]) -> bool {
         fresh.constraint_graph.colors[c] = color;
     }
 
+    if header.flags & SNAP_FLAG_GROUND != 0 {
+        let n = r.r_i32();
+        if !r.check_count(n, 16) {
+            return false;
+        }
+        for _ in 0..n {
+            let Some((id, ground)) = des_ground(&mut r) else {
+                return false;
+            };
+            fresh.ground_tops.insert(id, ground);
+        }
+    }
+
     if !r.ok {
         return false;
     }
@@ -431,6 +458,7 @@ pub fn world_restore(world: &mut World, image: &[u8]) -> bool {
     world.solver_sets = fresh.solver_sets;
     world.bodies = fresh.bodies;
     world.shapes = fresh.shapes;
+    world.ground_tops = fresh.ground_tops;
     world.contacts = fresh.contacts;
     world.joints = fresh.joints;
     world.chain_shapes = fresh.chain_shapes;

@@ -175,8 +175,6 @@ pub struct Piece {
     /// The layers it collides with. Two pieces collide when each one's
     /// mask holds the other's layer.
     pub mask: u32,
-    /// Of a polygon that is one of many pieces of solid ground.
-    pub ground: Option<GroundEdge>,
 }
 
 /// The top of a piece of ground and where the ground goes on beside it, so
@@ -223,7 +221,6 @@ impl Piece {
             material: Material::default(),
             layer: 1,
             mask: 1,
-            ground: None,
         }
     }
 
@@ -329,7 +326,7 @@ struct BodyInfo {
     mass: f32,
     /// Its pieces, each with the shape made of it: the ones that stay when
     /// they are swapped keep their contacts.
-    pieces: Vec<(Piece, ShapeId)>,
+    pieces: Vec<(Piece, Option<GroundEdge>, ShapeId)>,
 }
 
 /// Two pieces that are the same have the same one of these.
@@ -540,7 +537,13 @@ impl PhysicsWorld {
     }
 
     /// The shape made of `piece`; `None`: it was refused.
-    fn add_piece(&mut self, id: BodyId, piece: &Piece, update_mass: bool) -> Option<ShapeId> {
+    fn add_piece(
+        &mut self,
+        id: BodyId,
+        piece: &Piece,
+        ground: Option<&GroundEdge>,
+        update_mass: bool,
+    ) -> Option<ShapeId> {
         let mut def = default_shape_def();
         def.density = piece.material.density.max(0.0);
         def.material.friction = piece.material.friction.max(0.0);
@@ -597,9 +600,9 @@ impl PhysicsWorld {
                 create_polygon_shape(&mut self.world, id, &def, &polygon)
             }
         };
-        if let (true, Some(ground)) = (shape.is_non_null(), &piece.ground) {
+        if let (true, Some(ground)) = (shape.is_non_null(), ground) {
             let index = get_shape_index(&self.world, shape);
-            self.world.shapes[index as usize].ground = Some(ground.top());
+            self.world.ground_tops.insert(index, ground.top());
         }
         shape.is_non_null().then_some(shape)
     }
@@ -611,9 +614,23 @@ impl PhysicsWorld {
         let Some(id) = self.body_id(handle) else {
             return false;
         };
-        let added = self.add_piece(id, piece, true);
+        let added = self.add_piece(id, piece, None, true);
         if let (Some(shape), Some(info)) = (added, self.bodies.get_mut(&handle)) {
-            info.pieces.push((piece.clone(), shape));
+            info.pieces.push((piece.clone(), None, shape));
+        }
+        self.apply_mass(handle, id);
+        added.is_some()
+    }
+
+    /// [`add_piece_to`](Self::add_piece_to) for a piece of solid ground, with
+    /// its top.
+    pub fn add_ground_to(&mut self, handle: u64, piece: &Piece, ground: GroundEdge) -> bool {
+        let Some(id) = self.body_id(handle) else {
+            return false;
+        };
+        let added = self.add_piece(id, piece, Some(&ground), true);
+        if let (Some(shape), Some(info)) = (added, self.bodies.get_mut(&handle)) {
+            info.pieces.push((piece.clone(), Some(ground), shape));
         }
         self.apply_mass(handle, id);
         added.is_some()
@@ -627,37 +644,52 @@ impl PhysicsWorld {
     /// its contacts are about that.)
     /// Returns how many pieces were refused.
     pub fn replace_shapes(&mut self, handle: u64, pieces: &[Piece]) -> usize {
+        let pieces: Vec<(Piece, Option<GroundEdge>)> =
+            pieces.iter().map(|p| (p.clone(), None)).collect();
+        self.replace_ground_shapes(handle, &pieces)
+    }
+
+    /// [`replace_shapes`](Self::replace_shapes) for solid ground, each piece
+    /// with its top if it has one.
+    pub fn replace_ground_shapes(
+        &mut self,
+        handle: u64,
+        pieces: &[(Piece, Option<GroundEdge>)],
+    ) -> usize {
         let Some(id) = self.body_id(handle) else {
             return pieces.len();
         };
-        let mut had: Vec<Option<(Piece, ShapeId)>> = match self.bodies.get_mut(&handle) {
-            Some(info) => info.pieces.drain(..).map(Some).collect(),
-            None => Vec::new(),
-        };
+        let mut had: Vec<Option<(Piece, Option<GroundEdge>, ShapeId)>> =
+            match self.bodies.get_mut(&handle) {
+                Some(info) => info.pieces.drain(..).map(Some).collect(),
+                None => Vec::new(),
+            };
         let mut by_print: BTreeMap<u64, Vec<usize>> = BTreeMap::new();
         if body_get_type(&self.world, id) == BodyType::Static {
-            for (at, (piece, _)) in had.iter().flatten().enumerate() {
+            for (at, (piece, ..)) in had.iter().flatten().enumerate() {
                 by_print.entry(print_of(piece)).or_default().push(at);
             }
         }
         let kept: Vec<Option<ShapeId>> = pieces
             .iter()
-            .map(|piece| {
+            .map(|(piece, ground)| {
                 let same = by_print.get(&print_of(piece))?;
-                let at = same
-                    .iter()
-                    .find(|at| had[**at].as_ref().is_some_and(|(was, _)| was == piece))?;
-                had[*at].take().map(|(_, shape)| shape)
+                let at = same.iter().find(|at| {
+                    had[**at]
+                        .as_ref()
+                        .is_some_and(|(was, top, _)| was == piece && top == ground)
+                })?;
+                had[*at].take().map(|(.., shape)| shape)
             })
             .collect();
-        for (_, shape) in had.into_iter().rev().flatten() {
+        for (.., shape) in had.into_iter().rev().flatten() {
             destroy_shape(&mut self.world, shape, false);
         }
         let mut refused = 0;
         let mut now = Vec::with_capacity(pieces.len());
-        for (piece, shape) in pieces.iter().zip(kept) {
-            match shape.or_else(|| self.add_piece(id, piece, false)) {
-                Some(shape) => now.push((piece.clone(), shape)),
+        for ((piece, ground), shape) in pieces.iter().zip(kept) {
+            match shape.or_else(|| self.add_piece(id, piece, ground.as_ref(), false)) {
+                Some(shape) => now.push((piece.clone(), *ground, shape)),
                 None => refused += 1,
             }
         }

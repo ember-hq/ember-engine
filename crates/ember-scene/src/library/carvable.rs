@@ -655,7 +655,7 @@ impl CarvableSprite {
         }
         self.reshape = false;
         let solid = self.carrying();
-        if self.version > 0 && solid == self.solid {
+        if self.core.is_some() && self.version > 0 && solid == self.solid {
             // Only twigs went: what collides is as it was.
             return;
         }

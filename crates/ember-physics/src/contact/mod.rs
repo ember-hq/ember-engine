@@ -345,6 +345,7 @@ mod tests {
             &shape_b,
             transform_b,
             VEC2_ZERO,
+            world.ground_tops.get(&shape_id_a),
         );
         assert!(touching);
         assert_eq!(contact_sim.manifold.point_count, 2);

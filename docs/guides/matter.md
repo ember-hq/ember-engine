@@ -176,7 +176,7 @@ that lies hold; gases, flames, water, ash and falling snow do not.
 
 - **Steps.** Up to 3 pixels, 12 cm, are felt as a gentle slope, so a walker
   does not shake on single pixels.
-- **Edges.** A walker that pushes against an edge of up to `wade_height`
+- **Edges.** A walker that pushes against an edge of up to `matter_wade_height`
   pixels (8, 32 cm; an export of `KinematicBody2D`, 0 turns it off) gets up it
   without a jump, if there is room above: 2 pixels a step, 1 through snow. It
   stays `is_on_floor`. Higher edges are walls. A walker also follows the
@@ -233,7 +233,7 @@ log.collision_mask = 1        -- and they stand on the matter as before
   signals: `ice_creaked(body, strain)`, every half second from `strain` 0.7 (1
   is all it carries), and `ice_broke(body)`. This works for every body that
   stands on the matter, on any layer. A `RigidBody2D` weighs its area times
-  its density; give a `KinematicBody2D` its `mass` in kg (0: ice does not feel
+  its density; give a `KinematicBody2D` its `matter_mass` in kg (0: ice does not feel
   it).
 
 ```lua

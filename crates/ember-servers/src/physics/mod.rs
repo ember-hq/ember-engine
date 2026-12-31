@@ -63,6 +63,10 @@ pub trait PhysicsServer {
     fn unregister(&mut self, handle: u64);
     /// Moves or reshapes a registered shape. Unknown handles are ignored.
     fn update(&mut self, handle: u64, shape: Shape, center: Vec2);
+    /// How far down from its top the ground past each side of the
+    /// registered [`Shape::Ramp`] goes. A body whose middle is lower is
+    /// under it, in a cave: there a joined side is a wall.
+    fn set_ramp_under(&mut self, _handle: u64, _under: [f32; 2]) {}
     /// The handles whose shapes overlap `shape` at `center` ([`overlaps`]).
     fn query_overlaps(&self, shape: &Shape, center: Vec2, mask: CollisionMask) -> Vec<u64>;
     /// Like [`query_overlaps`](Self::query_overlaps), with each hit's
