@@ -115,6 +115,16 @@ pub fn class_info(class: &str) -> ClassInfo {
             "Plays the animations of an .eanim file on the nodes under its root: properties that move, script methods called and sounds, then emits animation_finished.",
             None,
         ),
+        "Skeleton2D" => (
+            "One character made of parts",
+            "The root of a character built on bones. Its parts are drawn together, ordered among themselves by their z.",
+            None,
+        ),
+        "Bone2D" => (
+            "A bone that carries pictures",
+            "A bone, from its joint to its tip. Put pictures and hitboxes under it, and turn it to pose them.",
+            None,
+        ),
         "Tween" => (
             "Animates one property of a node",
             "Moves one property of a node from one value to another over time, along an easing curve, then emits tween_finished.",

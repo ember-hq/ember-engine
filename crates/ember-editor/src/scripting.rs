@@ -321,6 +321,16 @@ fn text(e: EditorError) -> String {
 }
 
 impl SceneEditor for Workspace {
+    fn rest_pose(&mut self, node: &str, keep: bool) -> Result<usize, String> {
+        let id = self.node(node)?;
+        let doc = self.doc_mut()?;
+        match keep {
+            true => doc.keep_rest(id),
+            false => doc.reset_pose(id),
+        }
+        .map_err(text)
+    }
+
     fn animation(&mut self, op: &str, args: &crate::animations::Args) -> Result<Variant, String> {
         crate::animations::run(&self.dir, op, args)
     }

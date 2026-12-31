@@ -9,6 +9,10 @@ the starter kit.
 
 ### Added
 
+- **Bones.** `Skeleton2D` and `Bone2D` make cut-out characters: pictures
+  and hitboxes hang on bones, and a skeleton's parts are drawn together. The
+  editor draws the bones, turns and shapes them by dragging, draws new ones
+  from a tip (Ctrl or Cmd) and keeps a rest pose. See `docs/guides/bones.md`.
 - **Animation state machines.** An `.eanim` file can hold machines: states
   that play animations, and transitions taken on a parameter, a trigger or
   an animation's end. A player runs one with its `machine` property or

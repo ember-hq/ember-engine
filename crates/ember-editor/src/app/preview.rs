@@ -161,6 +161,13 @@ pub fn pick_unless(
     screen: Vec2,
     skip: impl Fn(NodeId) -> bool,
 ) -> Option<NodeId> {
+    // Bones are drawn over the pictures, so they are picked first.
+    let camera = preview_camera(viewport, layout);
+    if let Some(id) = super::gizmo::bone_at(doc, &camera, screen)
+        && !skip(id)
+    {
+        return Some(id);
+    }
     let p = preview_camera(viewport, layout).screen_to_world(screen);
     let tree = doc.tree();
     // `(not a map, z)`: anything else beats a map, then the higher z.

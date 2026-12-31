@@ -83,6 +83,11 @@ pub trait SceneEditor {
     fn set_script(&mut self, node: &str, script: Option<&str>) -> Result<(), String>;
     fn set_group(&mut self, node: &str, group: &str, on: bool) -> Result<(), String>;
     fn connect(&mut self, from: &str, signal: &str, to: &str, method: &str) -> Result<(), String>;
+    /// Keep (`keep`) or go back to the rest pose of the bones of `node`
+    /// and under it. How many bones.
+    fn rest_pose(&mut self, _node: &str, _keep: bool) -> Result<usize, String> {
+        Err("no bones here".into())
+    }
     /// An operation on a `.eanim` file, for `editor.animation` and the
     /// functions that change one.
     fn animation(
@@ -186,6 +191,16 @@ pub const ENTRIES: &[(&str, &str, &str)] = &[
         "script",
         "editor.script(node, path?)",
         "Attaches a script (`\"scripts/door.luau\"`), or detaches it with no path.",
+    ),
+    (
+        "set_rest",
+        "editor.set_rest(node) -> count",
+        "Keeps the pose of the bones of `node` and under it as their rest pose.",
+    ),
+    (
+        "reset_pose",
+        "editor.reset_pose(node) -> count",
+        "Puts the bones of `node` and under it back in their rest pose.",
     ),
     (
         "group",
@@ -506,6 +521,14 @@ pub(crate) fn api<'scope, 'env, 'a: 'env, 'b: 'env>(
         "remove",
         scope.create_function(move |lua, node: String| step(lua, ed, |e| e.remove(&node)))?,
     )?;
+    for (name, keep) in [("set_rest", true), ("reset_pose", false)] {
+        t.set(
+            name,
+            scope.create_function(move |lua, node: String| {
+                step(lua, ed, |e| e.rest_pose(&node, keep))
+            })?,
+        )?;
+    }
     t.set(
         "rename",
         scope.create_function(move |lua, (node, name): (String, String)| {

@@ -162,6 +162,14 @@ pub trait Node: Object + NodeName {
         false
     }
 
+    /// `true` for a node whose subtree is drawn together
+    /// ([`Skeleton2D`](crate::Skeleton2D), ADR-156): its nodes' `z` order
+    /// them among themselves, and the group sorts at this node's `z`. A
+    /// group inside a group is part of the outer one. Default `false`.
+    fn draws_as_group(&self) -> bool {
+        false
+    }
+
     /// `true` for UI: controls and `UiRoot` (ember-ui says so). The
     /// profiler counts their `process` and `draw` as UI (v0.4 D3).
     fn is_ui(&self) -> bool {

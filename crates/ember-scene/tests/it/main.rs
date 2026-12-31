@@ -10,6 +10,7 @@ mod app_life;
 mod aseprite_sprite;
 mod attach_at;
 mod attach_resources;
+mod bones;
 mod canvas_layer;
 mod carvable;
 mod carved_bodies;

@@ -1643,7 +1643,7 @@ impl NodeTree {
                 Affine2::IDENTITY,
                 0.0,
                 (0, false, false),
-                None,
+                (None, None),
                 &walk,
                 &mut items,
             );
@@ -1659,6 +1659,8 @@ impl NodeTree {
                 .cmp(&b.layer)
                 .then(a.band_z().total_cmp(&b.band_z()))
                 .then(a.band_seq().cmp(&b.band_seq()))
+                .then(a.group_key().0.total_cmp(&b.group_key().0))
+                .then(a.group_key().1.cmp(&b.group_key().1))
                 .then(a.z.total_cmp(&b.z))
                 .then(a.seq.cmp(&b.seq))
         };
@@ -2414,7 +2416,7 @@ impl NodeTree {
         space: Affine2,
         base_z: f32,
         canvas: (i32, bool, bool),
-        band: Option<Band>,
+        (band, group): (Option<Band>, Option<(f32, usize)>),
         walk: &Walk,
         out: &mut Vec<DrawItem>,
     ) {
@@ -2431,6 +2433,13 @@ impl NodeTree {
             None => (space, base_z, canvas),
         };
         let z = base_z + node.z();
+        // A group starts here, unless this is inside one already. A
+        // canvas layer under a group is its own again.
+        let group = match node.canvas_layer() {
+            Some(_) => None,
+            None => group,
+        };
+        let group = group.or_else(|| node.draws_as_group().then_some((z, out.len())));
         let item = |space, kind, band| DrawItem {
             z,
             layer,
@@ -2441,6 +2450,7 @@ impl NodeTree {
             band,
             unlit,
             seq: 0,
+            group,
         };
         if node.draws_with_children() {
             out.push(item(space, DrawKind::Subtree, band));
@@ -2487,7 +2497,15 @@ impl NodeTree {
                     _ => own * Affine2::from_translation(Vec2::new(kx as f32, ky as f32) * repeat),
                 };
                 for child in self.children(id) {
-                    self.collect_draws(*child, copy, z, (layer, screen, unlit), band, walk, out);
+                    self.collect_draws(
+                        *child,
+                        copy,
+                        z,
+                        (layer, screen, unlit),
+                        (band, group),
+                        walk,
+                        out,
+                    );
                 }
             }
         }
@@ -2582,18 +2600,27 @@ struct DrawItem {
     unlit: bool,
     /// Its place in tree order, before sorting.
     seq: usize,
+    /// The group it is drawn in, if any: the `z` and the place in tree
+    /// order of the outermost node that draws as a group.
+    group: Option<(f32, usize)>,
 }
 
 impl DrawItem {
-    /// The `z` it sorts by first: its parallax layer's, or its own.
+    /// The `z` it sorts by first: its parallax layer's, its group's, or
+    /// its own.
     fn band_z(&self) -> f32 {
-        self.band.map_or(self.z, |b| b.z)
+        self.band.map_or(self.group_key().0, |b| b.z)
     }
 
-    /// What keeps a parallax layer's draws together: the layer's place
-    /// in tree order, or the item's own.
+    /// What keeps a parallax layer's or a group's draws together: its
+    /// place in tree order, or the item's own.
     fn band_seq(&self) -> usize {
-        self.band.map_or(self.seq, |b| b.seq)
+        self.band.map_or(self.group_key().1, |b| b.seq)
+    }
+
+    /// The `z` and place its group sorts by, or its own.
+    fn group_key(&self) -> (f32, usize) {
+        self.group.unwrap_or((self.z, self.seq))
     }
 }
 

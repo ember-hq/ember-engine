@@ -10,6 +10,7 @@ mod afterglow_files;
 mod app;
 mod app_add_node;
 mod app_autosave;
+mod app_bones;
 mod app_brush;
 mod app_commands;
 mod app_console;
