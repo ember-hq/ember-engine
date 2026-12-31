@@ -30,6 +30,7 @@ pub mod scene;
 pub mod scene_change;
 pub mod scene_loop;
 pub mod signal;
+pub mod sound_mix;
 pub mod sprites;
 pub mod tiles;
 // Endless tile maps made in chunks, and tile edits (v0.5 T1, ADR-120).

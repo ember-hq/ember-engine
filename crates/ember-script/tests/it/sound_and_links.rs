@@ -246,3 +246,50 @@ end",
         Some(Variant::Vec2(glam::Vec2::new(110.0, 54.0)))
     );
 }
+
+#[test]
+fn a_script_plays_in_a_group_and_turns_it_down() {
+    let (mut g, id) = one("export = { music = 0.25, cave = 0.25 }
+         function ready(self)
+           audio.set_group_volume(\"cave\", 0.5)
+           self.cave = audio.group_volume(\"cave\")
+           self.music = audio.group_volume(\"music\")
+           audio.play(\"s.wav\", 0.8, 1, { group = \"cave\" })
+           audio.play(\"s.wav\")
+         end");
+    let cave = ember_servers::SoundGroup::new("cave").volume(0.5);
+    let mix = ember_servers::Mix::new(vec![cave], vec![("s.wav".into(), "voice".into())]).unwrap();
+    ember_servers::AudioServer::set_mix(&mut g.audio, &mix);
+    g.frames(1);
+    assert_eq!(g.errors(), Vec::<String>::new());
+    assert_eq!(g.field(id, "cave"), Some(Variant::Float(0.5)));
+    let sound = ember_servers::SoundId::new(1);
+    assert_eq!(g.audio.sound_group(sound), Some("cave"));
+    assert_eq!(g.audio.heard_volume(sound), Some(0.8 * 0.5 * 0.5));
+    // Asked nothing, the mix file says.
+    let other = ember_servers::SoundId::new(2);
+    assert_eq!(g.audio.sound_group(other), Some("voice"));
+}
+
+#[test]
+fn a_group_or_an_option_that_is_not_there_is_said() {
+    for (line, said) in [
+        (
+            "audio.play(\"s.wav\", 1, 1, { group = \"musics\" })",
+            "no group `musics`",
+        ),
+        (
+            "audio.set_group_volume(\"sfx\", 1)",
+            "there are: music, effects, voice",
+        ),
+        (
+            "audio.play(\"s.wav\", 1, 1, { loud = true })",
+            "no option `loud`",
+        ),
+    ] {
+        let (mut g, _) = one(&format!("function ready(self) {line} end"));
+        g.frames(1);
+        let errors = g.errors().join("\n");
+        assert!(errors.contains(said), "{line}: {errors}");
+    }
+}

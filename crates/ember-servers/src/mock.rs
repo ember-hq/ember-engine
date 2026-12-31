@@ -1056,6 +1056,9 @@ pub struct MockAudio {
     capabilities: HashSet<AudioFeature>,
     /// Clips `is_clip_ready` reports as still decoding.
     decoding: HashSet<AudioClipId>,
+    levels: crate::Levels,
+    /// Each sound's group and its own volume.
+    groups: std::collections::HashMap<SoundId, (String, f32)>,
 }
 
 impl MockAudio {
@@ -1067,6 +1070,8 @@ impl MockAudio {
             master_volume: 1.0,
             capabilities: HashSet::new(),
             decoding: HashSet::new(),
+            levels: crate::Levels::default(),
+            groups: Default::default(),
         }
     }
 
@@ -1080,6 +1085,28 @@ impl MockAudio {
 
     pub fn grant(&mut self, feature: AudioFeature) {
         self.capabilities.insert(feature);
+    }
+
+    /// The volume group `sound` plays in.
+    pub fn sound_group(&self, sound: SoundId) -> Option<&str> {
+        self.groups.get(&sound).map(|(g, _)| g.as_str())
+    }
+
+    /// What a person would hear `sound` at, before the master volume.
+    pub fn heard_volume(&self, sound: SoundId) -> Option<f32> {
+        self.groups
+            .get(&sound)
+            .map(|(g, own)| own * self.levels.gain(g))
+    }
+
+    fn note(&mut self, sound: SoundId, options: &crate::PlayOptions) {
+        let group = self
+            .levels
+            .mix()
+            .group_of(options.group, options.path, options.looped)
+            .to_string();
+        let own = crate::mixer::unit(options.volume);
+        self.groups.insert(sound, (group, own));
     }
 
     /// Make `is_clip_ready(clip)` report `ready`, as a backend decoding
@@ -1109,6 +1136,7 @@ impl crate::AudioServer for MockAudio {
             pitch,
             sound,
         });
+        self.note(sound, &crate::PlayOptions::new().volume(volume));
         sound
     }
 
@@ -1120,7 +1148,37 @@ impl crate::AudioServer for MockAudio {
             volume,
             sound,
         });
+        self.note(
+            sound,
+            &crate::PlayOptions::new().volume(volume).looped(true),
+        );
         sound
+    }
+
+    fn play_with(&mut self, clip: AudioClipId, options: &crate::PlayOptions) -> SoundId {
+        let sound = if options.looped {
+            self.play_looped(clip, options.volume)
+        } else {
+            self.play(clip, options.volume, options.pitch)
+        };
+        self.note(sound, options);
+        sound
+    }
+
+    fn set_mix(&mut self, mix: &crate::Mix) {
+        self.levels.set_mix(mix.clone());
+    }
+
+    fn mix(&self) -> Option<&crate::Mix> {
+        Some(self.levels.mix())
+    }
+
+    fn set_group_volume(&mut self, group: &str, volume: f32) {
+        self.levels.set_player(group, volume);
+    }
+
+    fn group_volume(&self, group: &str) -> f32 {
+        self.levels.player(group)
     }
 
     fn is_clip_ready(&self, clip: AudioClipId) -> bool {
@@ -1128,6 +1186,9 @@ impl crate::AudioServer for MockAudio {
     }
 
     fn set_volume(&mut self, sound: SoundId, volume: f32) {
+        if let Some((_, own)) = self.groups.get_mut(&sound) {
+            *own = crate::mixer::unit(volume);
+        }
         self.calls.push(RecordedAudioCall::SetVolume {
             sound,
             volume: volume.clamp(0.0, 1.0),

@@ -451,8 +451,8 @@ pub const ENTRIES: &[Entry] = &[
     table(
         "audio",
         "play",
-        "audio.play(clip, volume?, pitch?) → sound",
-        "Plays a sound file once and gives back that sound: `sound:stop()`, `sound:set_volume(v)` (0 to 1), `sound:is_playing()`. `pitch` is how fast and high (1 is normal). Clips load on first use and stay loaded.",
+        "audio.play(clip, volume?, pitch?, {group}?) → sound",
+        "Plays a sound file once and gives back that sound: `sound:stop()`, `sound:set_volume(v)` (0 to 1), `sound:is_playing()`. `pitch` is how fast and high (1 is normal). Clips load on first use and stay loaded. `group` is a volume group of `sound.emix`; without it the mix file says, else `effects`.",
     ),
     table(
         "input",
@@ -471,6 +471,18 @@ pub const ENTRIES: &[Entry] = &[
         "is_ready",
         "audio.is_ready(clip) → bool",
         "Loads the clip and says whether it can play now. The web decodes in the background, and a `play` before that is skipped.",
+    ),
+    table(
+        "audio",
+        "set_group_volume",
+        "audio.set_group_volume(group, volume)",
+        "The player's volume of a volume group (`music`, `effects`, `voice` or one of `sound.emix`), 0 to 1, over the level the mix gives it. What is playing follows. A game keeps it in its saves.",
+    ),
+    table(
+        "audio",
+        "group_volume",
+        "audio.group_volume(group) → number",
+        "The player's volume of a group (1 until set).",
     ),
     table(
         "audio",

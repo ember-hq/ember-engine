@@ -8,7 +8,7 @@
 use crate::{Node, NodeContext};
 use ember_assets::{AudioClip, Handle};
 use ember_macros::Node;
-use ember_servers::{AudioClipId, SoundId};
+use ember_servers::{AudioClipId, PlayOptions, SoundId};
 
 /// Plays one sound clip. `stream` is an asset path (WAV, Ogg, MP3)
 /// loaded in `ready` through the loop's `AssetServer`; `autoplay` plays
@@ -31,6 +31,10 @@ pub struct AudioPlayer {
     /// Plays the sound once, as soon as it has loaded.
     #[export]
     pub autoplay: bool,
+    /// The volume group it plays in, from `sound.emix`. Empty: the file's,
+    /// else `effects`.
+    #[export]
+    pub volume_group: String,
     clip: Option<AudioClipId>,
     /// Keeps the loaded clip cached.
     handle: Option<Handle<AudioClip>>,
@@ -52,6 +56,7 @@ impl Default for AudioPlayer {
             volume: 1.0,
             pitch: 1.0,
             autoplay: false,
+            volume_group: String::new(),
             clip: None,
             handle: None,
             sound: None,
@@ -101,7 +106,12 @@ impl AudioPlayer {
     /// Play or stop now, with the context's `AudioServer`.
     pub fn play_now(&mut self, ctx: &mut NodeContext) {
         if let Some(clip) = self.clip {
-            let sound = ctx.audio().play(clip, self.volume, self.pitch);
+            let options = PlayOptions::new()
+                .volume(self.volume)
+                .pitch(self.pitch)
+                .group(&self.volume_group)
+                .path(&self.stream);
+            let sound = ctx.audio().play_with(clip, &options);
             // Only the last playback is tied to the node, so the list
             // stays one long however often it plays.
             if let Some(old) = self.sound {
@@ -183,6 +193,10 @@ pub struct MusicPlayer {
     /// start together, so the layers stay in time. Empty: starts alone.
     #[export]
     pub sync: String,
+    /// The volume group it plays in, from `sound.emix`. Empty: the file's,
+    /// else `music`.
+    #[export]
+    pub volume_group: String,
     clip: Option<AudioClipId>,
     /// Keeps the loaded clip cached.
     handle: Option<Handle<AudioClip>>,
@@ -205,6 +219,7 @@ impl Default for MusicPlayer {
             fade_out: 0.0,
             autoplay: false,
             sync: String::new(),
+            volume_group: String::new(),
             clip: None,
             handle: None,
             sound: None,
@@ -325,7 +340,12 @@ impl Node for MusicPlayer {
                 }
                 self.level = if self.fade_in > 0.0 { 0.0 } else { 1.0 };
                 let volume = self.volume * self.level;
-                let sound = ctx.audio().play_looped(clip, volume);
+                let options = PlayOptions::new()
+                    .volume(volume)
+                    .looped(true)
+                    .group(&self.volume_group)
+                    .path(&self.stream);
+                let sound = ctx.audio().play_with(clip, &options);
                 ctx.own_sound(sound);
                 self.sound = Some(sound);
                 self.applied = volume;

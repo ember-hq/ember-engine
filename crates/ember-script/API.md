@@ -116,8 +116,10 @@ Sounds.
 
 | Call | |
 |---|---|
-| `audio.play(clip, volume?, pitch?) → sound` | Plays a sound file once and gives back that sound: `sound:stop()`, `sound:set_volume(v)` (0 to 1), `sound:is_playing()`. `pitch` is how fast and high (1 is normal). Clips load on first use and stay loaded. |
+| `audio.play(clip, volume?, pitch?, {group}?) → sound` | Plays a sound file once and gives back that sound: `sound:stop()`, `sound:set_volume(v)` (0 to 1), `sound:is_playing()`. `pitch` is how fast and high (1 is normal). Clips load on first use and stay loaded. `group` is a volume group of `sound.emix`; without it the mix file says, else `effects`. |
 | `audio.is_ready(clip) → bool` | Loads the clip and says whether it can play now. The web decodes in the background, and a `play` before that is skipped. |
+| `audio.set_group_volume(group, volume)` | The player's volume of a volume group (`music`, `effects`, `voice` or one of `sound.emix`), 0 to 1, over the level the mix gives it. What is playing follows. A game keeps it in its saves. |
+| `audio.group_volume(group) → number` | The player's volume of a group (1 until set). |
 | `audio.set_master_volume(volume)` | The volume of every sound and music, 0 to 1. |
 | `audio.master_volume() → number` | The volume of every sound and music (1 by default). |
 
@@ -606,6 +608,7 @@ What `h.name` reads and writes on each built-in class, with its kind, its defaul
 | `volume` | number | `1` | How loud it plays: 0 is silent, 1 is the file's own level. |
 | `pitch` | number | `1` | How fast and high it plays: 1 is normal, 2 an octave up, 0.5 an octave down. |
 | `autoplay` | bool | `false` | Plays the sound once, as soon as it has loaded. |
+| `volume_group` | string | `""` | The volume group it plays in, from sound.emix. Empty: the file's, else effects. |
 
 ### Bone2D
 
@@ -968,6 +971,7 @@ What `h.name` reads and writes on each built-in class, with its kind, its defaul
 | `fade_out` | number | `0` | Seconds it takes to fade out when it stops. 0 cuts it at once. |
 | `autoplay` | bool | `false` | Starts the music as soon as it has loaded. |
 | `sync` | string | `""` | A name shared by the players of one piece. Players with the same name start together, so the layers stay in time. Empty: starts alone. |
+| `volume_group` | string | `""` | The volume group it plays in, from sound.emix. Empty: the file's, else music. |
 
 ### NinePatch
 

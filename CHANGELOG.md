@@ -9,6 +9,10 @@ the starter kit.
 
 ### Added
 
+- **Volume groups.** `music`, `effects`, `voice` and your own, in a
+  `sound.emix` file that also says which folder plays in which. `volume_group`
+  on the sound nodes, `group` in `audio.play`, `audio.set_group_volume` for a
+  player's settings. See `docs/guides/sound.md`.
 - **Bones demo.** A third built-in demo, *Bones and Meshes*, on a fox
   added to the sample game.
 - **Filming demos.** `demo --record` saves frames again (it saved none),
