@@ -253,6 +253,219 @@ impl Asset for AnimationFile {
     }
 }
 
+// --- Editing (ADR-155): the operations the editor, its API and the
+// tools share -------------------------------------------------------
+
+/// How close two times are to be the same key.
+pub const SAME_TIME: f32 = 0.0005;
+
+/// Which track: by what it moves or does.
+#[derive(Debug, Clone, PartialEq, Eq)]
+#[non_exhaustive]
+pub enum TrackId {
+    Value { node: String, property: String },
+    Call { node: String },
+    Sound,
+}
+
+/// What a new key holds.
+#[derive(Debug, Clone, PartialEq)]
+#[non_exhaustive]
+pub enum KeyData {
+    /// An `ease` of `None` keeps the one of a key already there.
+    Value {
+        value: Variant,
+        ease: Option<KeyEase>,
+    },
+    Call {
+        method: String,
+        args: Vec<Variant>,
+    },
+    Sound {
+        clip: String,
+        volume: f32,
+        pitch: f32,
+    },
+}
+
+impl Track {
+    pub fn id(&self) -> TrackId {
+        match self {
+            Self::Value { node, property, .. } => TrackId::Value {
+                node: node.clone(),
+                property: property.clone(),
+            },
+            Self::Call { node, .. } => TrackId::Call { node: node.clone() },
+            Self::Sound { .. } => TrackId::Sound,
+        }
+    }
+
+    /// The times of its keys, in order.
+    pub fn times(&self) -> Vec<f32> {
+        match self {
+            Self::Value { keys, .. } => keys.iter().map(|k| k.at).collect(),
+            Self::Call { keys, .. } => keys.iter().map(|k| k.at).collect(),
+            Self::Sound { keys } => keys.iter().map(|k| k.at).collect(),
+        }
+    }
+}
+
+/// The key at `at` in a list in time order: `Ok` its index, `Err` where one
+/// would go.
+fn find<K>(keys: &[K], at: f32, time: impl Fn(&K) -> f32) -> Result<usize, usize> {
+    match keys.iter().position(|k| (time(k) - at).abs() <= SAME_TIME) {
+        Some(i) => Ok(i),
+        None => Err(keys.partition_point(|k| time(k) < at)),
+    }
+}
+
+fn put<K>(keys: &mut Vec<K>, key: K, time: impl Fn(&K) -> f32) {
+    match find(keys, time(&key), &time) {
+        Ok(i) => keys[i] = key,
+        Err(i) => keys.insert(i, key),
+    }
+}
+
+impl Animation {
+    pub fn track(&self, id: &TrackId) -> Option<&Track> {
+        self.tracks.iter().find(|t| t.id() == *id)
+    }
+
+    fn track_mut(&mut self, id: &TrackId) -> Option<&mut Track> {
+        self.tracks.iter_mut().find(|t| t.id() == *id)
+    }
+
+    /// Put a key at `at`, in place of one already there; the track is made
+    /// when there is none. A time past the end lengthens the animation.
+    pub fn set_key(&mut self, id: &TrackId, at: f32, data: KeyData) -> Result<(), String> {
+        if !(at >= 0.0 && at.is_finite()) {
+            return Err("a key's time must be 0 or more seconds".into());
+        }
+        let fits = matches!(
+            (id, &data),
+            (TrackId::Value { .. }, KeyData::Value { .. })
+                | (TrackId::Call { .. }, KeyData::Call { .. })
+                | (TrackId::Sound, KeyData::Sound { .. })
+        );
+        if !fits {
+            return Err("that key does not go on that track".into());
+        }
+        if self.track(id).is_none() {
+            self.tracks.push(match id.clone() {
+                TrackId::Value { node, property } => Track::Value {
+                    node,
+                    property,
+                    keys: Vec::new(),
+                },
+                TrackId::Call { node } => Track::Call {
+                    node,
+                    keys: Vec::new(),
+                },
+                TrackId::Sound => Track::Sound { keys: Vec::new() },
+            });
+        }
+        match (self.track_mut(id), data) {
+            (Some(Track::Value { keys, .. }), KeyData::Value { value, ease }) => {
+                let kept = find(keys, at, |k| k.at).ok().map(|i| keys[i].ease);
+                let ease = ease.or(kept).unwrap_or_default();
+                put(keys, ValueKey { at, value, ease }, |k| k.at);
+            }
+            (Some(Track::Call { keys, .. }), KeyData::Call { method, args }) => {
+                put(keys, CallKey { at, method, args }, |k| k.at);
+            }
+            (
+                Some(Track::Sound { keys }),
+                KeyData::Sound {
+                    clip,
+                    volume,
+                    pitch,
+                },
+            ) => {
+                let key = SoundKey {
+                    at,
+                    clip,
+                    volume,
+                    pitch,
+                };
+                put(keys, key, |k| k.at);
+            }
+            _ => unreachable!("the data was checked against the track"),
+        }
+        self.length = self.length.max(at);
+        Ok(())
+    }
+
+    /// Take away the key at `at`, and its track with the last one. `false`
+    /// when there is none.
+    pub fn remove_key(&mut self, id: &TrackId, at: f32) -> bool {
+        let Some(track) = self.track_mut(id) else {
+            return false;
+        };
+        macro_rules! take {
+            ($keys:ident) => {
+                find($keys, at, |k| k.at)
+                    .map(|i| drop($keys.remove(i)))
+                    .is_ok()
+            };
+        }
+        let removed = match track {
+            Track::Value { keys, .. } => take!(keys),
+            Track::Call { keys, .. } => take!(keys),
+            Track::Sound { keys } => take!(keys),
+        };
+        if removed && track.times().is_empty() {
+            self.tracks.retain(|t| t.id() != *id);
+        }
+        removed
+    }
+
+    /// Move the key at `from` to `to`, taking the place of one there.
+    pub fn move_key(&mut self, id: &TrackId, from: f32, to: f32) -> bool {
+        if !(to >= 0.0 && to.is_finite()) {
+            return false;
+        }
+        let Some(track) = self.track_mut(id) else {
+            return false;
+        };
+        macro_rules! shift {
+            ($keys:ident) => {
+                match find($keys, from, |k| k.at) {
+                    Ok(i) => {
+                        let mut key = $keys.remove(i);
+                        key.at = to;
+                        put($keys, key, |k| k.at);
+                        true
+                    }
+                    Err(_) => false,
+                }
+            };
+        }
+        let moved = match track {
+            Track::Value { keys, .. } => shift!(keys),
+            Track::Call { keys, .. } => shift!(keys),
+            Track::Sound { keys } => shift!(keys),
+        };
+        if moved {
+            self.length = self.length.max(to);
+        }
+        moved
+    }
+
+    /// The ease that leaves the value key at `at`.
+    pub fn set_ease(&mut self, id: &TrackId, at: f32, ease: KeyEase) -> bool {
+        let Some(Track::Value { keys, .. }) = self.track_mut(id) else {
+            return false;
+        };
+        match find(keys, at, |k| k.at) {
+            Ok(i) => {
+                keys[i].ease = ease;
+                true
+            }
+            Err(_) => false,
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -322,5 +535,36 @@ mod tests {
         let slow = KeyEase::Curve(0.42, 0.0, 1.0, 1.0);
         assert!(slow.apply(0.25) < 0.15);
         assert_eq!((slow.apply(0.0), slow.apply(1.0)), (0.0, 1.0));
+    }
+
+    #[test]
+    fn keys_are_set_moved_and_removed_in_order() {
+        let mut a = Animation {
+            length: 1.0,
+            ..Default::default()
+        };
+        let door = TrackId::Value {
+            node: "Door".into(),
+            property: "rotation".into(),
+        };
+        let value = |v| KeyData::Value {
+            value: Variant::Float(v),
+            ease: None,
+        };
+        a.set_key(&door, 1.5, value(2.0)).unwrap();
+        a.set_key(&door, 0.0, value(0.0)).unwrap();
+        assert_eq!(a.length, 1.5, "a late key lengthens it");
+        assert!(a.set_ease(&door, 0.0, KeyEase::Hold));
+        a.set_key(&door, 0.0, value(1.0)).unwrap();
+        let Track::Value { keys, .. } = a.track(&door).unwrap() else {
+            panic!("a value track");
+        };
+        assert_eq!((keys.len(), keys[0].ease), (2, KeyEase::Hold));
+        assert!(a.move_key(&door, 0.0, 2.0));
+        assert_eq!(a.track(&door).unwrap().times(), [1.5, 2.0]);
+        assert!(a.remove_key(&door, 1.5) && a.remove_key(&door, 2.0));
+        assert!(a.tracks.is_empty() && !a.remove_key(&door, 2.0));
+        assert!(a.set_key(&TrackId::Sound, 0.0, value(0.0)).is_err());
+        assert!(a.set_key(&door, -1.0, value(0.0)).is_err());
     }
 }

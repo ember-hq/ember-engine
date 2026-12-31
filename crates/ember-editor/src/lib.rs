@@ -23,6 +23,7 @@
 //!   (ADR-144).
 
 pub mod alloc_count;
+pub mod animations;
 pub mod app;
 pub mod backend;
 pub mod bridge;

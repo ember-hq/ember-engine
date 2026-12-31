@@ -83,6 +83,15 @@ pub trait SceneEditor {
     fn set_script(&mut self, node: &str, script: Option<&str>) -> Result<(), String>;
     fn set_group(&mut self, node: &str, group: &str, on: bool) -> Result<(), String>;
     fn connect(&mut self, from: &str, signal: &str, to: &str, method: &str) -> Result<(), String>;
+    /// An operation on a `.eanim` file, for `editor.animation` and the
+    /// functions that change one.
+    fn animation(
+        &mut self,
+        _op: &str,
+        _args: &std::collections::BTreeMap<String, Variant>,
+    ) -> Result<Variant, String> {
+        Err("animation files are not open to this script".into())
+    }
     fn undo(&mut self) -> Result<bool, String>;
     fn redo(&mut self) -> Result<bool, String>;
     /// The calls until [`Self::end_step`] are one undo step.
@@ -197,6 +206,36 @@ pub const ENTRIES: &[(&str, &str, &str)] = &[
         "redo",
         "editor.redo() -> boolean",
         "Does again what `undo` undid; false if there was nothing.",
+    ),
+    (
+        "animation",
+        "editor.animation(file) -> table",
+        "The animations of a `.eanim` file, by name: `{ length, repeat, tracks }`, each track with its `node`, `property` and `keys`.",
+    ),
+    (
+        "set_animation",
+        "editor.set_animation(file, name, { length?, repeat? }?)",
+        "Makes an animation, and its file, or changes its length or `repeat` (`\"Once\"`, `\"Loop\"`, `\"PingPong\"`). Written at once, like every change to a `.eanim` file.",
+    ),
+    (
+        "remove_animation",
+        "editor.remove_animation(file, name)",
+        "Takes an animation out of its file.",
+    ),
+    (
+        "set_key",
+        "editor.set_key(file, name, at, key)",
+        "A key at `at` seconds, in place of one there. `{ node, property, value, ease? }` moves a property, `{ node?, method, args? }` calls a script method, `{ clip, volume?, pitch? }` plays a sound.",
+    ),
+    (
+        "remove_key",
+        "editor.remove_key(file, name, at, track?)",
+        "Takes a key away. `track` is `{ node, property }`, `{ node }` for calls, or nothing for sounds.",
+    ),
+    (
+        "move_key",
+        "editor.move_key(file, name, from, to, track?)",
+        "Moves the key at `from` seconds to `to`, on the same track.",
     ),
 ];
 
@@ -382,6 +421,26 @@ pub(crate) fn api<'scope, 'env, 'a: 'env, 'b: 'env>(
             })
         })?,
     )?;
+    for (name, op) in [
+        ("animation", "read"),
+        ("set_animation", "set"),
+        ("remove_animation", "remove"),
+        ("set_key", "set_key"),
+        ("remove_key", "remove_key"),
+        ("move_key", "move_key"),
+    ] {
+        t.set(
+            name,
+            scope.create_function(move |lua, values: mlua::MultiValue| {
+                let args = animation_args(lua, op, values)?;
+                let mut e = ed
+                    .try_borrow_mut()
+                    .map_err(|_| located(lua, "an editor call inside another".into()))?;
+                let out = e.animation(op, &args).map_err(|m| located(lua, m))?;
+                crate::bridge::to_lua(lua, &out)
+            })?,
+        )?;
+    }
     t.set(
         "instance",
         scope.create_function(move |lua, (scene, fields): (String, Option<Table>)| {
@@ -638,6 +697,34 @@ fn step<R>(
     let r = f(&mut **e);
     e.end_step(r.is_ok());
     r.map_err(|m| located(lua, m))
+}
+
+/// The arguments of an animation function, by name: its leading ones, then
+/// the entries of its table.
+fn animation_args(
+    lua: &Lua,
+    op: &str,
+    values: mlua::MultiValue,
+) -> mlua::Result<std::collections::BTreeMap<String, Variant>> {
+    let leading: &[&str] = match op {
+        "read" => &["file"],
+        "set" | "remove" => &["file", "name"],
+        "move_key" => &["file", "name", "from", "to"],
+        _ => &["file", "name", "at"],
+    };
+    let mut args = std::collections::BTreeMap::new();
+    let mut values = values.into_iter();
+    for key in leading {
+        let value = values.next().unwrap_or(Value::Nil);
+        args.insert((*key).to_string(), value_of(lua, &value)?);
+    }
+    if let Some(Value::Table(table)) = values.next() {
+        for pair in table.pairs::<String, Value>() {
+            let (key, value) = pair?;
+            args.insert(key, value_of(lua, &value)?);
+        }
+    }
+    Ok(args)
 }
 
 /// `value` as a Variant, the error at the script's line.

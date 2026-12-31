@@ -1104,3 +1104,41 @@ fn a_save_at_the_end_of_a_group_leaves_nothing_unsaved() {
     doc.undo().unwrap();
     assert!(doc.is_dirty());
 }
+
+#[test]
+fn a_script_writes_and_reads_an_animation() {
+    let dir = game();
+    let mut ws = workspace(&dir);
+    let out = script(
+        &mut ws,
+        r#"
+        local f = "anims/door.eanim"
+        editor.set_animation(f, "open", { length = 0.5 })
+        editor.set_key(f, "open", 0, { node = "Door", property = "position", value = vec2(0, 0), ease = "CubicOut" })
+        editor.set_key(f, "open", 0.8, { node = "Door", property = "position", value = {4, 8} })
+        editor.set_key(f, "open", 0.4, { method = "creak", args = { 2 } })
+        editor.set_key(f, "open", 0, { clip = "sounds/creak.wav", volume = 0.5 })
+        editor.move_key(f, "open", 0.8, 0.6, { node = "Door", property = "position" })
+        editor.remove_key(f, "open", 0)
+        local a = editor.animation(f).open
+        print(a.length, a.repeat_, #a.tracks, a.tracks[1].keys[2].at, a.tracks[1].keys[1].ease)
+        print(a["repeat"], a.tracks[1].keys[2].value)
+        editor.set_animation(f, "spare")
+        editor.remove_animation(f, "spare")
+        "#,
+    )
+    .unwrap();
+    assert_eq!(out[0], "0.8\tnil\t2\t0.6\tCubicOut");
+    assert!(out[1].starts_with("Once\t4, 8"), "{out:?}");
+    let text = std::fs::read_to_string(dir.join("anims/door.eanim")).unwrap();
+    assert!(!text.contains("spare") && text.contains("creak"), "{text}");
+    for wrong in [
+        r#"editor.animation("anims/none.eanim")"#,
+        r#"editor.set_animation("../out.eanim", "x")"#,
+        r#"editor.set_animation("scenes/main.escene", "x")"#,
+        r#"editor.set_key("anims/door.eanim", "shut", 0, { clip = "a.wav" })"#,
+        r#"editor.remove_key("anims/door.eanim", "open", 9)"#,
+    ] {
+        assert!(script(&mut ws, wrong).is_err(), "{wrong}");
+    }
+}

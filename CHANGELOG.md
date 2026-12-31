@@ -9,6 +9,9 @@ the starter kit.
 
 ### Added
 
+- **Animations can be written by scripts and AI tools.** `editor.set_key`,
+  `editor.animation` and their siblings, and the MCP tools `animation_read`
+  and `animation_change`, edit `.eanim` files. Each change is saved at once.
 - **`AnimationPlayer`: keyed animations on one clock.** An `.eanim` file
   holds named animations: tracks that move any node's properties (shader
   parameters too) with an ease or a curve of their own, call script methods

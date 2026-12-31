@@ -321,6 +321,10 @@ fn text(e: EditorError) -> String {
 }
 
 impl SceneEditor for Workspace {
+    fn animation(&mut self, op: &str, args: &crate::animations::Args) -> Result<Variant, String> {
+        crate::animations::run(&self.dir, op, args)
+    }
+
     fn open(&mut self, scene: &str) -> Result<(), String> {
         if let Some(open) = self.unsaved() {
             return Err(format!(
