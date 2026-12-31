@@ -28,6 +28,7 @@ mod app_script;
 mod app_settings;
 mod app_sprites;
 mod app_tiles;
+mod app_timeline;
 mod app_tooltips;
 mod app_tree;
 mod assets;

@@ -73,6 +73,8 @@ pub mod start;
 pub mod style;
 pub mod themes;
 pub mod tile_view;
+mod timeline;
+pub mod timeline_view;
 pub mod tool_strip;
 pub mod toolbar;
 pub mod zoom;
@@ -108,6 +110,8 @@ pub use settings_panel::{ActionEdit, Listen, SettingsPage, SettingsPanel};
 pub use shell_view::{OpenShell, ShellPanel, ShellTabs, TerminalView, shell_rect};
 pub use sprite_view::{FramePreview, SpriteField, SpritePanel, SpriteShow};
 pub use tile_view::{AutotileGrid, SlotPicked, TileField, TilePanel, TileShow};
+pub use timeline::Timeline;
+pub use timeline_view::{Lanes, TimelineCommand, TimelinePanel, timeline_rect};
 pub use tool_strip::ToolStrip;
 pub use toolbar::{ChromeText, RunState, Toolbar};
 pub use zoom::{SceneView, ViewCommand};
@@ -174,6 +178,8 @@ pub struct CommandRequested {
 
 #[derive(Debug, Clone, PartialEq)]
 pub enum EditorCommand {
+    /// The Timeline tab (ADR-155).
+    Timeline(TimelineCommand),
     Save,
     Undo,
     Redo,
@@ -472,6 +478,7 @@ pub struct Panels {
     pub shell: NodeId,
     pub console: NodeId,
     pub profiler: NodeId,
+    pub timeline: NodeId,
     pub sprites: NodeId,
     pub tiles: NodeId,
     /// The zoom control over the edit view (D7.4).
@@ -790,6 +797,8 @@ pub struct EditorApp {
     /// The sprite sheet open in the Sprites tab, and whether it is in
     /// front (F1).
     pub sprites: Option<SpriteDraft>,
+    /// The Timeline tab's state.
+    pub timeline: Timeline,
     pub sprite_view: bool,
     sprite_close_armed: bool,
     /// The tile set open in the Tiles tab, and whether it is in front
@@ -924,6 +933,7 @@ impl EditorApp {
             shell_selecting: false,
             shell_wheel: 0.0,
             sprites: None,
+            timeline: Timeline::default(),
             sprite_view: false,
             sprite_close_armed: false,
             tiles: None,
@@ -4171,6 +4181,12 @@ impl EditorApp {
                 *slot = pr;
             }
         }
+        if let Some(mut tl) = node_mut::<TimelinePanel>(tree, p.timeline).cloned() {
+            tl.set_icons(tree, sheet);
+            if let Some(slot) = node_mut::<TimelinePanel>(tree, p.timeline) {
+                *slot = tl;
+            }
+        }
         if let Some(z) = node_mut::<ZoomBar>(tree, p.zoom).cloned() {
             z.set_icons(tree, sheet);
         }
@@ -4475,6 +4491,13 @@ impl EditorApp {
 
     /// Apply one request; `false` means quit.
     fn apply(&mut self, request: Request, ctx: &mut NodeContext, panels: Panels) -> bool {
+        // A command (save, play, copy) works on the scene, not on the pose
+        // the timeline shows.
+        if let Request::Command(c) = &request
+            && !matches!(c, EditorCommand::Timeline(_))
+        {
+            self.doc.end_preview();
+        }
         match request {
             Request::Select(node) => {
                 self.select(Some(node));
@@ -4482,6 +4505,7 @@ impl EditorApp {
             }
             Request::Edit { node, key, edit } => self.edit(node, key, edit),
             Request::Command(command) => match command {
+                EditorCommand::Timeline(command) => self.timeline_command(command),
                 EditorCommand::Save => {
                     self.save();
                 }
@@ -5157,7 +5181,7 @@ impl EditorApp {
         let errors = self.unseen_errors();
         let clearing = self.clears_output_on_play();
         with_panel::<OutputPanel>(ctx, p.output, |o, ctx| o.sync(ctx, open, &lines, clearing));
-        for id in [p.output, p.shell, p.console, p.profiler] {
+        for id in [p.output, p.shell, p.console, p.profiler, p.timeline] {
             shell_view::badge_output_tab(ctx.tree(), id, errors);
         }
         let tabs = ShellTabs {
@@ -5195,6 +5219,8 @@ impl EditorApp {
             self.profile_history.picked = clicked;
             self.profile_history.paused = true;
         }
+        let show = self.timeline_shown().then(|| self.timeline_show());
+        with_panel::<TimelinePanel>(ctx, p.timeline, |panel, ctx| panel.sync(ctx, show.as_ref()));
         if let Some(d) = self.settings.clone() {
             with_panel::<SettingsPanel>(ctx, p.settings, |sp, ctx| sp.sync(ctx, &d));
         }
@@ -5894,6 +5920,11 @@ impl Node for EditorApp {
             ctx.set_frame_cap(cap);
         }
         let Some(panels) = self.panels else { return };
+        // What the timeline shows is not the scene: nothing below sees it.
+        // A change being recorded is made on the pose, so that stays.
+        if !self.recording_change() {
+            self.doc.end_preview();
+        }
         self.watch_pictures(dt, ctx);
         self.autosave_frame(dt, ctx, panels);
         self.follow_window(ctx.viewport(), ctx.tree(), panels);
@@ -5903,6 +5934,8 @@ impl Node for EditorApp {
         self.poll_window();
         self.write_dev_parts(ctx.tree());
         let input = ctx.input().clone();
+        // A button just pressed has not dragged anything yet.
+        self.record_begin(input.mouse_left_down && !input.mouse_left_pressed);
         self.pointer = input.mouse_pos;
         let commands: Vec<EditorCommand> = self
             .pending
@@ -6198,7 +6231,22 @@ impl Node for EditorApp {
         let focused = node_mut::<UiRoot>(tree, panels.ui_root).and_then(|r| r.focused());
         let in_code =
             focused.is_some_and(|f| tree.get(f).is_some_and(|n| n.as_any().is::<TextEdit>()));
+        // The timeline has the keys from a click in it to one elsewhere.
+        if input.is_mouse_pressed(ember_input::MouseButton::Left) {
+            self.timeline.focused =
+                self.timeline_shown() && timeline_rect(&self.layout).contains(input.mouse_pos);
+        }
+        let in_field =
+            focused.is_some_and(|f| tree.get(f).is_some_and(|n| n.as_any().is::<TextInput>()));
+        let timelining = self.timeline.focused && !modal && !in_field;
+        // While recording, Undo is the recording's.
+        let undoing = (self.timeline.focused || self.timeline.recording) && !modal && !in_field;
+        if timelining && (pressed(Key::Delete) || pressed(Key::Backspace)) {
+            let command = EditorCommand::Timeline(TimelineCommand::Remove);
+            self.pending.push(Request::Command(command));
+        }
         let typing = modal
+            || self.timeline.focused
             || shelling
             || consoling
             || (self.sprite_view && self.sprites.is_some())
@@ -6226,6 +6274,10 @@ impl Node for EditorApp {
         self.poll_scripts(dt, tree);
         self.poll_plugins(dt);
         self.poll_plugin_job();
+        // Recording: edits are made on the pose that is shown.
+        if self.timeline.recording {
+            self.timeline_preview();
+        }
         // The script view's keys: Ctrl+S saves the script, Ctrl+Z / Y
         // undo its typing, Ctrl+F finds.
         let (save, undo, redo) = if modal {
@@ -6248,6 +6300,14 @@ impl Node for EditorApp {
                 (redo, EditorCommand::RedoSprites),
             ] {
                 if asked {
+                    self.pending.push(Request::Command(command));
+                }
+            }
+            (false, false, false)
+        } else if undoing {
+            for (asked, command) in [(undo, TimelineCommand::Undo), (redo, TimelineCommand::Redo)] {
+                if asked {
+                    let command = EditorCommand::Timeline(command);
                     self.pending.push(Request::Command(command));
                 }
             }
@@ -6394,7 +6454,7 @@ impl Node for EditorApp {
             typing,
         };
         self.gizmo_hover = None;
-        if scripting || modal || spriting || tiling {
+        if scripting || modal || spriting || tiling || self.timeline.focused {
             // The script or sprite view covers the preview; a dialog
             // takes it.
         } else if self.scene_view_input(&input, keys, tree, panels) {
@@ -6463,7 +6523,9 @@ impl Node for EditorApp {
                 .stream_chunks(Rect::new(lo.x, lo.y, hi.x - lo.x, hi.y - lo.y));
         }
         self.preview_procgen();
+        self.timeline_frame(dt, ctx.input().mouse_left_down);
         self.sync(ctx);
+        self.timeline_preview();
     }
 
     fn draw(&self, ctx: &mut DrawContext) {
@@ -6794,6 +6856,7 @@ pub fn attach_editor(tree: &mut NodeTree, app: EditorApp) -> NodeId {
             .register::<ConsoleInput>()
             .register::<console_view::ModeChip>()
             .register::<profiler_view::FrameGraph>()
+            .register::<Lanes>()
             .register::<profiler_view::ShareBar>()
             .register::<shell_view::DockHead>()
             .register::<shell_view::ClipBox>()
@@ -6827,6 +6890,7 @@ pub fn attach_editor(tree: &mut NodeTree, app: EditorApp) -> NodeId {
     let shell = ShellPanel::build(tree, ui_root, &layout);
     let console = ConsolePanel::build(tree, ui_root, &layout);
     let profiler = ProfilerPanel::build(tree, ui_root, &layout);
+    let timeline = TimelinePanel::build(tree, ui_root, &layout);
     let live = LiveInspector::build(tree, ui_root, &layout);
     let docks = Docks::build(tree, ui_root, &layout);
     let zoom = ZoomBar::build(tree, ui_root);
@@ -6855,6 +6919,7 @@ pub fn attach_editor(tree: &mut NodeTree, app: EditorApp) -> NodeId {
         shell: add(tree, root, shell),
         console: add(tree, root, console),
         profiler: add(tree, root, profiler),
+        timeline: add(tree, root, timeline),
         sprites: add(tree, root, sprites),
         tiles: add(tree, root, tiles),
         zoom: add(tree, root, zoom),

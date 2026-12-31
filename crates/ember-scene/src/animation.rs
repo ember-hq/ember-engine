@@ -150,6 +150,17 @@ fn curve(x1: f32, y1: f32, x2: f32, y2: f32, t: f32) -> f32 {
     at(y1, y2, (low + high) / 2.0)
 }
 
+/// What `property` of `node` holds, a `material_params/<name>` included,
+/// as an animation reads it.
+pub fn read_property(node: &dyn crate::Node, property: &str) -> Option<Variant> {
+    crate::library::tween::read(node, property).ok()
+}
+
+/// Write `value` as an animation does: in the kind the property has.
+pub fn write_property(node: &mut dyn crate::Node, property: &str, value: &Variant) -> bool {
+    crate::library::tween::write_like(node, property, value)
+}
+
 /// The value the keys give at `time`; `None` without keys. Before the first
 /// key and after the last, theirs.
 pub fn sample(keys: &[ValueKey], time: f32) -> Option<Variant> {

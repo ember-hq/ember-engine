@@ -228,6 +228,7 @@ pub struct StripTabs {
     pub console: NodeId,
     pub shell: NodeId,
     pub profiler: NodeId,
+    pub timeline: NodeId,
 }
 
 impl StripTabs {
@@ -238,6 +239,7 @@ impl StripTabs {
             (self.console, BottomTab::Console),
             (self.shell, BottomTab::Shell),
             (self.profiler, BottomTab::Profiler),
+            (self.timeline, BottomTab::Timeline),
         ]
         .into_iter()
         .find(|(b, _)| *b == button)
@@ -400,6 +402,7 @@ pub fn bottom_tabs(tree: &mut NodeTree, row: NodeId, shown: BottomTab) -> StripT
         console: add(tree, row, tab(BottomTab::Console)),
         shell: add(tree, row, tab(BottomTab::Shell)),
         profiler: add(tree, row, tab(BottomTab::Profiler)),
+        timeline: add(tree, row, tab(BottomTab::Timeline)),
     }
 }
 
@@ -703,6 +706,10 @@ pub fn badge_output_tab(tree: &mut NodeTree, id: NodeId, errors: usize) {
             })
             .or_else(|| {
                 any.downcast_ref::<super::ProfilerPanel>()
+                    .map(|p| p.tabs.output)
+            })
+            .or_else(|| {
+                any.downcast_ref::<super::TimelinePanel>()
                     .map(|p| p.tabs.output)
             })
     });

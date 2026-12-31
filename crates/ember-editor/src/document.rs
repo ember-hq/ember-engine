@@ -387,6 +387,8 @@ pub struct Document {
     /// Counts every change to the history (an edit, undo, redo, a
     /// grouping): see [`Self::revision`].
     revision: u64,
+    /// What [`Self::preview`] wrote over, to be put back.
+    previewed: Vec<(NodeId, String, Variant)>,
     /// The brush stroke being painted, recorded on [`Self::end_stroke`].
     stroke: Option<Stroke>,
     /// The file ended with a line break: saving keeps it (a file made
@@ -494,6 +496,7 @@ impl Document {
             saved_at: Some(0),
             revision: 0,
             ids_memo: Default::default(),
+            previewed: Vec::new(),
             stroke: None,
             final_newline: false,
             gesture: Vec::new(),
@@ -964,6 +967,24 @@ impl Document {
             self.saved_at = None;
         }
         Ok(())
+    }
+
+    /// The properties set since `mark`, in order; `None` when something
+    /// else was done too.
+    pub fn properties_since(&self, mark: usize) -> Option<Vec<(NodeId, &'static str)>> {
+        fn gather(command: &Command, out: &mut Vec<(NodeId, &'static str)>) -> bool {
+            match command {
+                Command::SetProperty { node, key, .. } => {
+                    out.push((*node, key));
+                    true
+                }
+                Command::Batch(steps) => steps.iter().all(|c| gather(c, out)),
+                _ => false,
+            }
+        }
+        let mut out = Vec::new();
+        let done = self.history.get(mark..self.cursor).unwrap_or_default();
+        done.iter().all(|c| gather(c, &mut out)).then_some(out)
     }
 
     /// Undo the last command; `false` if there is none.
@@ -1902,6 +1923,36 @@ impl Document {
     }
 
     /// The document as a scene (what `save` writes).
+    /// Write values the scene does not hold, to look at them (the
+    /// timeline's playhead): no undo step, nothing to save.
+    /// [`Self::end_preview`] puts back what was there, and must be called
+    /// before the scene is edited or written.
+    pub fn preview(&mut self, values: &[(NodeId, String, Variant)]) {
+        self.end_preview();
+        for (id, property, value) in values {
+            let Some(node) = self.tree.get_mut(*id) else {
+                continue;
+            };
+            let Some(before) = ember_scene::animation::read_property(node, property) else {
+                continue;
+            };
+            if ember_scene::animation::write_property(node, property, value) {
+                self.tree.touch(*id);
+                self.previewed.push((*id, property.clone(), before));
+            }
+        }
+    }
+
+    /// Put back what [`Self::preview`] wrote over.
+    pub fn end_preview(&mut self) {
+        while let Some((id, property, before)) = self.previewed.pop() {
+            if let Some(node) = self.tree.get_mut(id) {
+                ember_scene::animation::write_property(node, &property, &before);
+                self.tree.touch(id);
+            }
+        }
+    }
+
     pub fn to_scene(&self) -> Result<PackedScene, EditorError> {
         Ok(self.base.resave_with(
             &self.tree,
@@ -1965,6 +2016,7 @@ impl Document {
     /// another file than its own, the scene is a copy and gets a new uid
     /// there (two files with one uid cannot be placed in each other).
     pub fn save_as(&mut self, path: impl AsRef<Path>) -> Result<(), EditorError> {
+        self.end_preview();
         self.end_stroke();
         let path = path.as_ref();
         if self

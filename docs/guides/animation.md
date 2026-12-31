@@ -55,6 +55,28 @@ too. `seek` runs none.
 
 A `Vec2` value is written `Vec2(0.0, 8.0)`, a colour `Color(1.0, 0.5, 0.0, 1.0)`.
 
+## In the editor
+
+The **Timeline** tab of the bottom dock shows the animations of the selected
+`AnimationPlayer` (else of the scene's first). Each track is a lane, each key
+a diamond.
+
+- **Look**: click or drag on the ruler to move the playhead; the scene view
+  shows the animation there. Play runs it. The scene itself is not changed,
+  and saving writes it as it was.
+- **Keys**: drag a diamond to move it, double-click a lane to add one, click
+  one and press Delete to take it away. With a key selected, the arrows next
+  to its ease change it; a `Curve` has two handles to drag.
+- **Record**: press Rec, put the playhead at a time, then change nodes under
+  the player's `root` in the view or the inspector. Each change becomes a key.
+  The first key of a new track after 0 also writes one at 0, with what the
+  node held. A change to a node outside the root stays a change to the scene.
+- **Calls and sounds**: type a method's name, or a sound file, next to the
+  repeat button: it is added at the playhead. Calls go to the root node; for
+  another node, write the key in a script or in the file.
+- **Undo**: the panel's Undo and Redo, or the usual keys after a click in it,
+  work on the file, changes made by scripts and AI tools included.
+
 ## From the editor's scripts and AI tools
 
 ```lua
