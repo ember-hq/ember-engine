@@ -274,7 +274,9 @@ fn the_tools_are_described_and_none_reaches_a_shell_or_a_file() {
             "game_console",
             "measure_game",
             "undo",
-            "redo"
+            "redo",
+            "animation_read",
+            "animation_change"
         ]
     );
     for t in &tools {
@@ -743,4 +745,36 @@ fn measure_game_reaches_the_editor() {
     assert_eq!(r["isError"], true);
     let said = r["content"][0]["text"].as_str().unwrap();
     assert!(said.contains("no game is open"), "{said}");
+}
+
+#[test]
+fn the_animation_tools_change_a_file_and_read_it_back() {
+    let sessions = temp("anim-sessions");
+    let mut e = editor(&sessions);
+    app_mut(&mut e).request(EditorCommand::ToggleBridge);
+    settle(&mut e);
+    let f = "anims/bone.eanim";
+    for args in [
+        json!({ "file": f, "op": "set", "name": "hop", "repeat": "Loop" }),
+        json!({ "file": f, "op": "set_key", "name": "hop", "at": 0.5,
+                "node": "Bone", "property": "position", "value": [1, 2], "ease": "Hold" }),
+    ] {
+        let r = tool(&mut e, &sessions, "animation_change", args);
+        assert_ne!(r["isError"], true, "{r}");
+    }
+    let r = text(&tool(
+        &mut e,
+        &sessions,
+        "animation_read",
+        json!({ "file": f }),
+    ));
+    assert_eq!(r["hop"]["repeat"], "Loop");
+    assert_eq!(r["hop"]["tracks"][0]["keys"][0]["value"], json!([1.0, 2.0]));
+    let r = tool(
+        &mut e,
+        &sessions,
+        "animation_change",
+        json!({ "file": f, "op": "read", "name": "hop" }),
+    );
+    assert_eq!(r["isError"], true, "{r}");
 }

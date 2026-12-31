@@ -486,6 +486,12 @@ Only in an **editor script**, run by `ember-editor run <project> <script.luau>`,
 | `editor.connect(from, signal, to, method)` | Connects a signal of `from` to a function of `to`, saved with the scene. |
 | `editor.undo() -> boolean` | Undoes the last change (one `editor` call is one change); false if there was none. |
 | `editor.redo() -> boolean` | Does again what `undo` undid; false if there was nothing. |
+| `editor.animation(file) -> table` | The animations of a `.eanim` file, by name: `{ length, repeat, tracks }`, each track with its `node`, `property` and `keys`. |
+| `editor.set_animation(file, name, { length?, repeat? }?)` | Makes an animation, and its file, or changes its length or `repeat` (`"Once"`, `"Loop"`, `"PingPong"`). Written at once, like every change to a `.eanim` file. |
+| `editor.remove_animation(file, name)` | Takes an animation out of its file. |
+| `editor.set_key(file, name, at, key)` | A key at `at` seconds, in place of one there. `{ node, property, value, ease? }` moves a property, `{ node?, method, args? }` calls a script method, `{ clip, volume?, pitch? }` plays a sound. |
+| `editor.remove_key(file, name, at, track?)` | Takes a key away. `track` is `{ node, property }`, `{ node }` for calls, or nothing for sounds. |
+| `editor.move_key(file, name, from, to, track?)` | Moves the key at `from` seconds to `to`, on the same track. |
 
 ### In a plugin's `editor/main.luau`
 

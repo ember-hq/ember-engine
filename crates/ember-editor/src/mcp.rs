@@ -354,6 +354,64 @@ fn tools() -> Vec<Tool> {
                 .into(),
             schema: no_args(),
         },
+        Tool {
+            name: "animation_read",
+            title: "Read animations",
+            op: "animation_read",
+            read_only: true,
+            description: "The animations of one .eanim file of the game, which an AnimationPlayer \
+                node plays: each animation's length, repeat and tracks. A value track has a node \
+                (a path from the player's root), a property and keys {at, value, ease}; a call \
+                track a node and keys {at, method, args}; the sound track keys {at, clip, volume, \
+                pitch}."
+                .into(),
+            schema: json!({
+                "type": "object",
+                "properties": {
+                    "file": { "type": "string", "description": "From the game folder, ending in .eanim." },
+                },
+                "required": ["file"],
+                "additionalProperties": false,
+            }),
+        },
+        Tool {
+            name: "animation_change",
+            title: "Change an animation",
+            op: "animation_change",
+            read_only: false,
+            description: "Change one animation of a .eanim file, written at once; the timeline \
+                panel shows it and its Undo takes it back. op: set (make the animation, and the \
+                file, or change length/repeat), remove, set_key, remove_key, move_key. A key with \
+                node and property moves that property (value: a number, true/false, text, [x, y] \
+                or [r, g, b, a]); with method it calls a script method; with clip it plays a \
+                sound. For remove_key and move_key, node and property name the track, node alone \
+                the calls, neither the sounds."
+                .into(),
+            schema: json!({
+                "type": "object",
+                "properties": {
+                    "file": { "type": "string", "description": "From the game folder, ending in .eanim." },
+                    "op": { "type": "string", "enum": ["set", "remove", "set_key", "remove_key", "move_key"] },
+                    "name": { "type": "string", "description": "The animation." },
+                    "length": { "type": "number", "description": "set: seconds." },
+                    "repeat": { "type": "string", "enum": ["Once", "Loop", "PingPong"] },
+                    "at": { "type": "number", "description": "set_key, remove_key: seconds." },
+                    "from": { "type": "number", "description": "move_key: the key's time now." },
+                    "to": { "type": "number", "description": "move_key: its new time." },
+                    "node": { "type": "string", "description": "From the player's root; `.` is the root." },
+                    "property": { "type": "string" },
+                    "value": { "description": "set_key on a property." },
+                    "ease": { "description": "A name (Linear, CubicOut, Hold, ...) or [x1, y1, x2, y2]." },
+                    "method": { "type": "string" },
+                    "args": { "type": "array" },
+                    "clip": { "type": "string" },
+                    "volume": { "type": "number" },
+                    "pitch": { "type": "number" },
+                },
+                "required": ["file", "op", "name"],
+                "additionalProperties": false,
+            }),
+        },
     ]
 }
 

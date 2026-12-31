@@ -55,6 +55,22 @@ too. `seek` runs none.
 
 A `Vec2` value is written `Vec2(0.0, 8.0)`, a colour `Color(1.0, 0.5, 0.0, 1.0)`.
 
+## From the editor's scripts and AI tools
+
+```lua
+local file = "anims/door.eanim"
+editor.set_animation(file, "open", { length = 0.8 })
+editor.set_key(file, "open", 0,   { node = "Door", property = "rotation", value = 0, ease = "CubicOut" })
+editor.set_key(file, "open", 0.8, { node = "Door", property = "rotation", value = -1.6 })
+editor.set_key(file, "open", 0.4, { node = ".", method = "let_light_in" })
+```
+
+`editor.animation(file)` reads it back; `remove_key`, `move_key` and
+`remove_animation` take things away. An AI working through the editor bridge
+has `animation_read` and `animation_change`. Every change is written to the
+file at once, keeping the comment at its top; comments further down are not
+kept.
+
 ## Crossfade
 
 ```lua
