@@ -70,7 +70,7 @@ mod sky;
 mod snowfall;
 mod sprite;
 mod timer;
-mod tween;
+pub(crate) mod tween;
 mod wind;
 
 pub use animation::{AnimationPlayer, PlayOptions};

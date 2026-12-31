@@ -86,14 +86,19 @@ condition. It is data, so the editor can draw it and a tool can write it.
   pick the ease and drag its curve.
 - **Recording**: while armed, a change made in the inspector or by
   dragging in the view becomes a key at the playhead.
-- Scrubbing shows values on a copy. The saved scene never changes by
+- Scrubbing writes values into the open scene and takes them back before
+  anything else reads or changes it. The saved scene never changes by
   previewing.
 - The editor API and the MCP tools read and write animations and keys
-  with the same operations as the panel, and share its undo.
+  with the same operations as the panel. Every change is saved at once; the
+  panel's undo keeps the file's earlier texts, so it takes back theirs too.
 
 ### Staying a patch
 
 - Everything is new; no existing public type gains a field or a variant.
+- The editor crate's own Rust types (`BottomTab`, `EditorCommand`,
+  `Panels`) gain the timeline. The crate is not published and games do not
+  build on it.
 - The node borrows an existing icon until the icon sheet may grow (0.7).
 
 ## Rounds

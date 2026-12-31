@@ -9,6 +9,10 @@ the starter kit.
 
 ### Added
 
+- **A Timeline in the editor.** The new tab of the bottom dock shows an
+  `AnimationPlayer`'s keys on lanes: scrub and play in the scene view, drag,
+  add and remove keys, pick eases and shape curves. Rec turns what you change
+  in the view or the inspector into keys.
 - **Animations can be written by scripts and AI tools.** `editor.set_key`,
   `editor.animation` and their siblings, and the MCP tools `animation_read`
   and `animation_change`, edit `.eanim` files. Each change is saved at once.
