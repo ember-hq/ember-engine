@@ -490,6 +490,7 @@ Only in an **editor script**, run by `ember-editor run <project> <script.luau>`,
 | `editor.script(node, path?)` | Attaches a script (`"scripts/door.luau"`), or detaches it with no path. |
 | `editor.set_rest(node) -> count` | Keeps the pose of the bones of `node` and under it as their rest pose. |
 | `editor.reset_pose(node) -> count` | Puts the bones of `node` and under it back in their rest pose. |
+| `editor.save_skin(node, name) -> count` | Writes the pictures the parts of a `Skeleton2D` show now into its `.eskin` file as the skin `name`. |
 | `editor.group(node, group, on?)` | Puts the node in a group, or takes it out with `on = false`. |
 | `editor.connect(from, signal, to, method)` | Connects a signal of `from` to a function of `to`, saved with the scene. |
 | `editor.undo() -> boolean` | Undoes the last change (one `editor` call is one change); false if there was none. |
@@ -1148,6 +1149,18 @@ What `h.name` reads and writes on each built-in class, with its kind, its defaul
 | `expand` | bool | `false` | In a VBox or HBox: it takes a share of the room left over. |
 | `visible` | bool | `true` | Off hides it and its children; they take no input. |
 
+### Reach2D
+
+| Property | Kind | Default | What it does |
+|---|---|---|---|
+| `position` | vector | `vec2(0, 0)` | Where the node is, in pixels from its parent's origin. |
+| `rotation` | number | `0` | How far the node is turned, in radians. Positive turns clockwise. |
+| `scale` | vector | `vec2(1, 1)` | How big the node is drawn on each axis: 1 is its own size, -1 flips it. |
+| `bone` | string | `""` | The bone whose tip reaches, as a path from this node. |
+| `target` | string | `""` | The node it reaches for, as a path from this node. Empty: this node's own place. |
+| `flip` | bool | `false` | Bend the joint between the two bones the other way. |
+| `weight` | number | `1` | 0 keeps the pose, 1 reaches all the way. |
+
 ### RigidBody2D
 
 | Property | Kind | Default | What it does |
@@ -1262,6 +1275,8 @@ What `h.name` reads and writes on each built-in class, with its kind, its defaul
 | `scale` | vector | `vec2(1, 1)` | How big the node is drawn on each axis: 1 is its own size, -1 flips it. |
 | `visible` | bool | `true` | Off: hidden with everything under it, in the game and the editor. It still runs, moves and collides. |
 | `z` | number | `0` | Draw order of the whole character: higher is drawn over lower. |
+| `skins` | string | `""` | The skin file (.eskin) its skins are in. |
+| `skin` | string | `""` | The skin it wears. Empty: the parts as the scene has them. |
 
 ### Sky2D
 
@@ -1317,6 +1332,15 @@ What `h.name` reads and writes on each built-in class, with its kind, its defaul
 | `seed` | integer | `1` | Picks where the flakes are. The same seed falls the same way. |
 | `visible` | bool | `true` | Off hides the node and its children. They still run. |
 | `z` | number | `10` | Draw order: higher draws on top. It adds to the parent's z; nodes with the same z draw in tree order. |
+
+### Spring2D
+
+| Property | Kind | Default | What it does |
+|---|---|---|---|
+| `bone` | string | `".."` | The bone that swings, as a path from this node (.. is its parent). |
+| `stiffness` | number | `120` | How hard it pulls back to the pose. |
+| `damping` | number | `8` | How fast it stops swinging. |
+| `gravity` | number | `0` | A pull down on the tip, in pixels a second a second. |
 
 ### Sprite
 

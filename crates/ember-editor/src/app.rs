@@ -183,6 +183,8 @@ pub enum EditorCommand {
     SetRestPose,
     /// Put them back in their rest pose.
     ResetPose,
+    /// Write the pictures the selected skeleton shows as its skin.
+    SaveSkin,
     /// The Timeline tab (ADR-155).
     Timeline(TimelineCommand),
     Save,
@@ -4525,6 +4527,7 @@ impl EditorApp {
                 EditorCommand::Duplicate => self.duplicate_selected(),
                 EditorCommand::SetRestPose => self.rest_pose(true),
                 EditorCommand::ResetPose => self.rest_pose(false),
+                EditorCommand::SaveSkin => self.save_skin(),
                 EditorCommand::Mode(mode) => self.set_mode(mode),
                 EditorCommand::ResetOverride(_)
                 | EditorCommand::Pick(_)
@@ -6566,6 +6569,7 @@ impl Node for EditorApp {
         self.timeline_frame(dt, ctx.input().mouse_left_down);
         self.sync(ctx);
         self.timeline_preview();
+        self.bones_preview();
     }
 
     fn draw(&self, ctx: &mut DrawContext) {

@@ -200,7 +200,9 @@ fn addable_classes_come_from_the_class_db() {
                     "PathFollow2D",
                     "WindZone2D",
                     "Skeleton2D",
-                    "Bone2D"
+                    "Bone2D",
+                    "Reach2D",
+                    "Spring2D"
                 ]
             ),
             (

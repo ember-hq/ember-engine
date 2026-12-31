@@ -9,6 +9,9 @@ the starter kit.
 
 ### Added
 
+- **Reach, springs and skins.** `Reach2D` makes a limb reach for a point,
+  `Spring2D` makes a bone lag and settle, and a `.eskin` file holds outfits
+  a `Skeleton2D` wears. Edit > Save Skin and `editor.save_skin` write one.
 - **Bones.** `Skeleton2D` and `Bone2D` make cut-out characters: pictures
   and hitboxes hang on bones, and a skeleton's parts are drawn together. The
   editor draws the bones, turns and shapes them by dragging, draws new ones

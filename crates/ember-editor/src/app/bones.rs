@@ -3,7 +3,7 @@
 
 use super::{EditorApp, gizmo};
 use ember_core::Variant;
-use ember_scene::{Bone2D, NodeId};
+use ember_scene::{Bone2D, NodeId, Reach2D, Skeleton2D, SkinFile};
 use ember_servers::Camera2d;
 use glam::Vec2;
 
@@ -32,6 +32,56 @@ impl EditorApp {
                 self.status = e.to_string();
             }
         }
+    }
+
+    /// Show the skins the skeletons wear and where the reaches put their
+    /// bones, without touching what the scene holds. Springs hold still.
+    pub(super) fn bones_preview(&mut self) {
+        // It would write over what is being changed.
+        if self.recording_change() {
+            return;
+        }
+        let ids: Vec<NodeId> = self.doc.node_ids().to_vec();
+        for &id in &ids {
+            let Some(skeleton) = self.doc.tree().get_as::<Skeleton2D>(id) else {
+                continue;
+            };
+            let Some(assets) = self.doc.resource_assets() else {
+                break;
+            };
+            if skeleton.skins.is_empty() || skeleton.skin.is_empty() {
+                continue;
+            }
+            // The game says what is wrong with a skin; the view shows none.
+            let Ok(file) = assets.load::<SkinFile>(&skeleton.skins) else {
+                continue;
+            };
+            let (values, _) = file.get().values(self.doc.tree(), id, &skeleton.skin);
+            self.doc.preview_more(&values);
+        }
+        for &id in &ids {
+            let Some(turns) = Reach2D::solve(self.doc.tree(), id) else {
+                continue;
+            };
+            let values: Vec<_> = turns
+                .into_iter()
+                .map(|(bone, turn)| (bone, "rotation".into(), Variant::Float(turn.into())))
+                .collect();
+            self.doc.preview_more(&values);
+        }
+    }
+
+    /// Save the selected skeleton's pictures under the name in `skin`.
+    pub(super) fn save_skin(&mut self) {
+        let Some(id) = self.selected else {
+            self.status = "Select a skeleton first".into();
+            return;
+        };
+        self.inspector_stale = true;
+        self.status = match self.doc.save_skin(id, "") {
+            Ok(n) => format!("Skin saved ({n} parts)"),
+            Err(e) => e.to_string(),
+        };
     }
 
     /// Keep or go back to the rest pose of the selected node's bones.

@@ -208,3 +208,85 @@ fn a_script_keeps_and_resets_the_rest_pose() {
         .unwrap();
     assert_eq!(out, ["1", "1\t0"]);
 }
+
+#[test]
+fn a_reach_is_dragged_in_the_view_without_changing_the_pose() {
+    let (mut e, _) = editor();
+    let root = app(&e).doc.root();
+    let doc = &mut app_mut(&mut e).doc;
+    let reach = doc.add_node(root, "Reach2D").unwrap();
+    doc.set_property(reach, "bone", &Variant::String("../Hero/Arm".into()))
+        .unwrap();
+    doc.set_property(reach, "position", &Variant::Vec2(Vec2::new(60.0, 60.0)))
+        .unwrap();
+    settle(&mut e);
+    // The arm points at it, and the scene still holds its own pose.
+    let eighth = std::f64::consts::FRAC_PI_4;
+    assert!((number(&e, "Hero/Arm", "rotation") - eighth).abs() < 0.01);
+    let (from, to) = (at(&e, Vec2::new(60.0, 60.0)), at(&e, Vec2::new(90.0, 0.0)));
+    drag(&mut e, from, to, &[]);
+    assert_eq!(app(&e).selected, Some(id(&e, "Reach2D")));
+    assert!(number(&e, "Hero/Arm", "rotation").abs() < 0.02);
+    app_mut(&mut e).doc.end_preview();
+    assert_eq!(number(&e, "Hero/Arm", "rotation"), 0.0);
+}
+
+#[test]
+fn a_skin_is_saved_from_the_parts_and_worn() {
+    let (e, dir) = editor();
+    drop(e);
+    for file in ["knight.png", "plain.png"] {
+        std::fs::write(dir.join(file), b"not read here").unwrap();
+    }
+    let mut ws = Workspace::new(&dir, ember_scene::builtin_classes()).unwrap();
+    let mut out = Vec::new();
+    let mut print = |l: &str| out.push(l.to_string());
+    let source = r#"
+        editor.open("level.escene")
+        editor.add("Sprite", { parent = "Hero/Arm", name = "Art" })
+        editor.set("Hero/Arm/Art", "texture", "knight.png")
+        print(editor.save_skin("Hero", "knight"))
+        editor.set("Hero/Arm/Art", "texture", "plain.png")
+        editor.set("Hero", "skin", "")
+        editor.save()
+        "#;
+    run("edit.luau", source, &mut ws, &mut print)
+        .map_err(|e| e.message)
+        .unwrap();
+    assert_eq!(out, ["1"]);
+    let text = std::fs::read_to_string(dir.join("hero.eskin")).unwrap();
+    assert!(text.contains("knight.png"), "{text}");
+
+    // The view shows the skin it wears; the scene keeps its own picture.
+    let doc = Document::open_with(
+        dir.join("level.escene"),
+        ember_scene::builtin_classes(),
+        AssetServer::new(&dir).unwrap(),
+    )
+    .unwrap();
+    let mut app_state = EditorApp::new(doc);
+    app_state.scene_root = Some(dir.clone());
+    let mut e = SceneLoop::new(
+        build_app_tree(app_state),
+        MockRenderer::new(),
+        MockAudio::new(),
+        Rect::new(0.0, 0.0, 1200.0, 800.0),
+    );
+    assert!(e.init());
+    settle(&mut e);
+    let worn = |e: &Editor| {
+        let doc = &app(e).doc;
+        let art = doc.find("Hero/Arm/Art").unwrap();
+        doc.tree().get(art).unwrap().get_property("texture")
+    };
+    assert_eq!(worn(&e), Some(Variant::String("plain.png".into())));
+    let hero = id(&e, "Hero");
+    app_mut(&mut e)
+        .doc
+        .set_property(hero, "skin", &Variant::String("knight".into()))
+        .unwrap();
+    settle(&mut e);
+    assert_eq!(worn(&e), Some(Variant::String("knight.png".into())));
+    app_mut(&mut e).doc.end_preview();
+    assert_eq!(worn(&e), Some(Variant::String("plain.png".into())));
+}

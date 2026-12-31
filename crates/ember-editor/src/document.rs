@@ -1031,6 +1031,84 @@ impl Document {
         Ok(poses.len())
     }
 
+    /// Write the pictures the parts of `skeleton` show now into its skin
+    /// file as the skin `name` (its `skin` when empty). A skeleton without
+    /// a file gets `<name>.eskin`. How many parts.
+    pub fn save_skin(&mut self, skeleton: NodeId, name: &str) -> Result<usize, EditorError> {
+        use ember_scene::{Skeleton2D, SkinFile};
+        let failed = |why: String| EditorError::Io(why);
+        self.end_preview();
+        let Some(node) = self.tree.get_as::<Skeleton2D>(skeleton) else {
+            return Err(failed("select a Skeleton2D".into()));
+        };
+        let name = match name.is_empty() {
+            true => node.skin.clone(),
+            false => name.to_string(),
+        };
+        if name.is_empty() {
+            return Err(failed("give the skin a name: set `skin` first".into()));
+        }
+        let mut file = node.skins.clone();
+        let fresh = file.is_empty();
+        if fresh {
+            let node_name = self.tree.get(skeleton).map_or("skins", |n| n.name());
+            file = format!("{}.eskin", node_name.to_lowercase());
+        }
+        let Some(root) = self.resource_assets().map(|a| a.root().to_path_buf()) else {
+            return Err(failed("this scene has no project folder".into()));
+        };
+        let parts = self.picture_parts(skeleton);
+        if parts.is_empty() {
+            return Err(failed("no pictures under that skeleton".into()));
+        }
+        let path = root.join(&file);
+        let mut skins = match std::fs::read_to_string(&path) {
+            Ok(text) => SkinFile::from_ron(&text).map_err(failed)?,
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => SkinFile::new(),
+            Err(e) => return Err(failed(e.to_string())),
+        };
+        let count = parts.len();
+        skins.skins.insert(name.clone(), parts);
+        std::fs::write(&path, skins.to_ron().map_err(failed)?)
+            .map_err(|e| failed(e.to_string()))?;
+        let mark = self.history_mark();
+        if fresh {
+            self.set_property(skeleton, "skins", &Variant::String(file))?;
+        }
+        self.set_property(skeleton, "skin", &Variant::String(name))?;
+        self.group_since(mark);
+        Ok(count)
+    }
+
+    /// The `texture`, `region`, `frames` and `visible` of every picture
+    /// under `skeleton`, by its path from there.
+    fn picture_parts(&self, skeleton: NodeId) -> ember_scene::Skin {
+        let mut out = ember_scene::Skin::new();
+        let mut left: Vec<(NodeId, String)> = vec![(skeleton, String::new())];
+        while let Some((id, path)) = left.pop() {
+            if let Some(node) = self.tree.get(id)
+                && !path.is_empty()
+            {
+                let held: std::collections::BTreeMap<_, _> = ["texture", "region", "frames"]
+                    .into_iter()
+                    .filter_map(|key| Some((key.to_string(), node.get_property(key)?)))
+                    .collect();
+                if !held.is_empty() {
+                    out.insert(path.clone(), held);
+                }
+            }
+            for &child in self.tree.children(id) {
+                let name = self.tree.get(child).map_or("", |n| n.name());
+                let below = match path.is_empty() {
+                    true => name.to_string(),
+                    false => format!("{path}/{name}"),
+                };
+                left.push((child, below));
+            }
+        }
+        out
+    }
+
     /// The properties set since `mark`, in order; `None` when something
     /// else was done too.
     pub fn properties_since(&self, mark: usize) -> Option<Vec<(NodeId, &'static str)>> {
@@ -1991,6 +2069,11 @@ impl Document {
     /// before the scene is edited or written.
     pub fn preview(&mut self, values: &[(NodeId, String, Variant)]) {
         self.end_preview();
+        self.preview_more(values);
+    }
+
+    /// [`Self::preview`], on top of what is previewed already.
+    pub fn preview_more(&mut self, values: &[(NodeId, String, Variant)]) {
         for (id, property, value) in values {
             let Some(node) = self.tree.get_mut(*id) else {
                 continue;

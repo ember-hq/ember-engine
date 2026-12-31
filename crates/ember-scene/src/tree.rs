@@ -157,6 +157,9 @@ pub struct NodeTree {
     /// this frame, what zones said during it, and the shared list.
     winds: Vec<(NodeId, crate::library::Wind)>,
     winds_next: Vec<(NodeId, Option<crate::library::Wind>)>,
+    /// The `Spring2D`s and `Reach2D`s to solve once the pass is done.
+    springs: Vec<NodeId>,
+    reaches: Vec<NodeId>,
     wind_list: Arc<[crate::library::Wind]>,
     /// The pass's step before the time scale (v0.5 E1): what
     /// `NodeContext::real_delta` reads, so a hit-stop does not freeze
@@ -342,6 +345,8 @@ impl NodeTree {
         self.root = None;
         self.winds.clear();
         self.winds_next.clear();
+        self.springs.clear();
+        self.reaches.clear();
         self.wind_list = Arc::from([]);
         self.shape += 1;
     }
@@ -1301,6 +1306,7 @@ impl NodeTree {
         }
         self.flush(servers);
         self.catch_up(servers);
+        self.solve_bones(servers);
         self.profiler
             .pass_done(mark, crate::profiler::Part::Process);
         if !self.view_set {
@@ -1308,6 +1314,28 @@ impl NodeTree {
         }
         self.settle_winds();
         self.frame += 1;
+    }
+
+    pub(crate) fn queue_spring(&mut self, id: NodeId) {
+        self.springs.push(id);
+    }
+
+    pub(crate) fn queue_reach(&mut self, id: NodeId) {
+        self.reaches.push(id);
+    }
+
+    /// Springs, then reaches (ADR-156): after everything that poses.
+    fn solve_bones(&mut self, servers: &mut Servers) {
+        if self.springs.is_empty() && self.reaches.is_empty() {
+            return;
+        }
+        for id in std::mem::take(&mut self.springs) {
+            crate::library::Spring2D::apply(self, id);
+        }
+        for id in std::mem::take(&mut self.reaches) {
+            crate::library::Reach2D::apply(self, id);
+        }
+        self.catch_up(servers);
     }
 
     /// A `WindZone2D` says what it blows this frame (`None`: nothing).

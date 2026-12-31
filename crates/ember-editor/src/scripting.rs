@@ -321,6 +321,11 @@ fn text(e: EditorError) -> String {
 }
 
 impl SceneEditor for Workspace {
+    fn save_skin(&mut self, node: &str, name: &str) -> Result<usize, String> {
+        let id = self.node(node)?;
+        self.doc_mut()?.save_skin(id, name).map_err(text)
+    }
+
     fn rest_pose(&mut self, node: &str, keep: bool) -> Result<usize, String> {
         let id = self.node(node)?;
         let doc = self.doc_mut()?;

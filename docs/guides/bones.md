@@ -34,6 +34,49 @@ characters never cut through each other.
   and all under it; **Reset to Rest Pose** goes back to it. A bone drawn
   from a tip has its rest pose already.
 
+## Reaching
+
+A `Reach2D` makes two bones reach for a point: a foot for the ground, a
+hand for a handle. Set `bone` to the lower bone (the shin), as a path from
+the `Reach2D`; its parent turns with it. Keep the `Reach2D` outside that
+limb.
+
+- It reaches for its own place, so drag it in the editor and the limb
+  follows. Or set `target` to another node.
+- `flip` bends the joint the other way. `weight` blends from the pose (0)
+  to the reach (1); key it on the timeline to plant a foot for part of a
+  walk.
+
+## Swinging
+
+Put a `Spring2D` under a bone and it lags behind and settles: a tail, ears,
+hair. `stiffness` pulls it back to its pose, `damping` stops the swing and
+`gravity` pulls its tip down. For a chain, give each bone its own. Springs
+move in the game; the editor shows the pose.
+
+Springs and reaches are worked out after everything else in `process`, so
+they see the pose an animation wrote this frame.
+
+## Skins
+
+A `.eskin` file holds what the parts show, by their path from the
+skeleton, under a name:
+
+```ron
+(format: 1, skins: {
+    "knight": {
+        "Chest/Art": { "texture": String("knight/torso.png") },
+        "Chest/Head/Face": { "frames": String("knight/face.aseprite") },
+    },
+})
+```
+
+`Skeleton2D.skins` names the file and `skin` the one to wear; empty is the
+parts as the scene has them. A script changes it with
+`skeleton.skin = "knight"`. To make one, give the parts their pictures, type
+the name in `skin`, then **Edit > Save Skin** (or
+`editor.save_skin(node, "knight")`).
+
 ## Animating
 
 A pose is just the bones' properties, so the timeline animates it: press
