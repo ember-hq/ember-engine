@@ -3,7 +3,7 @@
 //! signature and what it does, and the built-in nodes' properties read
 //! from the `ClassDB`.
 //!
-//! [`ENTRIES`] is checked against the running VM (`tests/reference.rs`):
+//! [`ENTRIES`] is checked against the running VM (`tests/it/reference.rs`):
 //! a function the engine registers without an entry here, or an entry
 //! for one it does not register, fails the tests. [`markdown`] writes
 //! the page, committed as `crates/ember-script/API.md`, with every

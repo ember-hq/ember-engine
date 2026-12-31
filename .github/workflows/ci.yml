@@ -48,6 +48,8 @@ jobs:
         run: cargo clippy --workspace --all-targets --locked -- -D warnings
       - name: layer gate
         run: cargo run -q --locked -p xtask -- check-layers
+      - name: Test layout
+        run: cargo run -q --locked -p xtask -- check-tests
       - name: tests
         run: cargo test --workspace --locked --no-fail-fast
 

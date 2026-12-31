@@ -126,6 +126,20 @@ Around it:
 | Export | `export.rs` | File > Export copies the release players found beside the editor (`make export-players` builds them) with the game's files, for the desktop or the web. The web build and `ember-player --index` use the same list (`shipped_files`): no `tools/`, earlier exports or what `leave_out` names. How to ship: [`docs/guides/export-desktop.md`](guides/export-desktop.md), [`docs/guides/export-web.md`](guides/export-web.md) |
 | Plugins | `ember-assets/src/plugins.rs`, `plugins.rs`, `app/plugins_view.rs` | A plugin is a folder of Luau, scenes and assets under the game's `plugins/<id>/` with a `plugin.ron`; `plugins.ron` says which are on and what the game set on them. `ProjectPlugins::open` is what a run knows (the player and every run in the editor), `require` and the `plugins` table read it, `shipped_files` leaves out what is off, what does not ship and every `editor/` and `tests/` folder. File > Plugins… and `ember-editor plugins` list, add from library folders, update, remove and set them [144]. How to: [`docs/guides/plugins.md`](guides/plugins.md) |
 
+## Tests
+
+Every file right in a crate's `tests/` folder is a program of its own, to
+link and to start. The large crates (scene, editor, player, UI, matter,
+script) keep their integration tests in `tests/it/`, one module a file,
+named in `tests/it/main.rs`. Run one with
+`cargo test -p ember-scene --test it tween::`.
+
+A file stays right in `tests/` only if it cannot share a program: it sets
+something for the whole process (an environment variable, the log, the
+theme), it measures time, or a command names it. The list, with the reason
+for each, is in `xtask/src/check_tests.rs`, and `make gates` fails on any
+other.
+
 ## Native and web
 
 | | Native | Web |
