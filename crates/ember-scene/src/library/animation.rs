@@ -737,7 +737,12 @@ impl AnimationPlayer {
                     .volume(key.volume)
                     .pitch(key.pitch)
                     .path(&key.clip);
-                let sound = ctx.audio().play_with(clip, &options);
+                let hearing = crate::Hearing {
+                    source: crate::SoundSource::Node(root),
+                    own: (0.0, 0.0),
+                    of_group: true,
+                };
+                let sound = ctx.play_sound(clip, options, hearing);
                 ctx.own_sound(sound);
                 self.sounds.push(sound);
             }

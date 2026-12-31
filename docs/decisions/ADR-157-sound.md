@@ -91,6 +91,9 @@ audio.group_volume("music")
 sound:set_position(vec2(80, 90))
 ```
 
+`near` and `reach` can be given in the same table; without them the
+group's distances count, and `at` with neither is an error.
+
 `set_group_volume` is the person playing: it multiplies the file's volume
 and never rewrites the file. A game keeps it in its saves.
 

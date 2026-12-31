@@ -31,6 +31,8 @@ pub mod scene_change;
 pub mod scene_loop;
 pub mod signal;
 pub mod sound_mix;
+mod sound_places;
+pub use sound_places::{Hearing, SoundSource};
 pub mod sprites;
 pub mod tiles;
 // Endless tile maps made in chunks, and tile edits (v0.5 T1, ADR-120).
@@ -72,17 +74,18 @@ pub use context::{DrawContext, DrawPass, NodeContext, Servers};
 pub use dev_console::DevConsole;
 pub use error::SceneError;
 pub use library::{
-    AnimationPlayer, Area2D, AudioPlayer, BodyEntered, BodyExited, Bone2D, Camera2D, CanvasItem,
-    CanvasLayer, CarvableSprite, CollisionObject2D, CollisionShape2D, CollisionShapeKind,
-    ConvexShapeSource, Darkness2D, EmissionShape, Grains2D, GroundHit, HingeJoint2D, JointBroken,
-    KinematicBody2D, Label2D, LayerNoise, Light2D, LoadedTexture, Mesh2D, MeshFile, MusicPlayer,
-    NoiseGround, NoiseLayer, NoisePreview, NoiseThumb, Occluder2D, Parallax, ParallaxLayer,
-    ParallaxView, Particles2D, ParticlesFinished, Path2D, PathEnded, PathFollow2D, PlainNode,
-    PlayOptions, Reach2D, RigidBody2D, Scatter2D, ScatterKind, ScatterMarker, ScatterSetup,
-    ScreenEffect, Shape2D, ShapeKind, Skeleton2D, Skin, SkinFile, SlideCollision, Spring2D, Sprite,
-    SpriteCarved, SpriteSplit, StaticBody2D, TextAlign, Timeout, Timer, Tween, TweenFinished,
-    WeldJoint2D, WorldSeedNode, WorldView, load_texture_by_path, preview_procgen,
-    preview_procgen_of, read_images, scatter_setup, skeleton_of, to_skeleton, world_seed,
+    AnimationPlayer, Area2D, AudioListener2D, AudioPlayer, BodyEntered, BodyExited, Bone2D,
+    Camera2D, CanvasItem, CanvasLayer, CarvableSprite, CollisionObject2D, CollisionShape2D,
+    CollisionShapeKind, ConvexShapeSource, Darkness2D, EmissionShape, Grains2D, GroundHit,
+    HingeJoint2D, JointBroken, KinematicBody2D, Label2D, LayerNoise, Light2D, LoadedTexture,
+    Mesh2D, MeshFile, MusicPlayer, NoiseGround, NoiseLayer, NoisePreview, NoiseThumb, Occluder2D,
+    Parallax, ParallaxLayer, ParallaxView, Particles2D, ParticlesFinished, Path2D, PathEnded,
+    PathFollow2D, PlainNode, PlayOptions, Reach2D, RigidBody2D, Scatter2D, ScatterKind,
+    ScatterMarker, ScatterSetup, ScreenEffect, Shape2D, ShapeKind, Skeleton2D, Skin, SkinFile,
+    SlideCollision, Spring2D, Sprite, SpriteCarved, SpriteSplit, StaticBody2D, TextAlign, Timeout,
+    Timer, Tween, TweenFinished, WeldJoint2D, WorldSeedNode, WorldView, load_texture_by_path,
+    preview_procgen, preview_procgen_of, read_images, scatter_setup, skeleton_of, to_skeleton,
+    world_seed,
 };
 // Pixel UI: the 9-slice node and its slicing (v0.5 E1).
 pub use library::{

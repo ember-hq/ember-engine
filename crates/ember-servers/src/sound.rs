@@ -30,6 +30,11 @@ pub struct SoundGroup {
     pub volume: f32,
     /// The group it is part of; `None`: straight under the master.
     pub parent: Option<String>,
+    /// How far, in pixels, its sounds are heard at full volume.
+    pub near: f32,
+    /// How far they are heard at all; 0: they have no place, unless the
+    /// group it is part of gives one.
+    pub reach: f32,
 }
 
 impl SoundGroup {
@@ -39,11 +44,20 @@ impl SoundGroup {
             name: name.into(),
             volume: 1.0,
             parent: None,
+            near: 0.0,
+            reach: 0.0,
         }
     }
 
     pub fn volume(mut self, volume: f32) -> Self {
         self.volume = unit(volume);
+        self
+    }
+
+    /// Full volume within `near` pixels, silent from `reach` on.
+    pub fn heard(mut self, near: f32, reach: f32) -> Self {
+        self.near = near.max(0.0);
+        self.reach = reach.max(0.0);
         self
     }
 
@@ -121,6 +135,20 @@ impl Mix {
 
     pub fn group(&self, name: &str) -> Option<&SoundGroup> {
         self.groups.iter().find(|g| g.name == name)
+    }
+
+    /// How far `group`'s sounds are heard, as `(near, reach)`: its own,
+    /// else that of the nearest group it is part of that says. A reach
+    /// of 0 is no place.
+    pub fn hearing(&self, group: &str) -> (f32, f32) {
+        let mut at = self.group(group);
+        while let Some(group) = at {
+            if group.reach > 0.0 {
+                return (group.near, group.reach);
+            }
+            at = group.parent.as_deref().and_then(|p| self.group(p));
+        }
+        (0.0, 0.0)
     }
 
     /// The group a sound plays in: the one asked for, else the one the
@@ -208,6 +236,9 @@ pub struct PlayOptions<'a> {
     pub group: Option<&'a str>,
     /// The file in the project, which the mix may give a group.
     pub path: Option<&'a str>,
+    /// Where it starts from, as `(volume factor, pan)`
+    /// ([`AudioServer::set_placement`](crate::AudioServer::set_placement)).
+    pub placement: Option<(f32, f32)>,
 }
 
 impl Default for PlayOptions<'_> {
@@ -218,6 +249,7 @@ impl Default for PlayOptions<'_> {
             looped: false,
             group: None,
             path: None,
+            placement: None,
         }
     }
 }
@@ -245,6 +277,11 @@ impl<'a> PlayOptions<'a> {
     /// An empty name asks for none.
     pub fn group(mut self, group: &'a str) -> Self {
         self.group = (!group.is_empty()).then_some(group);
+        self
+    }
+
+    pub fn placement(mut self, placement: Option<(f32, f32)>) -> Self {
+        self.placement = placement;
         self
     }
 

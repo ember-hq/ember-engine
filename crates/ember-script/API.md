@@ -116,7 +116,7 @@ Sounds.
 
 | Call | |
 |---|---|
-| `audio.play(clip, volume?, pitch?, {group}?) → sound` | Plays a sound file once and gives back that sound: `sound:stop()`, `sound:set_volume(v)` (0 to 1), `sound:is_playing()`. `pitch` is how fast and high (1 is normal). Clips load on first use and stay loaded. `group` is a volume group of `sound.emix`; without it the mix file says, else `effects`. |
+| `audio.play(clip, volume?, pitch?, {group, at, near, reach}?) → sound` | Plays a sound file once and gives back that sound: `sound:stop()`, `sound:set_volume(v)` (0 to 1), `sound:is_playing()`. `pitch` is how fast and high (1 is normal). Clips load on first use and stay loaded. `group` is a volume group of `sound.emix`; without it the mix file says, else `effects`. `at` (a vec2 of the world) gives it a place: quieter farther from the listener and to the side it is on, full within `near` pixels and silent from `reach` on (else as its group says). `sound:set_position(v)` moves it. |
 | `audio.is_ready(clip) → bool` | Loads the clip and says whether it can play now. The web decodes in the background, and a `play` before that is skipped. |
 | `audio.set_group_volume(group, volume)` | The player's volume of a volume group (`music`, `effects`, `voice` or one of `sound.emix`), 0 to 1, over the level the mix gives it. What is playing follows. A game keeps it in its saves. |
 | `audio.group_volume(group) → number` | The player's volume of a group (1 until set). |
@@ -600,6 +600,14 @@ What `h.name` reads and writes on each built-in class, with its kind, its defaul
 | `collision_mask` | integer | `1` | The layers it looks at, as bits: 1 is layer 1, 2 is layer 2, 4 is layer 3, and they add up. It meets what is there. |
 | `monitoring` | bool | `true` | On: it reports bodies coming in and going out. Off: every body counts as gone. |
 
+### AudioListener2D
+
+| Property | Kind | Default | What it does |
+|---|---|---|---|
+| `position` | vector | `vec2(0, 0)` | Where the node is, in pixels from its parent's origin. |
+| `rotation` | number | `0` | How far the node is turned, in radians. Positive turns clockwise. |
+| `scale` | vector | `vec2(1, 1)` | How big the node is drawn on each axis: 1 is its own size, -1 flips it. |
+
 ### AudioPlayer
 
 | Property | Kind | Default | What it does |
@@ -609,6 +617,8 @@ What `h.name` reads and writes on each built-in class, with its kind, its defaul
 | `pitch` | number | `1` | How fast and high it plays: 1 is normal, 2 an octave up, 0.5 an octave down. |
 | `autoplay` | bool | `false` | Plays the sound once, as soon as it has loaded. |
 | `volume_group` | string | `""` | The volume group it plays in, from sound.emix. Empty: the file's, else effects. |
+| `sound_near` | number | `0` | How far, in pixels, it is heard at full volume. |
+| `sound_reach` | number | `0` | How far it is heard at all. 0: its group says, and with no word there it has no place. |
 
 ### Bone2D
 
@@ -972,6 +982,8 @@ What `h.name` reads and writes on each built-in class, with its kind, its defaul
 | `autoplay` | bool | `false` | Starts the music as soon as it has loaded. |
 | `sync` | string | `""` | A name shared by the players of one piece. Players with the same name start together, so the layers stay in time. Empty: starts alone. |
 | `volume_group` | string | `""` | The volume group it plays in, from sound.emix. Empty: the file's, else music. |
+| `sound_near` | number | `0` | How far, in pixels, it is heard at full volume. |
+| `sound_reach` | number | `0` | How far it is heard at all. 0: it has no place, as music usually. |
 
 ### NinePatch
 

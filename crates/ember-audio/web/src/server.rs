@@ -2,7 +2,7 @@
 
 use std::collections::HashSet;
 
-use ember_servers::mixer::{MAX_VOICES, RAMP_SECONDS, playable_pitch, unit};
+use ember_servers::mixer::{MAX_VOICES, RAMP_SECONDS, playable_pitch, sides, unit};
 use ember_servers::{
     AudioClipId, AudioFeature, AudioServer, Levels, Mix, PlayOptions, ServerError, SoundId,
 };
@@ -29,6 +29,8 @@ struct Voice {
     /// Its own volume.
     own: f32,
     group: String,
+    /// For how far away it is.
+    far: f32,
     looped: bool,
     /// When it is over; never, for a loop nobody stopped.
     ends: Option<f64>,
@@ -95,7 +97,7 @@ impl<P: Page> WebAudio<P> {
     fn follow_levels(&mut self) {
         let Some(page) = &mut self.page else { return };
         for v in &mut self.voices {
-            let to = v.own * self.levels.gain(&v.group);
+            let to = v.own * self.levels.gain(&v.group) * v.far;
             move_to(page, v, to);
         }
     }
@@ -145,7 +147,8 @@ impl<P: Page> WebAudio<P> {
             .mix()
             .group_of(options.group, options.path, looped)
             .to_string();
-        let volume = own * self.levels.gain(&group);
+        let far = options.placement.map_or(1.0, |(gain, _)| unit(gain));
+        let volume = own * self.levels.gain(&group) * far;
         self.next_sound += 1;
         let sound = SoundId::new(self.next_sound);
         let seconds = match &self.page {
@@ -163,17 +166,24 @@ impl<P: Page> WebAudio<P> {
         };
         let (volume, pitch) = (unit(volume), playable_pitch(pitch));
         match page.start(sound, clip, volume, pitch, looped) {
-            Ok(()) => self.voices.push(Voice {
-                sound,
-                clip,
-                volume: Ramp::held(volume),
-                own,
-                group,
-                looped,
-                ends: (!looped).then(|| page.now() + seconds / f64::from(pitch)),
-                ending: false,
-                new: true,
-            }),
+            Ok(()) => {
+                if let Some((_, pan)) = options.placement {
+                    let (left, right) = sides(pan);
+                    page.place(sound, left, right, false);
+                }
+                self.voices.push(Voice {
+                    sound,
+                    clip,
+                    volume: Ramp::held(volume),
+                    own,
+                    group,
+                    far,
+                    looped,
+                    ends: (!looped).then(|| page.now() + seconds / f64::from(pitch)),
+                    ending: false,
+                    new: true,
+                });
+            }
             Err(why) => {
                 page.release(sound);
                 if !self.refusal_told {
@@ -264,6 +274,19 @@ impl<P: Page> AudioServer for WebAudio<P> {
         self.follow_levels();
     }
 
+    fn set_placement(&mut self, sound: SoundId, gain: f32, pan: f32) {
+        let Some(v) = self.voices.iter_mut().find(|v| v.sound == sound) else {
+            return;
+        };
+        v.far = unit(gain);
+        let to = v.own * self.levels.gain(&v.group) * v.far;
+        if let Some(page) = &mut self.page {
+            move_to(page, v, to);
+            let (left, right) = sides(pan);
+            page.place(sound, left, right, !v.new && page.running());
+        }
+    }
+
     fn mix(&self) -> Option<&Mix> {
         Some(self.levels.mix())
     }
@@ -293,7 +316,7 @@ impl<P: Page> AudioServer for WebAudio<P> {
             return;
         };
         v.own = unit(volume);
-        let to = v.own * self.levels.gain(&v.group);
+        let to = v.own * self.levels.gain(&v.group) * v.far;
         if let Some(page) = &mut self.page {
             move_to(page, v, to);
         }

@@ -9,6 +9,10 @@ the starter kit.
 
 ### Added
 
+- **Sound from a place.** A group or a sound node with a reach is quieter
+  farther off and to the side it is on; `at` in `audio.play` and
+  `sound:set_position` for scripts, `AudioListener2D` to say where it is
+  heard from, and two circles to drag in the scene view.
 - **Volume groups.** `music`, `effects`, `voice` and your own, in a
   `sound.emix` file that also says which folder plays in which. `volume_group`
   on the sound nodes, `group` in `audio.play`, `audio.set_group_volume` for a

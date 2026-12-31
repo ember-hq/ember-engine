@@ -451,8 +451,8 @@ pub const ENTRIES: &[Entry] = &[
     table(
         "audio",
         "play",
-        "audio.play(clip, volume?, pitch?, {group}?) → sound",
-        "Plays a sound file once and gives back that sound: `sound:stop()`, `sound:set_volume(v)` (0 to 1), `sound:is_playing()`. `pitch` is how fast and high (1 is normal). Clips load on first use and stay loaded. `group` is a volume group of `sound.emix`; without it the mix file says, else `effects`.",
+        "audio.play(clip, volume?, pitch?, {group, at, near, reach}?) → sound",
+        "Plays a sound file once and gives back that sound: `sound:stop()`, `sound:set_volume(v)` (0 to 1), `sound:is_playing()`. `pitch` is how fast and high (1 is normal). Clips load on first use and stay loaded. `group` is a volume group of `sound.emix`; without it the mix file says, else `effects`. `at` (a vec2 of the world) gives it a place: quieter farther from the listener and to the side it is on, full within `near` pixels and silent from `reach` on (else as its group says). `sound:set_position(v)` moves it.",
     ),
     table(
         "input",

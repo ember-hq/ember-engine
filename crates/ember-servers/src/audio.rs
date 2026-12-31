@@ -30,6 +30,11 @@ pub trait AudioServer {
     /// The game's volume groups (ADR-157): what is playing follows.
     fn set_mix(&mut self, _mix: &Mix) {}
 
+    /// Where a playing sound is heard from (ADR-157): `gain` (0..1)
+    /// over its volume and its group's, for how far it is, and `pan`
+    /// from -1 (left) to 1 (right). The scene works both out.
+    fn set_placement(&mut self, _sound: SoundId, _gain: f32, _pan: f32) {}
+
     /// The mix in use, of a server that knows groups.
     fn mix(&self) -> Option<&Mix> {
         None

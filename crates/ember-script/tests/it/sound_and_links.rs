@@ -5,7 +5,8 @@ use ember_assets::project::MemorySource;
 use ember_core::Variant;
 use ember_input::Input;
 use ember_scene::{
-    Node2D, NodeId, NodeTree, ScriptHost, ScriptRef, Servers, Shape2D, builtin_classes,
+    AudioListener2D, AudioPlayer, Node2D, NodeId, NodeTree, ScriptHost, ScriptRef, Servers,
+    Shape2D, builtin_classes,
 };
 use ember_script::LuaHost;
 use ember_servers::{LinearPhysics, MockAudio, MockRenderer};
@@ -68,6 +69,11 @@ impl Game {
             tree.process(&mut self.servers(), DT);
         }
         self.tree = tree;
+    }
+
+    fn move_to(&mut self, id: NodeId, x: f32, y: f32) {
+        let node = self.tree.get_mut(id).unwrap();
+        node.transform_mut().unwrap().position = [x, y].into();
     }
 
     fn field(&self, id: NodeId, key: &str) -> Option<Variant> {
@@ -286,6 +292,88 @@ fn a_group_or_an_option_that_is_not_there_is_said() {
             "audio.play(\"s.wav\", 1, 1, { loud = true })",
             "no option `loud`",
         ),
+    ] {
+        let (mut g, _) = one(&format!("function ready(self) {line} end"));
+        g.frames(1);
+        let errors = g.errors().join("\n");
+        assert!(errors.contains(said), "{line}: {errors}");
+    }
+}
+
+/// The view is 320 by 180 from the world's origin: heard from (160, 90),
+/// and 160 to a side is all the way over.
+fn placed(script: &str) -> (Game, NodeId) {
+    let (mut g, id) = one(script);
+    let view = ember_core::math::Rect::new(0.0, 0.0, 320.0, 180.0);
+    ember_servers::RenderingServer::begin_frame(&mut g.render, view);
+    (g, id)
+}
+
+fn sound(n: u64) -> ember_servers::SoundId {
+    ember_servers::SoundId::new(n)
+}
+
+#[test]
+fn a_sound_at_a_place_is_quieter_far_off_and_to_its_side() {
+    let (mut g, _) = placed(
+        "export = { step = 0 }
+         function ready(self)
+           self.drip = audio.play(\"s.wav\", 1, 1, { at = vec2(240, 90), near = 20, reach = 180 })
+           audio.play(\"s.wav\")
+         end
+         function process(self)
+           self.step += 1
+           if self.step == 2 then self.drip:set_position(vec2(0, 90)) end
+         end",
+    );
+    g.frames(1);
+    assert_eq!(g.errors(), Vec::<String>::new());
+    // 80 from the ear: 60 of the 160 between near and reach are gone.
+    assert_eq!(g.audio.placement(sound(1)), Some((0.625, 0.5)));
+    assert_eq!(g.audio.placement(sound(2)), None);
+    g.frames(2);
+    assert_eq!(g.errors(), Vec::<String>::new());
+    assert_eq!(g.audio.placement(sound(1)), Some((0.125, -1.0)));
+}
+
+#[test]
+fn a_player_is_heard_from_its_node_by_the_listener() {
+    let (mut g, _) = placed("");
+    let root = g.tree.root().unwrap();
+    let ember = g.tree.insert(Node2D::default().named("Fire"));
+    g.tree.attach(ember, root).unwrap();
+    let wav = ember_servers::AudioServer::load_clip(&mut g.audio, &wav()).unwrap();
+    let mut player = AudioPlayer::default().with_clip(wav);
+    (player.autoplay, player.sound_reach) = (true, 100.0);
+    let player = g.tree.insert(player);
+    g.tree.attach(player, ember).unwrap();
+    g.move_to(ember, 60.0, 90.0);
+    g.frames(1);
+    // 100 from the middle of the view: just out of reach.
+    assert_eq!(g.audio.placement(sound(1)), Some((0.0, -0.625)));
+    g.move_to(ember, 110.0, 90.0);
+    g.frames(1);
+    assert_eq!(g.audio.placement(sound(1)), Some((0.5, -0.3125)));
+    // A listener takes the view's place.
+    let ear = g.tree.insert(AudioListener2D::default());
+    g.tree.attach(ear, root).unwrap();
+    g.move_to(ear, 110.0, 90.0);
+    g.frames(1);
+    assert_eq!(g.audio.placement(sound(1)), Some((1.0, 0.0)));
+}
+
+#[test]
+fn a_place_with_no_distance_is_said() {
+    for (line, said) in [
+        (
+            "audio.play(\"s.wav\", 1, 1, { at = vec2(0, 0) })",
+            "needs a distance",
+        ),
+        (
+            "audio.play(\"s.wav\"):set_position(vec2(0, 0))",
+            "has no place",
+        ),
+        ("audio.play(\"s.wav\", 1, 1, { at = 3 })", "`at` is a vec2"),
     ] {
         let (mut g, _) = one(&format!("function ready(self) {line} end"));
         g.frames(1);

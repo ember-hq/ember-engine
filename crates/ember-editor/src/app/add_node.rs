@@ -120,6 +120,11 @@ pub fn class_info(class: &str) -> ClassInfo {
             "The root of a character built on bones. Its parts are drawn together, ordered among themselves by their z.",
             None,
         ),
+        "AudioListener2D" => (
+            "Where the game is heard from",
+            "Sounds with a place are loud and to a side as heard from here. Without one, it is the middle of what the camera shows.",
+            None,
+        ),
         "Reach2D" => (
             "Two bones reaching for a point",
             "Makes a bone and its parent reach for a point: a foot for the ground, a hand for a handle.",
