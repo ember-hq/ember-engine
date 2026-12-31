@@ -5,13 +5,13 @@ use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
 use std::rc::Rc;
 
-use ember_servers::{AudioClipId, SoundId};
+use ember_servers::{AudioClipId, Graph, SoundEffect, SoundId};
 use js_sys::{Promise, Uint8Array};
 use wasm_bindgen::prelude::*;
 use wasm_bindgen_futures::{JsFuture, spawn_local};
 use web_sys::{
-    AudioBuffer, AudioBufferSourceNode, AudioContext, AudioContextState, AudioParam,
-    AudioScheduledSourceNode, ChannelCountMode, Document, GainNode,
+    AudioBuffer, AudioBufferSourceNode, AudioContext, AudioContextState, AudioNode, AudioParam,
+    AudioScheduledSourceNode, BiquadFilterType, ChannelCountMode, Document, GainNode,
 };
 
 use crate::page::{Decoding, Page, Volume};
@@ -36,6 +36,22 @@ enum Slot {
     Failed(String),
 }
 
+/// One group's bus: sounds go into `input`; `duck` is the end of it.
+struct Bus {
+    input: GainNode,
+    duck: GainNode,
+    /// Every node of it, to take them apart.
+    nodes: Vec<AudioNode>,
+}
+
+/// The nodes that give a sound its left and right.
+struct Sides {
+    left: GainNode,
+    right: GainNode,
+    /// The end of them.
+    merge: AudioNode,
+}
+
 type Slots = Rc<RefCell<HashMap<AudioClipId, Slot>>>;
 
 /// The page's sound: one `AudioContext`, and a gain node for the master
@@ -46,7 +62,10 @@ pub struct Browser {
     clips: Slots,
     sounds: HashMap<SoundId, (AudioBufferSourceNode, GainNode)>,
     /// The left and right gains of the sounds that have a place.
-    sides: HashMap<SoundId, (GainNode, GainNode)>,
+    sides: HashMap<SoundId, Sides>,
+    buses: Vec<Bus>,
+    /// The bus each sound goes through, if any.
+    routes: HashMap<SoundId, usize>,
     document: Option<Document>,
     on_gesture: Closure<dyn FnMut()>,
 }
@@ -95,6 +114,8 @@ impl Browser {
             clips: Slots::default(),
             sounds: HashMap::new(),
             sides: HashMap::new(),
+            buses: Vec::new(),
+            routes: HashMap::new(),
             document,
             on_gesture,
         })
@@ -127,8 +148,16 @@ impl Browser {
         Ok((source, gain))
     }
 
-    /// Put a gain for each side between `gain` and the master.
-    fn split(&self, gain: &GainNode) -> Result<(GainNode, GainNode), JsValue> {
+    /// Where `sound`'s own nodes end up.
+    fn into(&self, sound: SoundId) -> &GainNode {
+        self.routes
+            .get(&sound)
+            .and_then(|&b| self.buses.get(b))
+            .map_or(&self.master, |bus| &bus.input)
+    }
+
+    /// Put a gain for each side between `gain` and where it goes.
+    fn split(&self, sound: SoundId, gain: &GainNode) -> Result<Sides, JsValue> {
         // Two channels whatever the clip has, so a mono one is on both.
         gain.set_channel_count(2);
         gain.set_channel_count_mode(ChannelCountMode::Explicit);
@@ -145,8 +174,91 @@ impl Browser {
             split.connect_with_audio_node_and_output(side, i as u32)?;
             side.connect_with_audio_node_and_output_and_input(&merge, 0, i as u32)?;
         }
-        merge.connect_with_audio_node(&self.master)?;
-        Ok((left, right))
+        merge.connect_with_audio_node(self.into(sound))?;
+        Ok(Sides {
+            left,
+            right,
+            merge: merge.into(),
+        })
+    }
+
+    /// One bus, its end not yet connected: input, effects, duck.
+    fn bus(&self, effects: &[SoundEffect]) -> Result<Bus, JsValue> {
+        let input = self.context.create_gain()?;
+        let mut nodes: Vec<AudioNode> = vec![input.clone().into()];
+        let mut end: AudioNode = input.clone().into();
+        for &effect in effects {
+            let next: AudioNode = match effect {
+                SoundEffect::Echo {
+                    seconds,
+                    feedback,
+                    mix,
+                } => {
+                    let (from, out) = (self.context.create_gain()?, self.context.create_gain()?);
+                    let delay = self.context.create_delay_with_max_delay_time(2.0)?;
+                    let (again, wet) = (self.context.create_gain()?, self.context.create_gain()?);
+                    delay.delay_time().set_value(seconds);
+                    again.gain().set_value(feedback);
+                    wet.gain().set_value(mix);
+                    end.connect_with_audio_node(&from)?;
+                    from.connect_with_audio_node(&out)?;
+                    from.connect_with_audio_node(&delay)?;
+                    delay.connect_with_audio_node(&again)?;
+                    again.connect_with_audio_node(&delay)?;
+                    delay.connect_with_audio_node(&wet)?;
+                    wet.connect_with_audio_node(&out)?;
+                    nodes.extend([from.into(), delay.into(), again.into(), wet.into()]);
+                    out.into()
+                }
+                SoundEffect::LowPass { hertz } | SoundEffect::HighPass { hertz } => {
+                    let filter = self.context.create_biquad_filter()?;
+                    filter.set_type(if matches!(effect, SoundEffect::LowPass { .. }) {
+                        BiquadFilterType::Lowpass
+                    } else {
+                        BiquadFilterType::Highpass
+                    });
+                    filter.frequency().set_value(hertz);
+                    // In decibels here: the flattest, as the desktop's.
+                    filter.q().set_value(-3.0103);
+                    end.connect_with_audio_node(&filter)?;
+                    filter.into()
+                }
+                // An effect this build does not know says nothing.
+                _ => continue,
+            };
+            nodes.push(next.clone());
+            end = next;
+        }
+        let duck = self.context.create_gain()?;
+        end.connect_with_audio_node(&duck)?;
+        nodes.push(duck.clone().into());
+        Ok(Bus { input, duck, nodes })
+    }
+
+    fn buses(&self, graph: &Graph) -> Result<Vec<Bus>, JsValue> {
+        let buses = graph
+            .buses
+            .iter()
+            .map(|b| self.bus(&b.effects))
+            .collect::<Result<Vec<_>, _>>()?;
+        for (bus, wanted) in buses.iter().zip(&graph.buses) {
+            let into = wanted.parent.and_then(|p| buses.get(p));
+            bus.duck
+                .connect_with_audio_node(into.map_or(&self.master, |p| &p.input))?;
+        }
+        Ok(buses)
+    }
+
+    /// Connect `sound`'s last node where it goes now.
+    fn reconnect(&self, sound: SoundId) {
+        let end: Option<&AudioNode> = match self.sides.get(&sound) {
+            Some(sides) => Some(&sides.merge),
+            None => self.sounds.get(&sound).map(|(_, gain)| &**gain),
+        };
+        if let Some(end) = end {
+            let _ = end.disconnect();
+            let _ = end.connect_with_audio_node(self.into(sound));
+        }
     }
 
     fn param(&self, volume: Volume) -> Option<AudioParam> {
@@ -246,12 +358,14 @@ impl Page for Browser {
             if left >= 1.0 && right >= 1.0 {
                 return;
             }
-            let Ok(nodes) = self.split(gain) else { return };
+            let Ok(nodes) = self.split(sound, gain) else {
+                return;
+            };
             self.sides.insert(sound, nodes);
         }
         let now = self.context.current_time();
-        if let Some((l, r)) = self.sides.get(&sound) {
-            for (node, to) in [(l, left), (r, right)] {
+        if let Some(sides) = self.sides.get(&sound) {
+            for (node, to) in [(&sides.left, left), (&sides.right, right)] {
                 let param = node.gain();
                 let _ = param.cancel_scheduled_values(now);
                 let _ = if smooth {
@@ -264,14 +378,48 @@ impl Page for Browser {
     }
 
     fn release(&mut self, sound: SoundId) {
-        if let Some((left, right)) = self.sides.remove(&sound) {
-            let _ = left.disconnect();
-            let _ = right.disconnect();
+        if let Some(sides) = self.sides.remove(&sound) {
+            let _ = sides.left.disconnect();
+            let _ = sides.right.disconnect();
+            let _ = sides.merge.disconnect();
         }
+        self.routes.remove(&sound);
         if let Some((source, gain)) = self.sounds.remove(&sound) {
             let _ = AudioScheduledSourceNode::stop(&source);
             let _ = source.disconnect();
             let _ = gain.disconnect();
+        }
+    }
+
+    fn wire(&mut self, graph: &Graph) {
+        for node in self.buses.drain(..).flat_map(|b| b.nodes) {
+            let _ = node.disconnect();
+        }
+        self.routes.clear();
+        match self.buses(graph) {
+            Ok(buses) => self.buses = buses,
+            Err(why) => ember_core::log_warn!(
+                "audio: no effects and no ducking: {} (the sounds play without)",
+                reason(&why)
+            ),
+        }
+        let sounds: Vec<SoundId> = self.sounds.keys().copied().collect();
+        for sound in sounds {
+            self.reconnect(sound);
+        }
+    }
+
+    fn route(&mut self, sound: SoundId, bus: usize) {
+        self.routes.insert(sound, bus);
+        self.reconnect(sound);
+    }
+
+    fn duck(&mut self, bus: usize, ramp: Ramp) {
+        if let Some(bus) = self.buses.get(bus) {
+            let param = bus.duck.gain();
+            let _ = param.cancel_scheduled_values(ramp.start);
+            let _ = param.set_value_at_time(ramp.from, ramp.start);
+            let _ = param.linear_ramp_to_value_at_time(ramp.to, ramp.end);
         }
     }
 

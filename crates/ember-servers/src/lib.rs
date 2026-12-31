@@ -13,6 +13,7 @@
 
 pub mod audio;
 pub mod backend;
+mod buses;
 // The window, its frame and its input, as the engine sees them (ADR-136).
 pub mod host;
 // Fonts measured and rasterized by the engine (ADR-137).
@@ -41,6 +42,7 @@ pub use audio::AudioServer;
 pub use backend::{Backend, Headless};
 pub use bitmap_font::{BitmapFont, BitmapFontData};
 pub use bounds::BoundsRecorder;
+pub use buses::{Bus, Buses, Duck, Graph};
 pub use camera::Camera2d;
 pub use canvas::Canvas;
 pub use clip::ClipStack;
@@ -58,7 +60,7 @@ pub use shader::{
     Builtin, Material, ParamKind, ShaderCode, ShaderError, ShaderId, ShaderParam, ShaderRef,
     ShaderTarget, ShaderVariant,
 };
-pub use sound::{Levels, Mix, PlayOptions, SoundGroup};
+pub use sound::{Ducking, Levels, MAX_EFFECTS, Mix, PlayOptions, SoundEffect, SoundGroup};
 pub use stats::RenderStats;
 pub use transform::TransformStack;
 pub use types::{

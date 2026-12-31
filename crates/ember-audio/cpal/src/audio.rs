@@ -7,13 +7,14 @@
 //! callback never frees it.
 
 use std::collections::{HashMap, VecDeque};
-use std::sync::mpsc::{SyncSender, TrySendError, sync_channel};
+use std::sync::mpsc::{Receiver, SyncSender, TrySendError, sync_channel};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use ember_servers::mixer::{Mixer, Order, Pcm, sides, unit};
 use ember_servers::{
-    AudioClipId, AudioFeature, AudioServer, Levels, Mix, PlayOptions, ServerError, SoundId,
+    AudioClipId, AudioFeature, AudioServer, Buses, Graph, Levels, Mix, PlayOptions, ServerError,
+    SoundId,
 };
 
 use crate::device::{self, Output};
@@ -73,6 +74,12 @@ pub struct CpalAudio {
     /// The volume groups: the mixer is told each sound's volume with its
     /// group's already in it.
     levels: Levels,
+    /// The effects and ducking the mixer was last given.
+    graph: Graph,
+    /// Buses the mixer let go of.
+    spent: Receiver<Buses>,
+    /// The rate to make buses for.
+    rate: u32,
 }
 
 struct Playing {
@@ -121,7 +128,10 @@ impl CpalAudio {
     pub fn new() -> Self {
         let mut audio = Self::with(RATE, End::Silent);
         match device::open(&audio.feed) {
-            Ok(output) => audio.end = End::Device(output),
+            Ok(output) => {
+                audio.rate = output.rate;
+                audio.end = End::Device(output);
+            }
             Err(why) => ember_core::log_warn!("{why} (the game runs on without sound)"),
         }
         audio
@@ -138,9 +148,11 @@ impl CpalAudio {
 
     fn with(rate: u32, end: End) -> Self {
         let (orders, waiting) = sync_channel(QUEUE);
+        let (dropped, spent) = sync_channel(8);
         let feed = Feed {
             mixer: Mixer::new(rate),
             orders: waiting,
+            spent: dropped,
         };
         Self {
             clips: HashMap::new(),
@@ -154,6 +166,9 @@ impl CpalAudio {
             next_sound: 0,
             sounds: HashMap::new(),
             levels: Levels::default(),
+            graph: Graph::default(),
+            spent,
+            rate,
         }
     }
 
@@ -217,6 +232,28 @@ impl CpalAudio {
         }
     }
 
+    /// Give the mixer the mix's buses, when they are not the ones it has.
+    fn wire(&mut self) {
+        let graph = self.levels.mix().graph();
+        if graph == self.graph {
+            return;
+        }
+        self.graph = graph.clone();
+        let buses = Box::new(Buses::new(graph, self.rate));
+        self.send(Told::Buses(buses), false);
+        if self.graph.buses.is_empty() {
+            return;
+        }
+        let routes: Vec<(SoundId, usize)> = self
+            .sounds
+            .iter()
+            .map(|(id, s)| (*id, self.levels.mix().bus_of(&s.group)))
+            .collect();
+        for (sound, bus) in routes {
+            self.send(Told::Bus(sound, bus), false);
+        }
+    }
+
     /// Tell the mixer the volume of every sound again: a group's moved.
     fn follow_levels(&mut self) {
         let volumes: Vec<(SoundId, f32)> = self
@@ -251,6 +288,7 @@ impl CpalAudio {
                 .to_string();
             let far = options.placement.map_or(1.0, |(gain, _)| unit(gain));
             let heard = unit(volume) * self.levels.gain(&group) * far;
+            let bus = (!self.graph.buses.is_empty()).then(|| self.levels.mix().bus_of(&group));
             self.sounds.insert(
                 sound,
                 Playing {
@@ -269,6 +307,9 @@ impl CpalAudio {
                 pitch,
                 looped,
             });
+            if let Some(bus) = bus {
+                self.send(Told::Bus(sound, bus), true);
+            }
             if let Some((_, pan)) = options.placement {
                 let (left, right) = sides(pan);
                 self.send(Told::Sides(sound, left, right), true);
@@ -299,6 +340,7 @@ impl AudioServer for CpalAudio {
 
     fn set_mix(&mut self, mix: &Mix) {
         self.levels.set_mix(mix.clone());
+        self.wire();
         self.follow_levels();
     }
 
@@ -378,6 +420,7 @@ impl AudioServer for CpalAudio {
     /// lost.
     fn flush(&mut self) {
         self.send_late();
+        while self.spent.try_recv().is_ok() {}
         self.sounds.retain(|_, s| !s.over());
         self.retired.retain(|clip| Arc::strong_count(clip) > 1);
         let now = Instant::now();
@@ -399,7 +442,10 @@ impl AudioServer for CpalAudio {
             End::Lost { since, played: now }
         } else {
             match device::open(&self.feed) {
-                Ok(output) => End::Device(output),
+                Ok(output) => {
+                    self.rate = output.rate;
+                    End::Device(output)
+                }
                 Err(_) => End::Lost {
                     since: now,
                     played: now,
@@ -433,7 +479,7 @@ impl AudioServer for CpalAudio {
 mod tests {
     use super::*;
     use crate::decode::wav;
-    use ember_servers::SoundGroup;
+    use ember_servers::{Ducking, SoundEffect, SoundGroup};
 
     const RATE: u32 = 8_000;
     /// More frames than a change of volume takes.
@@ -492,6 +538,115 @@ mod tests {
         audio.set_mix(&Mix::default());
         assert_eq!(audio.group_volume("music"), 0.5);
         assert!(near(last(&tap.render(FADE)), 0.125 + 0.5));
+    }
+
+    /// A server with `groups` and `ducking`, at [`RATE`].
+    fn mixed(groups: Vec<SoundGroup>, ducking: Vec<Ducking>) -> (CpalAudio, Tap) {
+        let (mut audio, tap) = CpalAudio::to_buffer(RATE);
+        let mix = Mix::new(groups, vec![]).and_then(|m| m.ducked(ducking));
+        audio.set_mix(&mix.unwrap());
+        (audio, tap)
+    }
+
+    #[test]
+    fn an_echo_comes_back_and_fades() {
+        let cave = SoundGroup::new("cave").effect(SoundEffect::Echo {
+            seconds: 0.01,
+            feedback: 0.5,
+            mix: 0.5,
+        });
+        let (mut audio, tap) = mixed(vec![cave], vec![]);
+        let click = level(&mut audio, 16_384, 1);
+        audio.play_with(click, &PlayOptions::new().group("cave"));
+        let out = tap.render(1_000);
+        // 80 frames are 10 ms: the echo, then the echo of it.
+        for (at, want) in [(0, 0.5), (80, 0.25), (160, 0.125), (240, 0.0625)] {
+            assert!(near(out[at][0], want), "{at}: {}", out[at][0]);
+        }
+        assert_eq!((out[1], out[79], out[81]), ([0.0; 2], [0.0; 2], [0.0; 2]));
+        // A sound of another group goes by it.
+        audio.play(click, 1.0, 1.0);
+        assert_eq!(tap.render(200)[80], [0.0; 2]);
+    }
+
+    #[test]
+    fn a_low_pass_keeps_what_is_slow_and_a_high_pass_takes_it_away() {
+        for (effect, want) in [
+            (SoundEffect::LowPass { hertz: 1_000.0 }, 0.5),
+            (SoundEffect::HighPass { hertz: 1_000.0 }, 0.0),
+        ] {
+            // In a group inside one with no effect: both are on the way.
+            let inner = SoundGroup::new("in").parent("cave").effect(effect);
+            let (mut audio, tap) = mixed(vec![SoundGroup::new("cave"), inner], vec![]);
+            let flat = level(&mut audio, 16_384, 800);
+            audio.play_with(flat, &PlayOptions::new().group("in"));
+            let out = tap.render(400);
+            assert!(near(last(&out), want), "{effect:?}: {}", last(&out));
+        }
+    }
+
+    #[test]
+    fn music_is_turned_down_while_a_voice_sounds_and_comes_back() {
+        let rule = Ducking::new("music", "voice", 0.5).times(0.01, 0.02);
+        let (mut audio, tap) = mixed(vec![], vec![rule]);
+        let long = level(&mut audio, 16_384, 800);
+        let line = level(&mut audio, 1, 200);
+        audio.play_looped(long, 1.0);
+        assert!(near(last(&tap.render(100)), 0.5));
+        audio.play_with(line, &PlayOptions::new().group("voice"));
+        let out = tap.render(600);
+        // Half way down after half the attack's 80 frames.
+        assert!(near(out[39][0], 0.375), "{}", out[39][0]);
+        assert!(near(out[150][0], 0.25), "{}", out[150][0]);
+        // The line ends at 200; the release's 160 frames from there.
+        assert!(near(out[279][0], 0.375), "{}", out[279][0]);
+        assert!(near(out[500][0], 0.5), "{}", out[500][0]);
+        // One nobody can hear ducks nothing.
+        let quiet = audio.play_with(line, &PlayOptions::new().group("voice").volume(0.0));
+        assert!(near(last(&tap.render(150)), 0.5));
+        audio.stop(quiet);
+    }
+
+    #[test]
+    fn with_effects_the_samples_do_not_depend_on_how_they_are_asked_for() {
+        let run = |piece: usize| {
+            let cave = SoundGroup::new("cave")
+                .effect(SoundEffect::Echo {
+                    seconds: 0.05,
+                    feedback: 0.4,
+                    mix: 0.5,
+                })
+                .effect(SoundEffect::LowPass { hertz: 900.0 });
+            let rule = Ducking::new("music", "cave", 0.3).times(0.03, 0.2);
+            let (mut audio, tap) = mixed(vec![cave], vec![rule]);
+            let clip = level(&mut audio, 16_384, 700);
+            audio.play_looped(clip, 0.5);
+            audio.play_with(clip, &PlayOptions::new().group("cave"));
+            let mut out = Vec::new();
+            while out.len() < 4_000 {
+                out.extend(tap.render(piece.min(4_000 - out.len())));
+            }
+            out
+        };
+        let whole = run(4_000);
+        for piece in [1, 37, 512, 513] {
+            assert!(run(piece) == whole, "in pieces of {piece}");
+        }
+    }
+
+    #[test]
+    fn a_new_mix_reaches_what_is_playing_and_the_old_buses_are_freed() {
+        let (mut audio, tap) = CpalAudio::to_buffer(RATE);
+        let flat = level(&mut audio, 16_384, 800);
+        audio.play_looped(flat, 1.0);
+        assert!(near(last(&tap.render(FADE)), 0.5));
+        let thin = SoundGroup::new("music").effect(SoundEffect::HighPass { hertz: 1_000.0 });
+        audio.set_mix(&Mix::new(vec![thin], vec![]).unwrap());
+        assert!(near(last(&tap.render(400)), 0.0));
+        audio.set_mix(&Mix::default());
+        assert!(near(last(&tap.render(FADE)), 0.5));
+        audio.flush();
+        assert!(audio.spent.try_recv().is_err(), "taken");
     }
 
     #[test]
