@@ -84,6 +84,14 @@ fn app_mut(e: &mut Editor) -> &mut EditorApp {
     e.tree.get_as_mut::<EditorApp>(root).unwrap()
 }
 
+fn key(k: Key) -> Input {
+    Input {
+        keys_down: vec![k],
+        keys_pressed: vec![k],
+        ..Input::default()
+    }
+}
+
 fn command(e: &mut Editor, c: EditorCommand) {
     app_mut(e).request(c);
     settle(e);
@@ -289,4 +297,96 @@ fn a_skin_is_saved_from_the_parts_and_worn() {
     assert_eq!(worn(&e), Some(Variant::String("knight.png".into())));
     app_mut(&mut e).doc.end_preview();
     assert_eq!(worn(&e), Some(Variant::String("plain.png".into())));
+}
+
+/// A white 80×16 picture with a clear end, as a PNG.
+fn strip_png(path: &std::path::Path) {
+    let mut bytes = Vec::new();
+    for _ in 0..16 {
+        for x in 0..80 {
+            bytes.extend([255, 255, 255, if x < 72 { 255 } else { 0 }]);
+        }
+    }
+    let file = std::fs::File::create(path).unwrap();
+    let mut encoder = png::Encoder::new(file, 80, 16);
+    encoder.set_color(png::ColorType::Rgba);
+    encoder.set_depth(png::BitDepth::Eight);
+    encoder
+        .write_header()
+        .unwrap()
+        .write_image_data(&bytes)
+        .unwrap();
+}
+
+#[test]
+fn a_sprite_becomes_a_mesh_that_bends_and_is_painted() {
+    let (mut e, dir) = editor();
+    strip_png(&dir.join("strip.png"));
+    let hero = id(&e, "Hero");
+    let arm = id(&e, "Hero/Arm");
+    let doc = &mut app_mut(&mut e).doc;
+    let hand = doc.add_node(arm, "Bone2D").unwrap();
+    doc.rename_node(hand, "Hand").unwrap();
+    doc.set_property(hand, "position", &Variant::Vec2(Vec2::new(40.0, 0.0)))
+        .unwrap();
+    doc.set_property(hand, "length", &Variant::Float(32.0))
+        .unwrap();
+    doc.set_property(arm, "length", &Variant::Float(40.0))
+        .unwrap();
+    let art = doc.add_node(hero, "Sprite").unwrap();
+    doc.rename_node(art, "Art").unwrap();
+    doc.set_property(art, "texture", &Variant::String("strip.png".into()))
+        .unwrap();
+    doc.set_property(art, "position", &Variant::Vec2(Vec2::new(40.0, 0.0)))
+        .unwrap();
+    app_mut(&mut e).select(Some(art));
+    let steps = app(&e).doc.undo_stack().len();
+    command(&mut e, EditorCommand::MakeMesh);
+    let mesh = id(&e, "Hero/Art");
+    assert_eq!(app(&e).selected, Some(mesh), "{}", app(&e).status);
+    assert_eq!(app(&e).doc.undo_stack().len(), steps + 1);
+    let read = |e: &Editor| app(e).doc.read_mesh(id(e, "Hero/Art")).unwrap().1;
+    let data = read(&e);
+    assert_eq!(data.bones, ["Arm", "Arm/Hand"]);
+    // The clear end has no corner past the last solid cell.
+    assert!(data.vertices.iter().all(|v| v.0 <= 75.0));
+    let drawn = e.rendering().meshes().last().expect("a mesh drawn").clone();
+    assert_eq!(drawn.vertices.len(), data.vertices.len());
+
+    // Turning the hand bends what is drawn.
+    let hand = id(&e, "Hero/Arm/Hand");
+    app_mut(&mut e)
+        .doc
+        .set_property(hand, "rotation", &Variant::Float(1.0))
+        .unwrap();
+    settle(&mut e);
+    let bent = e.rendering().meshes().last().unwrap().clone();
+    assert_ne!(bent.vertices, drawn.vertices);
+
+    // Painting the arm's hold over the hand's end, then taking it back.
+    // (The view's left edge is under the floating tool strip.)
+    app_mut(&mut e).select(Some(mesh));
+    command(&mut e, EditorCommand::PaintWeights);
+    step(&mut e, key(Key::Tab));
+    assert!(app(&e).status.starts_with("Painting Arm/Hand"));
+    settle(&mut e);
+    step(&mut e, key(Key::Tab));
+    settle(&mut e);
+    let hold = |data: &ember_scene::MeshFile| {
+        let corner = data.vertices.iter().position(|&v| v == (60.0, 0.0));
+        data.weight(corner.unwrap(), 0)
+    };
+    let before = hold(&read(&e));
+    let (from, to) = (at(&e, Vec2::new(60.0, -8.0)), at(&e, Vec2::new(62.0, -8.0)));
+    drag(&mut e, from, to, &[]);
+    assert!(
+        hold(&read(&e)) > before + 0.05,
+        "{before} {}",
+        app(&e).status
+    );
+    command(&mut e, EditorCommand::Undo);
+    assert_eq!(hold(&read(&e)), before);
+    step(&mut e, key(Key::Escape));
+    command(&mut e, EditorCommand::Undo);
+    assert_eq!(app(&e).status, "Undone");
 }

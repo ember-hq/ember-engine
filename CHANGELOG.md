@@ -9,6 +9,10 @@ the starter kit.
 
 ### Added
 
+- **Bending.** `Mesh2D` draws a picture as triangles that follow bones.
+  Edit > Make Mesh builds one from a sprite with its weights, and Edit >
+  Paint Weights corrects them. `RenderingServer::draw_mesh` is new, with a
+  default.
 - **Reach, springs and skins.** `Reach2D` makes a limb reach for a point,
   `Spring2D` makes a bone lag and settle, and a `.eskin` file holds outfits
   a `Skeleton2D` wears. Edit > Save Skin and `editor.save_skin` write one.

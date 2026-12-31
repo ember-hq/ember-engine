@@ -1,5 +1,7 @@
 //! `Document`: one opened scene, editable without a window.
 
+mod mesh;
+
 use crate::value;
 use ember_assets::AssetServer;
 use ember_core::math::Rect;
@@ -628,6 +630,8 @@ impl Document {
         for id in ids {
             if let Some(s) = self.tree.get_as_mut::<ember_scene::AnimatedSprite>(id) {
                 s.refresh_aseprite();
+                s.follow_texture_reload(rendering);
+            } else if let Some(s) = self.tree.get_as_mut::<ember_scene::Mesh2D>(id) {
                 s.follow_texture_reload(rendering);
             } else if let Some(s) = self.tree.get_as_mut::<ember_scene::Sprite>(id) {
                 s.follow_texture_reload(rendering);

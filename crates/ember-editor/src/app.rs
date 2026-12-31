@@ -185,6 +185,10 @@ pub enum EditorCommand {
     ResetPose,
     /// Write the pictures the selected skeleton shows as its skin.
     SaveSkin,
+    /// Turn the selected `Sprite` into a `Mesh2D`, or remake a mesh.
+    MakeMesh,
+    /// Start or stop painting the selected mesh's weights.
+    PaintWeights,
     /// The Timeline tab (ADR-155).
     Timeline(TimelineCommand),
     Save,
@@ -728,6 +732,8 @@ pub struct EditorApp {
     pub gizmo_drag: Option<gizmo::Drag>,
     /// The undo mark of a bone being drawn from another's tip.
     bone_mark: Option<usize>,
+    /// Weight painting, while it is on.
+    mesh_paint: Option<bones::MeshPaint>,
     /// What the pointer is over in the scene view (D7.5b).
     pub gizmo_hover: Option<gizmo::Hover>,
     /// The last hover worked out, and from what (v0.5): the pointer
@@ -905,6 +911,7 @@ impl EditorApp {
             also: Vec::new(),
             gizmo_drag: None,
             bone_mark: None,
+            mesh_paint: None,
             gizmo_hover: None,
             hover_memo: None,
             cursor: ember_core::CursorIcon::Default,
@@ -4519,7 +4526,9 @@ impl EditorApp {
                 EditorCommand::Save => {
                     self.save();
                 }
+                EditorCommand::Undo if self.paint_undo(false) => {}
                 EditorCommand::Undo => self.undo(),
+                EditorCommand::Redo if self.paint_undo(true) => {}
                 EditorCommand::Redo => self.redo(),
                 EditorCommand::Delete => self.delete_selected(),
                 EditorCommand::Copy => self.copy_selected(),
@@ -4528,6 +4537,8 @@ impl EditorApp {
                 EditorCommand::SetRestPose => self.rest_pose(true),
                 EditorCommand::ResetPose => self.rest_pose(false),
                 EditorCommand::SaveSkin => self.save_skin(),
+                EditorCommand::MakeMesh => self.make_mesh(),
+                EditorCommand::PaintWeights => self.toggle_paint(),
                 EditorCommand::Mode(mode) => self.set_mode(mode),
                 EditorCommand::ResetOverride(_)
                 | EditorCommand::Pick(_)
@@ -6510,7 +6521,11 @@ impl Node for EditorApp {
             self.brush(&input, tree, panels);
         } else {
             self.hover = None;
-            self.preview_click(&input, shift, tree, panels);
+            let inside = self.layout.preview().contains(input.mouse_pos)
+                && !self.covered(tree, panels, input.mouse_pos);
+            if !self.paint_input(&input, inside, escape) {
+                self.preview_click(&input, shift, tree, panels);
+            }
         }
         for request in std::mem::take(&mut self.pending) {
             if request != Request::Command(EditorCommand::Quit) {
@@ -6610,7 +6625,9 @@ impl Node for EditorApp {
                 drag: self.gizmo_drag.as_ref(),
                 font: self.shell_font,
             };
-            gizmo::draw(ctx, &self.doc, &view, self.viewport, &self.layout);
+            if !self.draw_paint(ctx) {
+                gizmo::draw(ctx, &self.doc, &view, self.viewport, &self.layout);
+            }
         }
         if let Some((map, rect)) = self
             .hover

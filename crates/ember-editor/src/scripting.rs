@@ -326,6 +326,28 @@ impl SceneEditor for Workspace {
         self.doc_mut()?.save_skin(id, name).map_err(text)
     }
 
+    fn make_mesh(&mut self, node: &str, spacing: f32) -> Result<usize, String> {
+        let id = self.node(node)?;
+        let (_, corners) = self.doc_mut()?.make_mesh(id, spacing).map_err(text)?;
+        Ok(corners)
+    }
+
+    fn paint_weight(
+        &mut self,
+        node: &str,
+        bone: &str,
+        at: (f32, f32),
+        radius: f32,
+        amount: f32,
+    ) -> Result<usize, String> {
+        let id = self.node(node)?;
+        let (count, _) = self
+            .doc_mut()?
+            .paint_mesh(id, bone, at.into(), radius, amount)
+            .map_err(text)?;
+        Ok(count)
+    }
+
     fn rest_pose(&mut self, node: &str, keep: bool) -> Result<usize, String> {
         let id = self.node(node)?;
         let doc = self.doc_mut()?;

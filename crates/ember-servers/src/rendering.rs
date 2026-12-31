@@ -254,6 +254,26 @@ pub trait RenderingServer {
 
     // --- Sprites ---
 
+    /// Triangles of `texture`, bent as their corners say (ADR-156): each
+    /// three of `indices` name one. Through the camera and the node
+    /// transform like `draw_sprite`; an index with no vertex leaves its
+    /// triangle out. The default draws the shape in the corners' colours,
+    /// without the picture.
+    fn draw_mesh(&mut self, _texture: TextureId, vertices: &[crate::MeshVertex], indices: &[u16]) {
+        let corners: Vec<crate::ColorVertex> = indices
+            .as_chunks::<3>()
+            .0
+            .iter()
+            .filter(|t| t.iter().all(|&i| usize::from(i) < vertices.len()))
+            .flatten()
+            .map(|&i| {
+                let v = vertices[usize::from(i)];
+                crate::ColorVertex::new(v.pos, v.color)
+            })
+            .collect();
+        self.draw_triangles(&corners);
+    }
+
     /// Draw `texture` into `dst`. `src = None` means "the whole texture".
     /// `tint` multiplies every channel (use `Color::WHITE` for no tint).
     fn draw_sprite(&mut self, texture: TextureId, dst: Rect, src: Option<Rect>, tint: Color);
