@@ -262,7 +262,7 @@ impl Tween {
 
 /// The value of `property` (or of a material parameter, by its path)
 /// on `node`.
-fn read(node: &dyn Node, property: &str) -> Result<Variant, String> {
+pub(super) fn read(node: &dyn Node, property: &str) -> Result<Variant, String> {
     match param_of_path(property) {
         Some(name) => match material_param(node, name)? {
             Variant::Nil => Err(format!(

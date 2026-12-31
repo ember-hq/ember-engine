@@ -66,7 +66,8 @@ animation as text and through calls. Neither is the second-class way.
 - **Crossfade**: for `blend` seconds numbers, vectors and colours go from
   the old animation to the new one; what cannot be mixed changes halfway.
 - **Layers**: a higher layer covers the lower ones by its `weight`, only
-  in the properties it keys.
+  in the properties it keys. Stopping one gives back what it covered.
+- A crossfade cut short goes on from where it had got to.
 - A property that two players key takes the value of the later one in
   the tree. A missing node or property is skipped, said once.
 - The player writes when its turn comes in `process`, in tree order: what

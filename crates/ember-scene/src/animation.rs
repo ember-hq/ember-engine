@@ -189,6 +189,27 @@ pub fn mix(a: &Variant, b: &Variant, t: f32) -> Variant {
     }
 }
 
+/// [`mix`] with `t` kept to what can be had: what cannot be mixed is `a`
+/// until halfway, then `b`.
+pub fn blend(a: &Variant, b: &Variant, t: f32) -> Variant {
+    let mixable = matches!(
+        (a, b),
+        (Variant::Vec2(_), Variant::Vec2(_))
+            | (Variant::Color(_), Variant::Color(_))
+            | (
+                Variant::Float(_) | Variant::Int(_),
+                Variant::Float(_) | Variant::Int(_)
+            )
+    );
+    match () {
+        _ if t >= 1.0 => b.clone(),
+        _ if t <= 0.0 => a.clone(),
+        _ if mixable => mix(a, b, t),
+        _ if t < 0.5 => a.clone(),
+        _ => b.clone(),
+    }
+}
+
 impl AnimationFile {
     /// Read the text of a `.eanim` file. Keys are put in time order.
     pub fn from_ron(text: &str) -> Result<Self, String> {
