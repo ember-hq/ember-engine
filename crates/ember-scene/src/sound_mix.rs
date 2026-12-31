@@ -42,6 +42,10 @@ struct Group {
     volume: f32,
     #[serde(default)]
     parent: String,
+    #[serde(default)]
+    near: f32,
+    #[serde(default)]
+    reach: f32,
 }
 
 fn full() -> f32 {
@@ -62,7 +66,16 @@ pub fn read_mix(text: &str) -> Result<Mix, String> {
         if !(0.0..=1.0).contains(&group.volume) {
             return Err(format!("group `{name}`: `volume` is 0 to 1"));
         }
-        let made = SoundGroup::new(name).volume(group.volume);
+        if !(group.near >= 0.0 && group.reach >= 0.0 && group.reach.is_finite())
+            || (group.reach > 0.0 && group.near >= group.reach)
+        {
+            return Err(format!(
+                "group `{name}`: `near` and `reach` are pixels, `near` under `reach`"
+            ));
+        }
+        let made = SoundGroup::new(name)
+            .volume(group.volume)
+            .heard(group.near, group.reach);
         groups.push(if group.parent.is_empty() {
             made
         } else {

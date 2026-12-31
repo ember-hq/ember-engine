@@ -55,4 +55,35 @@ end
 
 `audio.set_master_volume` is over every group.
 
+## Sound from a place
+
+Give a sound a distance and it is quieter farther off, and on the left or
+the right as it is on screen.
+
+```ron
+"effects": (near: 60.0, reach: 320.0),
+```
+
+Every sound of that group, and of the groups inside it, is heard at full
+volume within `near` pixels of the listener and not at all from `reach` on.
+One sound node can have its own: `sound_near` and `sound_reach` in the
+inspector, or drag the dots on the two circles drawn around it. A node's
+own count over its group's.
+
+- The sound is where the node's nearest `Node2D` is, and moves with it: put
+  an `AudioPlayer` under the campfire. A timeline's sound key is where the
+  player's root is.
+- You hear from the middle of what the camera shows. Put an
+  `AudioListener2D` in the scene, on the hero say, to hear from there.
+- A `MusicPlayer` has a place only with a `sound_reach` of its own.
+
+From a script:
+
+```lua
+local drip = audio.play("sounds/drip.wav", 1, 1, { at = vec2(240, 90), reach = 200 })
+drip:set_position(vec2(80, 90))
+```
+
+Without `reach`, the group's distances count.
+
 Play inside the editor makes no sound yet: listen with `ember-player <game>`.

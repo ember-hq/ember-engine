@@ -95,6 +95,8 @@ pub struct NodeTree {
     /// stops moving the world.
     view: Option<WorldView>,
     view_set: bool,
+    /// The sounds that have a place (ADR-157).
+    pub(crate) places: crate::sound_places::Places,
     /// Sounds of removed nodes, stopped by the next `flush`.
     orphan_sounds: Vec<SoundId>,
     /// Textures a node made for itself (`own_texture`, v0.5 C1), and those
@@ -1309,6 +1311,7 @@ impl NodeTree {
         self.flush(servers);
         self.catch_up(servers);
         self.solve_bones(servers);
+        self.update_sounds(servers.audio, servers.rendering);
         self.profiler
             .pass_done(mark, crate::profiler::Part::Process);
         if !self.view_set {

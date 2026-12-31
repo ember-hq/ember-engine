@@ -177,6 +177,23 @@ impl<'a> NodeContext<'a> {
         &mut *self.audio
     }
 
+    /// Play `clip` from a place (ADR-157): see
+    /// [`NodeTree::play_sound`].
+    pub fn play_sound(
+        &mut self,
+        clip: ember_servers::AudioClipId,
+        options: ember_servers::PlayOptions,
+        hearing: crate::Hearing,
+    ) -> ember_servers::SoundId {
+        self.tree
+            .play_sound(self.audio, self.rendering, clip, options, hearing)
+    }
+
+    /// Move a placed sound ([`NodeTree::move_sound`]).
+    pub fn move_sound(&mut self, sound: ember_servers::SoundId, to: Vec2) -> bool {
+        self.tree.move_sound(sound, to)
+    }
+
     /// Stop `sound` when the current node leaves the tree
     /// (`NodeTree::own_sound`).
     pub fn own_sound(&mut self, sound: ember_servers::SoundId) {

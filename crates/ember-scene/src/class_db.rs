@@ -184,6 +184,7 @@ pub const BUILTIN_GROUPS: &[(&str, NodeGroup)] = &[
     ("WorldSeed", NodeGroup::Node),
     ("ScatterKind", NodeGroup::Node),
     ("Node2D", NodeGroup::Node2D),
+    ("AudioListener2D", NodeGroup::Node2D),
     ("Camera2D", NodeGroup::Node2D),
     ("ParallaxLayer", NodeGroup::Node2D),
     ("NoiseLayer", NodeGroup::Node2D),
@@ -236,6 +237,7 @@ pub const BUILTIN_CLASSES: &[&str] = &[
     "WorldSeed",
     "ScatterKind",
     "Node2D",
+    "AudioListener2D",
     "Camera2D",
     "ParallaxLayer",
     "NoiseLayer",
@@ -301,6 +303,7 @@ pub fn register_builtin(classes: &mut ClassDB) {
     add::<crate::WorldSeedNode>(classes);
     add::<crate::ScatterKind>(classes);
     add::<crate::Node2D>(classes);
+    add::<crate::AudioListener2D>(classes);
     add::<crate::Camera2D>(classes);
     add::<crate::ParallaxLayer>(classes);
     add::<crate::NoiseLayer>(classes);

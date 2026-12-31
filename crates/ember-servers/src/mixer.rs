@@ -126,6 +126,9 @@ struct Voice {
     step: f64,
     volume: f32,
     target: f32,
+    /// What each side is multiplied by, and where that is going.
+    sides: [f32; 2],
+    sides_to: [f32; 2],
     looped: bool,
     /// Fading out: gone when its volume is 0.
     ending: bool,
@@ -204,6 +207,19 @@ impl Mixer {
         }
     }
 
+    /// What `sound`'s left and right are multiplied by, 0 to 1 each
+    /// (see [`sides`]). Before it is first heard this is at once;
+    /// after, it moves there over [`RAMP_SECONDS`].
+    pub fn set_sides(&mut self, sound: SoundId, left: f32, right: f32) {
+        let to = [unit(left), unit(right)];
+        for v in self.voices.iter_mut().filter(|v| v.sound == sound) {
+            v.sides_to = to;
+            if v.at == 0.0 {
+                v.sides = to;
+            }
+        }
+    }
+
     fn play(
         &mut self,
         sound: SoundId,
@@ -243,6 +259,8 @@ impl Mixer {
             at: 0.0,
             volume,
             target: volume,
+            sides: [1.0; 2],
+            sides_to: [1.0; 2],
             looped,
             ending: false,
             order: self.plays,
@@ -285,8 +303,10 @@ impl Mixer {
                 };
                 let (a, b) = (v.clip.frame(i), v.clip.frame(next));
                 let t = (v.at - i as f64) as f32;
-                frame[0] += (a[0] + (b[0] - a[0]) * t) * v.volume;
-                frame[1] += (a[1] + (b[1] - a[1]) * t) * v.volume;
+                for side in 0..2 {
+                    v.sides[side] += (v.sides_to[side] - v.sides[side]).clamp(-ramp, ramp);
+                    frame[side] += (a[side] + (b[side] - a[side]) * t) * v.volume * v.sides[side];
+                }
                 v.at += v.step;
             }
             // Ended on this piece's last frame: gone before the next.
@@ -298,6 +318,18 @@ impl Mixer {
             frame[1] = (frame[1] * self.master).clamp(-1.0, 1.0);
         }
     }
+}
+
+/// The left and right of a sound at `pan`, -1 (left) to 1 (right): equal
+/// power, so it does not get quieter as it crosses, and both full in the
+/// middle, so a sound with no place is as it was.
+pub fn sides(pan: f32) -> (f32, f32) {
+    if pan.is_nan() || pan == 0.0 {
+        return (1.0, 1.0);
+    }
+    let turn = (pan.clamp(-1.0, 1.0) + 1.0) * std::f32::consts::FRAC_PI_4;
+    let loud = |s: f32| (std::f32::consts::SQRT_2 * s).clamp(0.0, 1.0);
+    (loud(turn.cos()), loud(turn.sin()))
 }
 
 /// A volume: 0 to 1, and 0 for what is not a number.

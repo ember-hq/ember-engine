@@ -192,6 +192,7 @@ fn addable_classes_come_from_the_class_db() {
                 "Node2D",
                 vec![
                     "Node2D",
+                    "AudioListener2D",
                     "Camera2D",
                     "ParallaxLayer",
                     "NoiseLayer",

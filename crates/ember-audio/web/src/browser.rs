@@ -11,7 +11,7 @@ use wasm_bindgen::prelude::*;
 use wasm_bindgen_futures::{JsFuture, spawn_local};
 use web_sys::{
     AudioBuffer, AudioBufferSourceNode, AudioContext, AudioContextState, AudioParam,
-    AudioScheduledSourceNode, Document, GainNode,
+    AudioScheduledSourceNode, ChannelCountMode, Document, GainNode,
 };
 
 use crate::page::{Decoding, Page, Volume};
@@ -45,6 +45,8 @@ pub struct Browser {
     master: GainNode,
     clips: Slots,
     sounds: HashMap<SoundId, (AudioBufferSourceNode, GainNode)>,
+    /// The left and right gains of the sounds that have a place.
+    sides: HashMap<SoundId, (GainNode, GainNode)>,
     document: Option<Document>,
     on_gesture: Closure<dyn FnMut()>,
 }
@@ -92,6 +94,7 @@ impl Browser {
             master,
             clips: Slots::default(),
             sounds: HashMap::new(),
+            sides: HashMap::new(),
             document,
             on_gesture,
         })
@@ -122,6 +125,28 @@ impl Browser {
         gain.connect_with_audio_node(&self.master)?;
         source.start()?;
         Ok((source, gain))
+    }
+
+    /// Put a gain for each side between `gain` and the master.
+    fn split(&self, gain: &GainNode) -> Result<(GainNode, GainNode), JsValue> {
+        // Two channels whatever the clip has, so a mono one is on both.
+        gain.set_channel_count(2);
+        gain.set_channel_count_mode(ChannelCountMode::Explicit);
+        let split = self
+            .context
+            .create_channel_splitter_with_number_of_outputs(2)?;
+        let merge = self
+            .context
+            .create_channel_merger_with_number_of_inputs(2)?;
+        let (left, right) = (self.context.create_gain()?, self.context.create_gain()?);
+        gain.disconnect()?;
+        gain.connect_with_audio_node(&split)?;
+        for (i, side) in [&left, &right].into_iter().enumerate() {
+            split.connect_with_audio_node_and_output(side, i as u32)?;
+            side.connect_with_audio_node_and_output_and_input(&merge, 0, i as u32)?;
+        }
+        merge.connect_with_audio_node(&self.master)?;
+        Ok((left, right))
     }
 
     fn param(&self, volume: Volume) -> Option<AudioParam> {
@@ -212,7 +237,37 @@ impl Page for Browser {
         }
     }
 
+    fn place(&mut self, sound: SoundId, left: f32, right: f32, smooth: bool) {
+        let Some((_, gain)) = self.sounds.get(&sound) else {
+            return;
+        };
+        if !self.sides.contains_key(&sound) {
+            // In the middle and never placed elsewhere: nothing to add.
+            if left >= 1.0 && right >= 1.0 {
+                return;
+            }
+            let Ok(nodes) = self.split(gain) else { return };
+            self.sides.insert(sound, nodes);
+        }
+        let now = self.context.current_time();
+        if let Some((l, r)) = self.sides.get(&sound) {
+            for (node, to) in [(l, left), (r, right)] {
+                let param = node.gain();
+                let _ = param.cancel_scheduled_values(now);
+                let _ = if smooth {
+                    param.set_target_at_time(to, now, 0.01)
+                } else {
+                    param.set_value_at_time(to, now)
+                };
+            }
+        }
+    }
+
     fn release(&mut self, sound: SoundId) {
+        if let Some((left, right)) = self.sides.remove(&sound) {
+            let _ = left.disconnect();
+            let _ = right.disconnect();
+        }
         if let Some((source, gain)) = self.sounds.remove(&sound) {
             let _ = AudioScheduledSourceNode::stop(&source);
             let _ = source.disconnect();

@@ -668,6 +668,7 @@ impl Icon {
             "PathFollow2D" => Icon::PathFollow2D,
             "Tween" => Icon::Tween,
             "AnimationPlayer" => Icon::Tween,
+            "AudioListener2D" => Icon::AudioPlayer,
             "Bone2D" => Icon::Path2D,
             "Grains2D" => Icon::Particles2D,
             "Matter2D" => Icon::NoiseLayer,

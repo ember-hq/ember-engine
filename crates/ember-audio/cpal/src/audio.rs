@@ -11,13 +11,13 @@ use std::sync::mpsc::{SyncSender, TrySendError, sync_channel};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
-use ember_servers::mixer::{Mixer, Order, Pcm, unit};
+use ember_servers::mixer::{Mixer, Order, Pcm, sides, unit};
 use ember_servers::{
     AudioClipId, AudioFeature, AudioServer, Levels, Mix, PlayOptions, ServerError, SoundId,
 };
 
 use crate::device::{self, Output};
-use crate::feed::Feed;
+use crate::feed::{Feed, Told};
 
 /// Orders that can wait for the device's next callback. A game sends a
 /// handful a frame; what is over this waits on the game's side.
@@ -60,10 +60,10 @@ pub struct CpalAudio {
     clips: HashMap<AudioClipId, Arc<Pcm>>,
     /// Destroyed clips whose sounds may still be fading.
     retired: Vec<Arc<Pcm>>,
-    orders: SyncSender<Order>,
+    orders: SyncSender<Told>,
     /// The orders the queue had no room for, in their order: sent first
     /// as soon as it has.
-    late: VecDeque<Order>,
+    late: VecDeque<Told>,
     feed: Arc<Mutex<Feed>>,
     master: f32,
     next_clip: u64,
@@ -82,6 +82,8 @@ struct Playing {
     /// Its own volume, before its group's.
     volume: f32,
     group: String,
+    /// For how far away it is.
+    far: f32,
 }
 
 impl Playing {
@@ -167,16 +169,22 @@ impl CpalAudio {
     /// from the start) it is dropped, so no clip is held by an order
     /// never read.
     fn tell(&mut self, order: Order) {
+        let more = matches!(order, Order::Play { .. } | Order::Volume(..));
+        self.send(Told::Order(order), more);
+    }
+
+    /// [`tell`](Self::tell) for anything the mixer takes. `more`: it
+    /// may be dropped when far too much is waiting.
+    fn send(&mut self, told: Told, more: bool) {
         if matches!(self.end, End::Silent) {
             return;
         }
         // An order that ends something is always kept: without it a
         // loop would play on for good.
-        let more = matches!(order, Order::Play { .. } | Order::Volume(..));
         if more && self.late.len() >= LATE {
             return;
         }
-        self.late.push_back(order);
+        self.late.push_back(told);
         self.send_late();
     }
 
@@ -215,7 +223,7 @@ impl CpalAudio {
             .sounds
             .iter()
             .filter(|(_, s)| !s.over())
-            .map(|(id, s)| (*id, s.volume * self.levels.gain(&s.group)))
+            .map(|(id, s)| (*id, s.volume * self.levels.gain(&s.group) * s.far))
             .collect();
         for (sound, volume) in volumes {
             self.tell(Order::Volume(sound, volume));
@@ -241,7 +249,8 @@ impl CpalAudio {
                 .mix()
                 .group_of(options.group, options.path, looped)
                 .to_string();
-            let heard = unit(volume) * self.levels.gain(&group);
+            let far = options.placement.map_or(1.0, |(gain, _)| unit(gain));
+            let heard = unit(volume) * self.levels.gain(&group) * far;
             self.sounds.insert(
                 sound,
                 Playing {
@@ -249,6 +258,7 @@ impl CpalAudio {
                     ends,
                     volume: unit(volume),
                     group,
+                    far,
                 },
             );
             self.tell(Order::Play {
@@ -259,6 +269,10 @@ impl CpalAudio {
                 pitch,
                 looped,
             });
+            if let Some((_, pan)) = options.placement {
+                let (left, right) = sides(pan);
+                self.send(Told::Sides(sound, left, right), true);
+            }
         }
         sound
     }
@@ -288,6 +302,17 @@ impl AudioServer for CpalAudio {
         self.follow_levels();
     }
 
+    fn set_placement(&mut self, sound: SoundId, gain: f32, pan: f32) {
+        let Some(s) = self.sounds.get_mut(&sound) else {
+            return;
+        };
+        s.far = unit(gain);
+        let volume = s.volume * self.levels.gain(&s.group) * s.far;
+        self.tell(Order::Volume(sound, volume));
+        let (left, right) = sides(pan);
+        self.send(Told::Sides(sound, left, right), true);
+    }
+
     fn mix(&self) -> Option<&Mix> {
         Some(self.levels.mix())
     }
@@ -309,7 +334,7 @@ impl AudioServer for CpalAudio {
         let volume = match self.sounds.get_mut(&sound) {
             Some(s) => {
                 s.volume = unit(volume);
-                s.volume * self.levels.gain(&s.group)
+                s.volume * self.levels.gain(&s.group) * s.far
             }
             None => volume,
         };

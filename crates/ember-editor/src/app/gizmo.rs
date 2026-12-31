@@ -319,6 +319,17 @@ pub fn handles_for(
         if let Some(l) = tree.get_as::<Light2D>(id) {
             out.push((Handle::Radius, screen(Vec2::new(l.radius, 0.0))));
         }
+        // A sound's two distances (ADR-157): the dots on its circles.
+        if let Some((at, near, reach)) = hearing_of(doc, id) {
+            out.push((
+                Handle::Point(0),
+                camera.world_to_screen(at + Vec2::new(near, 0.0)),
+            ));
+            out.push((
+                Handle::Point(1),
+                camera.world_to_screen(at + Vec2::new(reach, 0.0)),
+            ));
+        }
         if let Some((points, _)) = points_of(doc, id) {
             for (i, &point) in points.iter().enumerate() {
                 out.push((Handle::Point(i), screen(point)));
@@ -440,6 +451,35 @@ pub fn bone_at(doc: &Document, camera: &Camera2d, at: Vec2) -> Option<NodeId> {
         }
     }
     best.map(|(_, id)| id)
+}
+
+/// Where a sound node with a distance of its own sits, and its two
+/// distances: full within the first, silent from the second on.
+pub fn hearing_of(doc: &Document, id: NodeId) -> Option<(Vec2, f32, f32)> {
+    let node = doc.tree().get(id)?;
+    let pixels = |key| {
+        node.get_property(key)
+            .and_then(|v| v.as_f64())
+            .map(|v| v as f32)
+    };
+    let reach = pixels("sound_reach").filter(|r| *r > 0.0)?;
+    let near = pixels("sound_near").unwrap_or(0.0);
+    Some((doc.tree().global_position(id), near, reach))
+}
+
+/// The two circles of every selected sound with a distance.
+fn draw_hearing(r: &mut dyn RenderingServer, doc: &Document, view: &View, camera: &Camera2d) {
+    let p = style::palette();
+    for &id in view.selection.iter() {
+        let Some((at, near, reach)) = hearing_of(doc, id) else {
+            continue;
+        };
+        let at = camera.world_to_screen(at);
+        r.draw_circle_outline(at, reach * camera.zoom, 1.0, p.accent_alpha(0.55));
+        if near > 0.0 {
+            r.draw_circle_outline(at, near * camera.zoom, 1.5, p.accent);
+        }
+    }
 }
 
 /// Every reach, as a cross in a ring where it reaches.
@@ -1076,6 +1116,28 @@ impl Drag {
                     detail: None,
                 }
             }
+            // A sound's circles: how far the pointer is from it.
+            Handle::Point(i) if hearing_of(doc, first.id).is_some() => {
+                let Some((from, near, reach)) = hearing_of(doc, first.id) else {
+                    return;
+                };
+                let far = snap_to(Vec2::new(now.distance(from), 0.0)).x.round();
+                let (key, name, value) = if i == 0 {
+                    (
+                        "sound_near",
+                        "Full within",
+                        far.clamp(0.0, (reach - 1.0).max(0.0)),
+                    )
+                } else {
+                    ("sound_reach", "Heard to", far.max(near + 1.0))
+                };
+                let _ = doc.gesture_set(first.id, key, &Variant::Float(value.into()));
+                moved = 1;
+                Readout {
+                    text: format!("{name} {} px", num(value)),
+                    detail: None,
+                }
+            }
             Handle::Point(i) => {
                 let local = doc
                     .tree()
@@ -1243,6 +1305,7 @@ pub fn draw(
     let r = ctx.render();
     draw_bones(r, doc, view, &camera);
     draw_reaches(r, doc, view, &camera);
+    draw_hearing(r, doc, view, &camera);
     if let Some(&id) = ids.first()
         && !group
     {

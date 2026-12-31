@@ -60,6 +60,10 @@ pub trait Page {
     /// Cut `sound` if it still plays, and let go of it.
     fn release(&mut self, sound: SoundId);
 
+    /// What `sound`'s left and right are multiplied by, 0 to 1 each:
+    /// at once, or `smooth`ly over a moment.
+    fn place(&mut self, _sound: SoundId, _left: f32, _right: f32, _smooth: bool) {}
+
     /// Tell the developer.
     fn warn(&mut self, line: &str);
 }

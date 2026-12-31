@@ -1059,6 +1059,7 @@ pub struct MockAudio {
     levels: crate::Levels,
     /// Each sound's group and its own volume.
     groups: std::collections::HashMap<SoundId, (String, f32)>,
+    placed: std::collections::HashMap<SoundId, (f32, f32)>,
 }
 
 impl MockAudio {
@@ -1072,6 +1073,7 @@ impl MockAudio {
             decoding: HashSet::new(),
             levels: crate::Levels::default(),
             groups: Default::default(),
+            placed: Default::default(),
         }
     }
 
@@ -1092,7 +1094,14 @@ impl MockAudio {
         self.groups.get(&sound).map(|(g, _)| g.as_str())
     }
 
-    /// What a person would hear `sound` at, before the master volume.
+    /// Where `sound` is heard from, as `(volume factor, pan)`; `None`:
+    /// it has no place.
+    pub fn placement(&self, sound: SoundId) -> Option<(f32, f32)> {
+        self.placed.get(&sound).copied()
+    }
+
+    /// What a person would hear `sound` at, before the master volume and
+    /// its place.
     pub fn heard_volume(&self, sound: SoundId) -> Option<f32> {
         self.groups
             .get(&sound)
@@ -1162,7 +1171,14 @@ impl crate::AudioServer for MockAudio {
             self.play(clip, options.volume, options.pitch)
         };
         self.note(sound, options);
+        if let Some(placement) = options.placement {
+            self.placed.insert(sound, placement);
+        }
         sound
+    }
+
+    fn set_placement(&mut self, sound: SoundId, gain: f32, pan: f32) {
+        self.placed.insert(sound, (gain, pan));
     }
 
     fn set_mix(&mut self, mix: &crate::Mix) {

@@ -80,7 +80,7 @@ pub(crate) mod tween;
 mod wind;
 
 pub use animation::{AnimationPlayer, PlayOptions};
-pub use audio::{AudioPlayer, MusicPlayer};
+pub use audio::{AudioListener2D, AudioPlayer, MusicPlayer};
 pub use bones::{Bone2D, Skeleton2D};
 pub use camera::{Camera2D, FrameTarget, WorldView, whole_zoom};
 pub use canvas::CanvasItem;
