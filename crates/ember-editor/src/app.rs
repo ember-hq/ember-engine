@@ -39,6 +39,7 @@ pub mod add_node;
 pub mod alert;
 pub mod atlas;
 pub mod autosave;
+mod bones;
 pub mod bridge_view;
 pub mod console_view;
 pub mod dev_parts;
@@ -178,6 +179,10 @@ pub struct CommandRequested {
 
 #[derive(Debug, Clone, PartialEq)]
 pub enum EditorCommand {
+    /// Keep the selected bones' pose, and all under them, as their rest.
+    SetRestPose,
+    /// Put them back in their rest pose.
+    ResetPose,
     /// The Timeline tab (ADR-155).
     Timeline(TimelineCommand),
     Save,
@@ -719,6 +724,8 @@ pub struct EditorApp {
     pub also: Vec<NodeId>,
     /// A drag of the selection or one of its handles.
     pub gizmo_drag: Option<gizmo::Drag>,
+    /// The undo mark of a bone being drawn from another's tip.
+    bone_mark: Option<usize>,
     /// What the pointer is over in the scene view (D7.5b).
     pub gizmo_hover: Option<gizmo::Hover>,
     /// The last hover worked out, and from what (v0.5): the pointer
@@ -895,6 +902,7 @@ impl EditorApp {
             mode: gizmo::Mode::Move,
             also: Vec::new(),
             gizmo_drag: None,
+            bone_mark: None,
             gizmo_hover: None,
             hover_memo: None,
             cursor: ember_core::CursorIcon::Default,
@@ -4515,6 +4523,8 @@ impl EditorApp {
                 EditorCommand::Copy => self.copy_selected(),
                 EditorCommand::Paste => self.paste(),
                 EditorCommand::Duplicate => self.duplicate_selected(),
+                EditorCommand::SetRestPose => self.rest_pose(true),
+                EditorCommand::ResetPose => self.rest_pose(false),
                 EditorCommand::Mode(mode) => self.set_mode(mode),
                 EditorCommand::ResetOverride(_)
                 | EditorCommand::Pick(_)
@@ -5767,6 +5777,8 @@ impl EditorApp {
                 if let Some(id) = drag.unselect {
                     self.toggle_selected(id);
                 }
+            } else if let Some(mark) = self.bone_mark.take() {
+                self.finish_bone(mark, drag.live);
             } else if self.doc.end_gesture() {
                 self.inspector_stale = true;
                 self.status = format!("{} (Ctrl+Z to undo)", drag.done_text());
@@ -5806,6 +5818,14 @@ impl EditorApp {
         if !input.mouse_left_pressed || !inside {
             return;
         }
+        // Ctrl or Cmd, dragging from a bone's tip: a new bone there.
+        if command_held(input)
+            && self.gizmo_hover == Some(gizmo::Hover::Handle(gizmo::Handle::BoneTip))
+            && let Some(parent) = self.selected
+        {
+            self.start_bone(parent, &camera, at);
+            return;
+        }
         // A node locked in the scene view is neither picked nor dragged.
         if let Some(id) = self.selected.filter(|&id| !self.is_edit_locked(id))
             && let Some(gizmo::Hover::Handle(handle)) = self.gizmo_hover
@@ -5842,12 +5862,32 @@ impl EditorApp {
         }
         let ids = self.unlocked_selection();
         if hit.is_some() && !ids.is_empty() {
-            let mut drag =
-                gizmo::Drag::new(&self.doc, gizmo::Handle::Body, self.mode, &ids, &camera, at);
+            // A bone taken by its shaft turns; by its joint it moves.
+            let shaft = matches!(ids.as_slice(), [id]
+                if gizmo::bone_segment(&self.doc, *id, &camera)
+                    .is_some_and(|(joint, _)| joint.distance(at) > gizmo::GRAB));
+            let handle = match shaft {
+                true => gizmo::Handle::Ring,
+                false => gizmo::Handle::Body,
+            };
+            let mut drag = gizmo::Drag::new(&self.doc, handle, self.mode, &ids, &camera, at);
             drag.unselect = unselect;
             self.gizmo_drag = Some(drag);
         }
     }
+}
+
+/// Whether Ctrl, or Cmd on a Mac, is down.
+fn command_held(input: &Input) -> bool {
+    use ember_input::Key;
+    [
+        Key::LeftControl,
+        Key::RightControl,
+        Key::LeftSuper,
+        Key::RightSuper,
+    ]
+    .into_iter()
+    .any(|k| input.is_key_down(k))
 }
 
 impl ember_core::Object for EditorApp {

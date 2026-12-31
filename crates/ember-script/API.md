@@ -328,6 +328,7 @@ On a node of that class only. A script's own field or function of the same name 
 | AnimationPlayer | `player:set_param(name, value)` | Sets what machine transitions ask about; `nil` unsets it. |
 | AnimationPlayer | `player:param(name) → any` | What `set_param` set, or `nil`. |
 | AnimationPlayer | `player:trigger(name)` | Pulls a trigger: it stays pulled until a transition takes it. |
+| Bone2D | `bone:reset_pose()` | Goes back to the rest pose, or without one to the pose it had when the game started. |
 | AnimatedSprite | `sprite:play(clip?)` | Plays a clip: another one from its start, the one playing goes on undisturbed. An error for a clip it does not have. |
 | AnimatedSprite | `sprite:restart()` | Plays the clip again from its first frame. |
 | AnimatedSprite | `sprite:stop()` | Stops on the clip's first frame. |
@@ -487,6 +488,8 @@ Only in an **editor script**, run by `ember-editor run <project> <script.luau>`,
 | `editor.rename(node, name) -> path` | Renames a node; returns its new path. |
 | `editor.move(node, parent, index?) -> path` | Moves a node under `parent`, at `index` (1 is first; default last); returns its new path. |
 | `editor.script(node, path?)` | Attaches a script (`"scripts/door.luau"`), or detaches it with no path. |
+| `editor.set_rest(node) -> count` | Keeps the pose of the bones of `node` and under it as their rest pose. |
+| `editor.reset_pose(node) -> count` | Puts the bones of `node` and under it back in their rest pose. |
 | `editor.group(node, group, on?)` | Puts the node in a group, or takes it out with `on = false`. |
 | `editor.connect(from, signal, to, method)` | Connects a signal of `from` to a function of `to`, saved with the scene. |
 | `editor.undo() -> boolean` | Undoes the last change (one `editor` call is one change); false if there was none. |
@@ -598,6 +601,20 @@ What `h.name` reads and writes on each built-in class, with its kind, its defaul
 | `volume` | number | `1` | How loud it plays: 0 is silent, 1 is the file's own level. |
 | `pitch` | number | `1` | How fast and high it plays: 1 is normal, 2 an octave up, 0.5 an octave down. |
 | `autoplay` | bool | `false` | Plays the sound once, as soon as it has loaded. |
+
+### Bone2D
+
+| Property | Kind | Default | What it does |
+|---|---|---|---|
+| `position` | vector | `vec2(0, 0)` | Where the node is, in pixels from its parent's origin. |
+| `rotation` | number | `0` | How far the node is turned, in radians. Positive turns clockwise. |
+| `scale` | vector | `vec2(1, 1)` | How big the node is drawn on each axis: 1 is its own size, -1 flips it. |
+| `visible` | bool | `true` | Off: hidden with everything under it, in the game and the editor. It still runs, moves and collides. |
+| `z` | number | `0` | Draw order among the parts of its skeleton. |
+| `length` | number | `32` | From the joint to the tip, in pixels. |
+| `rest_position` | vector | `vec2(0, 0)` | The position of the rest pose, the one the character was built in. |
+| `rest_rotation` | number | `0` | The rotation of the rest pose. |
+| `rest_scale` | vector | `vec2(0, 0)` | The scale of the rest pose. Zero: no rest pose is kept. |
 
 ### Button
 
@@ -1235,6 +1252,16 @@ What `h.name` reads and writes on each built-in class, with its kind, its defaul
 | `casts_shadow` | bool | `false` | On: it stops the light of a Light2D whose shadows are on, and leaves a shadow behind it. |
 | `visible` | bool | `true` | Off hides the node and its children. They still run. |
 | `z` | number | `0` | Draw order: higher draws on top. It adds to the parent's z; nodes with the same z draw in tree order. |
+
+### Skeleton2D
+
+| Property | Kind | Default | What it does |
+|---|---|---|---|
+| `position` | vector | `vec2(0, 0)` | Where the node is, in pixels from its parent's origin. |
+| `rotation` | number | `0` | How far the node is turned, in radians. Positive turns clockwise. |
+| `scale` | vector | `vec2(1, 1)` | How big the node is drawn on each axis: 1 is its own size, -1 flips it. |
+| `visible` | bool | `true` | Off: hidden with everything under it, in the game and the editor. It still runs, moves and collides. |
+| `z` | number | `0` | Draw order of the whole character: higher is drawn over lower. |
 
 ### Sky2D
 

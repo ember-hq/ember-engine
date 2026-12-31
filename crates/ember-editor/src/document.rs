@@ -969,6 +969,68 @@ impl Document {
         Ok(())
     }
 
+    /// The bones of `root` and under it.
+    fn bones_under(&self, root: NodeId) -> Vec<NodeId> {
+        let mut out = Vec::new();
+        let mut left = vec![root];
+        while let Some(id) = left.pop() {
+            if self.tree.get_as::<ember_scene::Bone2D>(id).is_some() {
+                out.push(id);
+            }
+            left.extend(self.tree.children(id).iter().rev());
+        }
+        out
+    }
+
+    /// Keep the pose of `root`'s bones as their rest pose, as one undo
+    /// step. How many bones.
+    pub fn keep_rest(&mut self, root: NodeId) -> Result<usize, EditorError> {
+        let bones = self.bones_under(root);
+        let mark = self.history_mark();
+        for &id in &bones {
+            for (from, to) in [
+                ("position", "rest_position"),
+                ("rotation", "rest_rotation"),
+                ("scale", "rest_scale"),
+            ] {
+                if let Some(value) = self.tree.get(id).and_then(|n| n.get_property(from))
+                    && let Err(e) = self.set_property(id, to, &value)
+                {
+                    self.rollback_to(mark)?;
+                    return Err(e);
+                }
+            }
+        }
+        self.group_since(mark);
+        Ok(bones.len())
+    }
+
+    /// Put `root`'s bones back in their rest pose, as one undo step. How
+    /// many had one to go back to.
+    pub fn reset_pose(&mut self, root: NodeId) -> Result<usize, EditorError> {
+        let poses: Vec<_> = self
+            .bones_under(root)
+            .into_iter()
+            .filter_map(|id| Some((id, self.tree.get_as::<ember_scene::Bone2D>(id)?.rest()?)))
+            .collect();
+        let mark = self.history_mark();
+        for (id, rest) in &poses {
+            let done = [
+                ("position", Variant::Vec2(rest.position)),
+                ("rotation", Variant::Float(rest.rotation.into())),
+                ("scale", Variant::Vec2(rest.scale)),
+            ]
+            .iter()
+            .try_for_each(|(key, value)| self.set_property(*id, key, value));
+            if let Err(e) = done {
+                self.rollback_to(mark)?;
+                return Err(e);
+            }
+        }
+        self.group_since(mark);
+        Ok(poses.len())
+    }
+
     /// The properties set since `mark`, in order; `None` when something
     /// else was done too.
     pub fn properties_since(&self, mark: usize) -> Option<Vec<(NodeId, &'static str)>> {

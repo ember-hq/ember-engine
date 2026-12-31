@@ -25,6 +25,8 @@
 //! | [`WeldJoint2D`] | glues two bodies; breaks ([`JointBroken`]) |
 //! | [`Tween`] | animates one property of a node, then emits [`TweenFinished`] |
 //! | [`AnimationPlayer`] | plays the keyed animations of a `.eanim` file |
+//! | [`Skeleton2D`] | one character made of parts, drawn together |
+//! | [`Bone2D`] | a bone its pictures and hitboxes hang on |
 //! | [`Path2D`] | a line of points |
 //! | [`PathFollow2D`] | rides its parent path ([`PathEnded`]) |
 //! | [`Darkness2D`] | darkens what is below its `z` (v0.4 L3) |
@@ -46,6 +48,7 @@
 
 mod animation;
 mod audio;
+mod bones;
 mod camera;
 mod canvas;
 mod canvas_layer;
@@ -75,6 +78,7 @@ mod wind;
 
 pub use animation::{AnimationPlayer, PlayOptions};
 pub use audio::{AudioPlayer, MusicPlayer};
+pub use bones::{Bone2D, Skeleton2D};
 pub use camera::{Camera2D, FrameTarget, WorldView, whole_zoom};
 pub use canvas::CanvasItem;
 pub(crate) use canvas::tint;

@@ -1038,6 +1038,12 @@ pub const ENTRIES: &[Entry] = &[
         "Pulls a trigger: it stays pulled until a transition takes it.",
     ),
     class(
+        "Bone2D",
+        "reset_pose",
+        "bone:reset_pose()",
+        "Goes back to the rest pose, or without one to the pose it had when the game started.",
+    ),
+    class(
         "AnimatedSprite",
         "play",
         "sprite:play(clip?)",

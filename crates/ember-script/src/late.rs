@@ -10,7 +10,7 @@ use crate::host::Shared;
 use crate::node::{NodeHandle, located, node_arg};
 use ember_core::Variant;
 use ember_scene::{
-    AnimatedSprite, AnimationPlayer, AudioPlayer, Camera2D, CarvableSprite, ChunkedTileMap,
+    AnimatedSprite, AnimationPlayer, AudioPlayer, Bone2D, Camera2D, CarvableSprite, ChunkedTileMap,
     Decals2D, FrameTarget, Grains2D, HingeJoint2D, Matter2D, MusicPlayer, Node, NoiseLayer,
     PackedScene, Particles2D, PlayOptions, RigidBody2D, Scatter2D, Sky2D, SurfaceLayer2D, TileMap,
     Timer, Tween, WeldJoint2D, WorldSeedNode,
@@ -112,6 +112,7 @@ const BY_CLASS: &[(&str, &[&str])] = &[
         ],
     ),
     ("Decals2D", &["stamp", "clear"]),
+    ("Bone2D", &["reset_pose"]),
     ("Sky2D", &["ambient"]),
     ("NoiseLayer", &["sample", "sample2", "noise"]),
     ("Scatter2D", &["points"]),
@@ -228,6 +229,7 @@ fn class_of(node: &dyn Node) -> Option<&'static str> {
         _ if n.is::<Timer>() => "Timer",
         _ if n.is::<Tween>() => "Tween",
         _ if n.is::<AnimationPlayer>() => "AnimationPlayer",
+        _ if n.is::<Bone2D>() => "Bone2D",
         _ if n.is::<AnimatedSprite>() => "AnimatedSprite",
         _ if n.is::<Particles2D>() => "Particles2D",
         _ if n.is::<AudioPlayer>() => "AudioPlayer",
@@ -536,6 +538,14 @@ pub(crate) fn table(shared: &Rc<Shared>) -> mlua::Result<Table> {
         lua.create_function(|lua, (ud, name): (AnyUserData, String)| {
             on(lua, &ud, "trigger", |n| {
                 cast::<AnimationPlayer>(n).map(|x| x.trigger(&name))
+            })
+        })?,
+    )?;
+    t.raw_set(
+        "reset_pose",
+        lua.create_function(|lua, ud: AnyUserData| {
+            on(lua, &ud, "reset_pose", |n| {
+                cast::<Bone2D>(n).map(|x| x.reset_pose())
             })
         })?,
     )?;

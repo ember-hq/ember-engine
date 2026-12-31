@@ -95,6 +95,9 @@ fn menus() -> Vec<(&'static str, Vec<Entry>)> {
                 Item("Rename…", key("F2"), C::FocusRename),
                 Item("Delete", key("Del"), C::Delete),
                 Separator,
+                Item("Set Rest Pose", String::new(), C::SetRestPose),
+                Item("Reset to Rest Pose", String::new(), C::ResetPose),
+                Separator,
                 Item(
                     "Settings…",
                     style::command_key(","),
