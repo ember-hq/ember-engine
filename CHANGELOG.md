@@ -7,6 +7,57 @@ the starter kit.
 
 ## [Unreleased]
 
+## [0.6.2] — 2026-12-30
+
+Bug fixes, and a few small things scripts and tools were missing. No game
+has to change anything.
+
+### Added
+
+- **Moving and copying nodes from a script:** `h:reparent` keeps a node
+  where it is, `h:duplicate` copies it with its children, and
+  `h:to_local`, `h:to_global` and `h:global_rotation` answer in the right
+  space.
+- **`tree.after(seconds, fn)`** runs something later, with no `Timer` node.
+- **For button prompts:** `input.last_device` and `input.bindings`.
+- **A sound a script can hold.** `audio.play` gives back the sound:
+  `stop`, `set_volume` and `is_playing`. In Rust,
+  `AudioServer::is_playing`.
+- **`h:disconnect(source, signal, method)`** takes back a connection, one
+  from the scene file too.
+- **`h:has_property(name)`** says whether a node has a property or its
+  script exports it.
+- **`audio.is_ready(clip)`** says whether a sound can play now: the web
+  decodes in the background.
+- **`tree.keep(node)` and `tree.kept(name)`** keep a node through scene
+  changes, without a plugin.
+- **`camera:shown_center()`** says where the view is, limits and framing
+  included.
+- **Wood under the bark.** A `CarvableSprite` can take an `inner_texture`:
+  what a cut shows on the pixels beside it, `inner_depth` deep.
+- **`make perf-game` finds a game's slow frames.** Its report ends with
+  the ten slowest frames, by number, and where their time went: scripts,
+  physics, process, UI, draw, allocations and the slowest scripts, next
+  to a usual frame's. Runs are compared frame by frame, so a frame slow
+  in all of them is told from one the computer was busy in. `--slow N`
+  sets how many, and turns it on for the suite's cases.
+
+### Fixed
+
+- **A crash when a body was put to sleep.** Setting `sleeping` on a
+  `RigidBody2D` that had just left another could stop the game with
+  `swap_remove index (is 18446744073709551615)`.
+- **A hit-stop keeps no pushes.** A force or torque given while time stood
+  still (`time_scale` 0), the wind's too, was kept and acted all at once
+  when time went on, which could throw a body across the screen.
+- **An endless map stutters less when a new part of it loads.** The
+  collisions of a `ChunkedTileMap`'s ground are read about seven times
+  faster: a row reads its chunks directly, where it looked every tile up
+  on its own. The collisions themselves are the same.
+- **A lost answer between scripts is said.** When what `node:call` should
+  return holds a function or a node, the caller still gets `nil`, and the
+  log now says why, once.
+
 ## [0.6.1] — 2026-12-29
 
 Bug fixes only. No game has to change anything.

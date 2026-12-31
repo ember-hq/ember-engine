@@ -517,3 +517,52 @@ fn a_body_with_wind_drag_feels_the_wind() {
     let vx = w.rb(blown).linear_velocity.x;
     assert!((vx - 32.0).abs() < 2.0, "{vx}");
 }
+
+#[test]
+fn a_body_that_left_another_can_be_put_to_sleep() {
+    let mut w = World::new();
+    w.floor(100.0);
+    let left = w.crate_at(Vec2::new(0.0, 84.0), 32.0);
+    let right = w.crate_at(Vec2::new(31.8, 84.0), 32.0);
+    w.steps(5);
+    // They touched, and now they part.
+    w.tree
+        .get_as_mut::<RigidBody2D>(right)
+        .unwrap()
+        .linear_velocity = Vec2::new(200.0, 0.0);
+    w.steps(5);
+    for _ in 0..30 {
+        let body = w.tree.get_as_mut::<RigidBody2D>(left).unwrap();
+        body.linear_velocity = Vec2::ZERO;
+        body.angular_velocity = 0.0;
+        body.sleeping = true;
+        w.steps(1);
+        assert!(w.rb(left).is_sleeping());
+    }
+    w.tree.get_as_mut::<RigidBody2D>(left).unwrap().sleeping = false;
+    w.steps(1);
+    assert!(!w.rb(left).is_sleeping());
+}
+
+/// A force pushed in a step of no time (a hit-stop) does nothing; it is
+/// not kept for the step after.
+#[test]
+fn a_hit_stop_piles_up_no_force() {
+    let play = |stop: usize| {
+        let mut w = World::new();
+        w.floor(200.0);
+        let id = w.crate_at(Vec2::new(0.0, 100.0), 32.0);
+        w.steps(120);
+        for _ in 0..stop {
+            let body = w.tree.get_as_mut::<RigidBody2D>(id).unwrap();
+            body.apply_force(Vec2::new(9e5, 0.0), None);
+            w.tree.physics_process(&mut w.h.servers(), 0.0);
+        }
+        w.steps(1);
+        (w.rb(id).transform.position, w.rb(id).linear_velocity)
+    };
+    let (at, speed) = play(6);
+    let (was, before) = play(0);
+    assert!(at.distance(was) < 0.05, "{at}, not {was}");
+    assert!(speed.distance(before) < 2.0, "{speed}, not {before}");
+}

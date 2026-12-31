@@ -245,6 +245,9 @@ pub fn body_set_awake(world: &mut World, body_id: BodyId, awake: bool) {
             split_island(world, island_id);
         }
 
+        // The split may have put the body in a new island and destroyed the
+        // old one.
+        let island_id = world.bodies[body_index as usize].island_id;
         try_sleep_island(world, island_id);
     }
 }

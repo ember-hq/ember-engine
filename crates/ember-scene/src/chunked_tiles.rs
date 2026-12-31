@@ -1195,23 +1195,35 @@ impl ChunkedTileMap {
     /// joined over chunk borders.
     fn row_runs_of(&self, row: i64, one_way: bool, out: &mut Vec<Rect>) {
         let Some(set) = self.tile_set() else { return };
+        // The symbols that count, found once for the row: a lookup walks
+        // the set, and most sets have no one-way tile at all. The first
+        // tile of a symbol is the one drawn, so the one that counts.
+        let mut tiles: Vec<(char, bool)> = set
+            .tiles
+            .iter()
+            .map(|t| (t.symbol, t.collides && t.one_way == one_way))
+            .collect();
+        tiles.sort_by_key(|t| t.0);
+        tiles.dedup_by_key(|t| t.0);
+        tiles.retain(|t| t.1 && t.0 != EMPTY);
+        if tiles.is_empty() {
+            return;
+        }
+        let counts = |c: char| tiles.binary_search_by_key(&c, |t| t.0).is_ok();
         let n = i64::from(self.chunk_size);
         let band = clamp_i32(row.div_euclid(n));
-        let mut cols: Vec<i32> = self
+        let start = (row.rem_euclid(n) * n) as usize;
+        let mut held: Vec<(i32, &[char])> = self
             .chunks
-            .keys()
-            .filter(|k| k.1 == band)
-            .map(|k| k.0)
+            .iter()
+            .filter(|(k, _)| k.1 == band)
+            .map(|(k, c)| (k.0, &c.cells[start..start + n as usize]))
             .collect();
-        cols.sort_unstable();
-        let collides = |x: i64| {
-            self.get_cell(x, row)
-                .and_then(|c| set.tile(c))
-                .is_some_and(|t| t.collides && t.one_way == one_way)
-        };
+        held.sort_unstable_by_key(|(cx, _)| *cx);
         let mut runs: Vec<(i64, i64)> = Vec::new();
-        for cx in cols {
+        for (cx, cells) in held {
             let x0 = i64::from(cx) * n;
+            let collides = |x: i64| counts(cells[(x - x0) as usize]);
             for (from, to) in tile_grid::runs_in_row(x0, x0 + n, collides) {
                 match runs.last_mut() {
                     Some(last) if last.1 == from => last.1 = to,
@@ -1613,4 +1625,160 @@ fn bounds_of(to: Affine2, rect: Rect) -> Rect {
         hi = hi.max(p);
     }
     Rect::new(lo.x, lo.y, hi.x - lo.x, hi.y - lo.y)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::tile_collision::TileCollider as _;
+    use crate::tiles::Tile;
+    use ember_core::Color;
+
+    /// What `row_runs_of` must say, read one cell at a time.
+    fn cell_by_cell(map: &ChunkedTileMap, row: i64, one_way: bool) -> Vec<Rect> {
+        let set = map.tile_set().unwrap();
+        let mut cells: Vec<i64> = Vec::new();
+        for (cx, cy) in map.loaded_chunks() {
+            let r = map.chunk_rect((cx, cy));
+            if (r.y..r.y + r.h).contains(&row) {
+                cells.extend((r.x..r.x + r.w).filter(|x| {
+                    map.get_cell(*x, row)
+                        .and_then(|c| set.tile(c))
+                        .is_some_and(|t| t.collides && t.one_way == one_way)
+                }));
+            }
+        }
+        cells.sort_unstable();
+        let mut runs: Vec<(i64, i64)> = Vec::new();
+        for x in cells {
+            match runs.last_mut() {
+                Some(last) if last.1 == x => last.1 = x + 1,
+                _ => runs.push((x, x + 1)),
+            }
+        }
+        runs.into_iter()
+            .map(|(from, to)| {
+                let p = map.cell_to_local(from, row);
+                let size = map.cell_size;
+                Rect::new(p.x, p.y, (to - from) as f32 * size.x, size.y)
+            })
+            .collect()
+    }
+
+    #[test]
+    fn a_row_s_runs_are_what_its_cells_say() {
+        let tile = |symbol: char, collides, one_way| Tile {
+            collides,
+            one_way,
+            ..Tile::solid(symbol, "", Color::WHITE)
+        };
+        let mut set = TileSet::new();
+        for t in [
+            tile('#', true, false),
+            tile('=', true, true),
+            tile('~', false, false),
+            // Listed twice: the first one is the tile.
+            tile('d', false, false),
+            tile('d', true, false),
+            tile('w', true, true),
+            tile('w', true, false),
+        ] {
+            set = set.with_tile(t);
+        }
+        // '?' is no tile of the set. More '#' than the rest, for runs
+        // that cross a chunk's border.
+        let symbols = [
+            Some('#'),
+            Some('#'),
+            Some('#'),
+            Some('#'),
+            Some('='),
+            Some('='),
+            Some('~'),
+            Some('d'),
+            Some('w'),
+            Some('?'),
+            None,
+        ];
+        let mut map = ChunkedTileMap::new(Vec2::new(16.0, 8.0), 8)
+            .with_tile_set(Arc::new(set))
+            .with_generator(move |req: &ChunkRequest, out: &mut ChunkBuffer<'_>| {
+                let r = req.rect;
+                for y in r.y..r.y + r.h {
+                    for x in r.x..r.x + r.w {
+                        // Any fixed mix of the two numbers will do.
+                        let mut h =
+                            (x.wrapping_mul(73_856_093) ^ y.wrapping_mul(19_349_663)) as u64;
+                        h ^= h >> 13;
+                        h = h.wrapping_mul(0x9E37_79B9_7F4A_7C15);
+                        out.fill_rect(x, y, 1, 1, symbols[(h >> 40) as usize % symbols.len()]);
+                    }
+                }
+            });
+        map.load_radius = 1;
+        map.unload_radius = 1;
+        map.chunks_per_frame = 64;
+        map.generate_budget_ms = f32::INFINITY;
+        // Both sides of cell 0, then away, so chunks go and come.
+        let (mut solid, mut one_way, mut joined) = (0, 0, 0);
+        for view in [
+            Rect::new(-200.0, -90.0, 300.0, 200.0),
+            Rect::new(700.0, 40.0, 300.0, 200.0),
+        ] {
+            map.update_view(view);
+            // A game's edits count as well.
+            let cx = (view.x / 16.0) as i64;
+            map.place(cx, 3, Some('#'));
+            map.place(cx + 1, 3, Some('='));
+            map.place(cx + 2, 3, None);
+            let mut rows = Vec::new();
+            map.collision_rows(&mut |row, _| rows.push(row));
+            assert!(rows.len() >= 24, "{} rows", rows.len());
+            // And two rows of no chunk.
+            rows.extend([-5000, 5000]);
+            for row in rows {
+                for way in [false, true] {
+                    let mut runs = Vec::new();
+                    map.row_runs_of(row, way, &mut runs);
+                    assert_eq!(runs, cell_by_cell(&map, row, way), "row {row}, {way}");
+                    *(if way { &mut one_way } else { &mut solid }) += runs.len();
+                    joined += runs
+                        .iter()
+                        .filter(|r| {
+                            let from = (r.x / 16.0).round() as i64;
+                            let to = from + (r.w / 16.0).round() as i64;
+                            from.div_euclid(8) != (to - 1).div_euclid(8)
+                        })
+                        .count();
+                }
+            }
+        }
+        assert!(
+            solid > 100 && one_way > 50 && joined > 10,
+            "too little to compare: {solid} solid runs, {one_way} one-way, {joined} over a border"
+        );
+    }
+
+    #[test]
+    fn a_map_with_nothing_solid_has_no_runs() {
+        let mut map = ChunkedTileMap::new(Vec2::splat(16.0), 8).with_generator(
+            |req: &ChunkRequest, out: &mut ChunkBuffer<'_>| {
+                let r = req.rect;
+                out.fill_rect(r.x, r.y, r.w, r.h, Some('~'));
+            },
+        );
+        let mut runs = Vec::new();
+        map.update_view(Rect::new(0.0, 0.0, 100.0, 100.0));
+        map.row_runs_of(0, false, &mut runs);
+        assert!(runs.is_empty(), "no tile set");
+        let grass = Tile {
+            collides: false,
+            ..Tile::solid('~', "", Color::WHITE)
+        };
+        let mut map = map.with_tile_set(Arc::new(TileSet::new().with_tile(grass)));
+        map.update_view(Rect::new(0.0, 0.0, 100.0, 100.0));
+        map.row_runs_of(0, false, &mut runs);
+        map.row_runs_of(0, true, &mut runs);
+        assert!(runs.is_empty(), "{runs:?}");
+    }
 }

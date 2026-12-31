@@ -251,7 +251,12 @@ fn handle(lua: &Lua, ud: &AnyUserData, what: &str) -> mlua::Result<(NodeId, Rc<S
 }
 
 /// A node from a handle or a path from `from`.
-fn node_arg(shared: &Shared, lua: &Lua, from: NodeId, value: &Value) -> mlua::Result<NodeId> {
+pub(crate) fn node_arg(
+    shared: &Shared,
+    lua: &Lua,
+    from: NodeId,
+    value: &Value,
+) -> mlua::Result<NodeId> {
     match value {
         Value::UserData(ud) => Ok(handle(lua, ud, "connect")?.0),
         Value::String(path) => {

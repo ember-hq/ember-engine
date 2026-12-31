@@ -364,6 +364,14 @@ impl Camera2D {
         }
     }
 
+    /// The world point in the middle of the view on a `canvas`-sized
+    /// canvas: following, smoothing, `offset`, framing, the limits and
+    /// `nudge` included, a shake left out. `None` before the camera has
+    /// run. Luau: `camera:shown_center()`.
+    pub fn shown_center(&self, canvas: Vec2) -> Option<Vec2> {
+        self.view().map(|v| v.clamped_center(canvas) + v.shake)
+    }
+
     fn tick_zoom(&mut self, dt: f32) {
         if let Some(m) = &mut self.zooming {
             m.elapsed += dt.max(0.0);

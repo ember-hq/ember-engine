@@ -12,8 +12,12 @@ ember-input.workspace = true
 ember-core.workspace = true
 ember-scene.workspace = true
 ember-assets.workspace = true
+# The sound `audio.play` gives back (its id and server).
+ember-servers.workspace = true
 glam.workspace = true
 ron.workspace = true
+# Keys and buttons by the names the actions file uses.
+serde.workspace = true
 # The only crate that may depend on mlua (`make gates`, check-vm).
 mlua = { version = "0.12", features = ["luau"] }
 

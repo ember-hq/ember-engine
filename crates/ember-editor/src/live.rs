@@ -160,6 +160,7 @@ const FILE_KEYS: &[&str] = &[
     "texture",
     "normal_map",
     "carved_mask",
+    "inner_texture",
     "font",
     "stream",
     "frames",

@@ -54,8 +54,18 @@ const MAX_FLUSH_ROUNDS: usize = 1000;
 /// `ready` asks for another, ...). Hitting it means a change loop.
 const MAX_SCENE_CHANGES: usize = 64;
 
+/// A `tree.after` still waiting.
+struct ScriptTimer {
+    target: NodeId,
+    left: f32,
+    timer: u64,
+}
+
 #[derive(Default)]
 pub struct NodeTree {
+    script_timers: Vec<ScriptTimer>,
+    last_device: Option<&'static str>,
+    action_map: Option<ember_input::ActionMap>,
     nodes: SlotMap<NodeId, NodeSlot>,
     root: Option<NodeId>,
     pending: Vec<DeferredCmd>,
@@ -1102,6 +1112,89 @@ impl NodeTree {
         self.signals.disconnect_type_target::<T>(target);
     }
 
+    /// Call the script of `target` back in `seconds` of game time
+    /// (`tree.after`). `timer` is the script host's own name for what to
+    /// run. Time stands still for it while `target` does not process, and
+    /// it is dropped with the node.
+    pub fn script_after(&mut self, target: NodeId, seconds: f32, timer: u64) {
+        self.script_timers.push(ScriptTimer {
+            target,
+            left: seconds.max(0.0),
+            timer,
+        });
+    }
+
+    fn run_script_timers(&mut self, servers: &mut Servers, dt: f32) {
+        // Those a callback adds now wait for the next frame.
+        let mut due = Vec::new();
+        let mut waiting = std::mem::take(&mut self.script_timers);
+        waiting.retain_mut(|t| {
+            if !self.contains(t.target) {
+                return false;
+            }
+            if !self.processes(t.target) {
+                return true;
+            }
+            t.left -= dt;
+            if t.left > 0.0 {
+                return true;
+            }
+            due.push((t.target, t.timer));
+            false
+        });
+        self.script_timers = waiting;
+        for (target, timer) in due {
+            NodeContext::new(self, servers, target, dt).run_script_timer(target, timer);
+        }
+    }
+
+    /// What the player used last: `"keyboard"` (the mouse's buttons too),
+    /// `"gamepad"` or `"touch"`. A keyboard until something else is seen.
+    pub fn last_device(&self) -> &'static str {
+        self.last_device.unwrap_or("keyboard")
+    }
+
+    fn note_device(&mut self, input: &ember_input::Input) {
+        let pushed = input.gamepad_left_stick.length() > 0.5
+            || input.gamepad_right_stick.length() > 0.5
+            || input.gamepad_left_trigger > 0.5
+            || input.gamepad_right_trigger > 0.5;
+        if !input.gamepad_pressed.is_empty() || pushed {
+            self.last_device = Some("gamepad");
+        } else if !input.touch_points.is_empty() {
+            self.last_device = Some("touch");
+        } else if !input.keys_pressed.is_empty()
+            || input.mouse_left_pressed
+            || input.mouse_right_pressed
+            || input.mouse_middle_pressed
+        {
+            self.last_device = Some("keyboard");
+        }
+    }
+
+    /// The actions the game runs with, for scripts to read a binding
+    /// from. The loop sets it.
+    pub fn set_action_map(&mut self, map: Option<ember_input::ActionMap>) {
+        self.action_map = map;
+    }
+
+    pub fn action_map(&self) -> Option<&ember_input::ActionMap> {
+        self.action_map.as_ref()
+    }
+
+    /// Take back a script's connection
+    /// ([`SignalTable::disconnect_script`](crate::SignalTable::disconnect_script)).
+    pub fn disconnect_script(
+        &mut self,
+        target: NodeId,
+        source: Option<NodeId>,
+        signal: &str,
+        method: &str,
+    ) -> bool {
+        self.signals
+            .disconnect_script(target, source, signal, method)
+    }
+
     pub fn signals(&self) -> &SignalTable {
         &self.signals
     }
@@ -1183,8 +1276,12 @@ impl NodeTree {
         self.view_set = false;
         self.time += f64::from(dt.max(0.0));
         self.flush(servers);
+        self.note_device(servers.input);
         let hook = Some(crate::script::Callback::Process(dt));
         self.run_pass(servers, dt, hook, |node, ctx| node.process(dt, ctx));
+        if !self.script_timers.is_empty() {
+            self.run_script_timers(servers, dt);
+        }
         self.flush(servers);
         self.catch_up(servers);
         self.profiler

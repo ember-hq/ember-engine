@@ -83,6 +83,14 @@ pub struct CarvableSprite {
     /// cut, for a log already notched. Empty: the picture starts whole.
     #[export]
     pub carved_mask: String,
+    /// Optional: a picture the size of `texture` with what is inside it, like
+    /// the pale wood under a tree's bark. A cut shows it on the pixels around
+    /// the hole, `inner_depth` deep. Empty: the cut keeps the picture's colours.
+    #[export]
+    pub inner_texture: String,
+    /// How many pixels beside a cut show `inner_texture`.
+    #[export]
+    pub inner_depth: f32,
     /// On: the picture is centred on the node. Off: its top-left corner is
     /// there.
     #[export]
@@ -125,8 +133,11 @@ pub struct CarvableSprite {
     #[export]
     pub z: f32,
     // --- Runtime state (not saved) ---
-    /// The picture as loaded (colours never change).
+    /// The picture as loaded, with what cuts laid bare painted in.
     source: Option<Image>,
+    /// What is inside it (`inner_texture`), and the path it was read from.
+    inner: Option<Image>,
+    inner_loaded: String,
     /// The picture now: `source` with cut pixels made clear.
     image: Option<Image>,
     normal_source: Option<Image>,
@@ -160,6 +171,8 @@ impl Default for CarvableSprite {
             texture: String::new(),
             normal_map: String::new(),
             carved_mask: String::new(),
+            inner_texture: String::new(),
+            inner_depth: 1.0,
             centered: true,
             offset: Vec2::ZERO,
             modulate: Color::WHITE,
@@ -173,6 +186,8 @@ impl Default for CarvableSprite {
             visible: true,
             z: 0.0,
             source: None,
+            inner: None,
+            inner_loaded: String::new(),
             image: None,
             normal_source: None,
             normal_image: None,
@@ -204,6 +219,8 @@ impl Clone for CarvableSprite {
             texture: self.texture.clone(),
             normal_map: self.normal_map.clone(),
             carved_mask: self.carved_mask.clone(),
+            inner_texture: self.inner_texture.clone(),
+            inner_depth: self.inner_depth,
             centered: self.centered,
             offset: self.offset,
             modulate: self.modulate,
@@ -217,6 +234,8 @@ impl Clone for CarvableSprite {
             visible: self.visible,
             z: self.z,
             source: self.source.clone(),
+            inner: self.inner.clone(),
+            inner_loaded: self.inner_loaded.clone(),
             image: self.image.clone(),
             normal_source: self.normal_source.clone(),
             normal_image: self.normal_image.clone(),
@@ -289,6 +308,8 @@ impl CarvableSprite {
     /// solid). It stays until the game gives another.
     pub fn set_image(&mut self, image: Image) {
         self.set_by_game = true;
+        self.inner = None;
+        self.inner_loaded = self.inner_texture.clone();
         self.start(image, None);
     }
 
@@ -392,10 +413,58 @@ impl CarvableSprite {
         self.mask.area()
     }
 
+    /// Paint what is inside on the pixels beside those cut in `rect`. The
+    /// part of the picture it changed.
+    fn lay_bare(&mut self, rect: PixelRect) -> PixelRect {
+        let (Some(inner), Some(source), Some(image)) =
+            (&self.inner, &mut self.source, &mut self.image)
+        else {
+            return rect;
+        };
+        let deep = self.inner_depth.clamp(0.0, 32.0);
+        let (reach, threshold) = (deep as i32, (self.alpha_threshold * 255.0).round() as u8);
+        let (w, h) = (self.mask.width() as i32, self.mask.height() as i32);
+        let at = |x: i32, y: i32| ((y * w + x) * 4) as usize;
+        let (x0, y0) = (rect.x as i32, rect.y as i32);
+        let (x1, y1) = (x0 + rect.w as i32, y0 + rect.h as i32);
+        for y in y0..y1 {
+            for x in x0..x1 {
+                // Only a hole in the picture: what was clear is its outside.
+                if self.mask.get(x, y) || source.as_bytes()[at(x, y) + 3] < threshold {
+                    continue;
+                }
+                for dy in -reach..=reach {
+                    for dx in -reach..=reach {
+                        let (px, py) = (x + dx, y + dy);
+                        if ((dx * dx + dy * dy) as f32) > deep * deep || !self.mask.get(px, py) {
+                            continue;
+                        }
+                        let i = at(px, py);
+                        let Ok(wood) = <[u8; 4]>::try_from(&inner.as_bytes()[i..i + 4]) else {
+                            continue;
+                        };
+                        if wood[3] >= threshold {
+                            source.as_bytes_mut()[i..i + 4].copy_from_slice(&wood);
+                            image.as_bytes_mut()[i..i + 4].copy_from_slice(&wood);
+                        }
+                    }
+                }
+            }
+        }
+        let (x0, y0) = ((x0 - reach).max(0), (y0 - reach).max(0));
+        let (x1, y1) = ((x1 + reach).min(w), (y1 + reach).min(h));
+        PixelRect::new(x0 as u32, y0 as u32, (x1 - x0) as u32, (y1 - y0) as u32)
+    }
+
     /// Clear what `carved` took from the picture copies, and note it for
     /// the next frame. Returns the pixels taken.
     fn took(&mut self, carved: Carved) -> u32 {
         if let Some(rect) = carved.rect {
+            let rect = if carved.removed > 0 {
+                self.lay_bare(rect)
+            } else {
+                rect
+            };
             if let Some(img) = &mut self.image {
                 clear_cut(img, &self.mask, rect);
             }
@@ -503,6 +572,49 @@ impl CarvableSprite {
         (self.loaded != paths && !(self.set_by_game && self.texture.is_empty())).then_some(paths)
     }
 
+    /// The `inner_texture` still to be read: what
+    /// [`set_inner_image`](Self::set_inner_image) wants, after the other
+    /// pictures. `None`: it is current.
+    pub fn inner_to_load(&self) -> Option<String> {
+        (self.inner_loaded != self.inner_texture).then(|| self.inner_texture.clone())
+    }
+
+    /// Take the picture of what is inside, read from `path`. One that is not
+    /// the size of the texture is ignored, and said.
+    pub fn set_inner_image(&mut self, path: String, inner: Option<Image>) {
+        self.inner_loaded = path;
+        self.inner = inner.filter(|i| {
+            let size = self.source.as_ref().map(|s| (s.width(), s.height()));
+            let fits = size == Some((i.width(), i.height()));
+            if !fits {
+                ember_core::log_warn!(
+                    "⚠️  {}: the inner texture is not the size of the texture; ignored",
+                    self.name
+                );
+            }
+            fits
+        });
+    }
+
+    fn load_inner(&mut self, ctx: &mut NodeContext) {
+        // Waits for the texture, whose size it has to match.
+        if self.paths_to_load().is_some() {
+            return;
+        }
+        let Some(path) = self.inner_to_load() else {
+            return;
+        };
+        let Some(assets) = ctx.assets() else {
+            return;
+        };
+        let (inner, _, _) = read_images(
+            assets,
+            &self.name,
+            &(path.clone(), String::new(), String::new()),
+        );
+        self.set_inner_image(path, inner);
+    }
+
     /// Load what the paths name, when they changed.
     fn load(&mut self, ctx: &mut NodeContext) {
         let Some(paths) = self.paths_to_load() else {
@@ -541,6 +653,9 @@ impl CarvableSprite {
         let cut = fits(&cut, "carved mask").then_some(cut).flatten();
         self.loaded = paths;
         self.set_by_game = false;
+        // Read again, against the new texture's size.
+        self.inner = None;
+        self.inner_loaded.clear();
         self.normal_source = normal;
         self.normal_image = None;
         match image {
@@ -661,6 +776,9 @@ impl CarvableSprite {
                 texture: self.texture.clone(),
                 normal_map: self.normal_map.clone(),
                 carved_mask: self.carved_mask.clone(),
+                inner_texture: self.inner_texture.clone(),
+                inner_depth: self.inner_depth,
+                inner_loaded: self.inner_loaded.clone(),
                 loaded: self.loaded.clone(),
                 transform: Transform2D {
                     position: place.transform_point2(centre),
@@ -679,6 +797,7 @@ impl CarvableSprite {
                 ..CarvableSprite::default()
             };
             piece.normal_source = cut_out(&self.normal_source);
+            piece.inner = self.inner.as_ref().map(|i| i.crop(r.x, r.y, r.w, r.h));
             piece.set_by_game = true;
             // Its mask is exactly the piece (not the picture's alpha).
             piece.source = Some(image.clone());
@@ -706,6 +825,7 @@ impl CarvableSprite {
     /// signals.
     fn update(&mut self, ctx: &mut NodeContext) {
         self.load(ctx);
+        self.load_inner(ctx);
         let mut pieces = Vec::new();
         if self.reshape && self.removed > 0 {
             pieces = self.split(ctx);
