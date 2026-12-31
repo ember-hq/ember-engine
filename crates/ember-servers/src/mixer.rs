@@ -14,7 +14,8 @@
 
 use std::sync::Arc;
 
-use crate::{AudioClipId, SoundId};
+use crate::buses::BLOCK;
+use crate::{AudioClipId, Buses, SoundId};
 
 /// The most sounds at once. One more takes the place of the oldest one
 /// that is not looped; when every voice is looped, it is not played.
@@ -129,11 +130,49 @@ struct Voice {
     /// What each side is multiplied by, and where that is going.
     sides: [f32; 2],
     sides_to: [f32; 2],
+    /// The bus it draws on, when the mix has buses.
+    bus: Option<usize>,
     looped: bool,
     /// Fading out: gone when its volume is 0.
     ending: bool,
     /// When it started, among the mixer's plays.
     order: u64,
+}
+
+impl Voice {
+    /// Add its next frames to `out`: how many it gave, and whether there
+    /// is more of it.
+    fn draw(&mut self, out: &mut [[f32; 2]], ramp: f32) -> (usize, bool) {
+        let frames = self.clip.frames();
+        let length = frames as f64;
+        for (given, frame) in out.iter_mut().enumerate() {
+            if self.at >= length {
+                if !self.looped {
+                    return (given, false);
+                }
+                self.at %= length;
+            }
+            self.volume += (self.target - self.volume).clamp(-ramp, ramp);
+            if self.ending && self.volume <= 0.0 {
+                return (given, false);
+            }
+            let i = self.at as usize;
+            let next = match i + 1 {
+                n if n < frames => n,
+                _ if self.looped => 0,
+                _ => i,
+            };
+            let (a, b) = (self.clip.frame(i), self.clip.frame(next));
+            let t = (self.at - i as f64) as f32;
+            for side in 0..2 {
+                self.sides[side] += (self.sides_to[side] - self.sides[side]).clamp(-ramp, ramp);
+                frame[side] += (a[side] + (b[side] - a[side]) * t) * self.volume * self.sides[side];
+            }
+            self.at += self.step;
+        }
+        // Ended on this piece's last frame: gone before the next.
+        (out.len(), self.looped || self.at < length)
+    }
 }
 
 /// Mixes what it was told to play into stereo frames at one rate.
@@ -143,6 +182,7 @@ pub struct Mixer {
     master: f32,
     master_target: f32,
     plays: u64,
+    buses: Buses,
 }
 
 impl Mixer {
@@ -154,6 +194,7 @@ impl Mixer {
             master: 1.0,
             master_target: 1.0,
             plays: 0,
+            buses: Buses::default(),
         }
     }
 
@@ -170,6 +211,28 @@ impl Mixer {
             v.step *= change;
         }
         self.rate = rate;
+        self.buses.set_rate(rate);
+    }
+
+    /// Run sounds through `buses` from here on, and give the old ones
+    /// back: whoever may free memory drops them. Every sound goes
+    /// straight out until [`set_bus`](Self::set_bus) says otherwise.
+    /// Buses made for another rate are remade, which takes memory.
+    pub fn set_buses(&mut self, mut buses: Buses) -> Buses {
+        if !buses.is_empty() && buses.rate() != self.rate {
+            buses.set_rate(self.rate);
+        }
+        for v in &mut self.voices {
+            v.bus = None;
+        }
+        std::mem::replace(&mut self.buses, buses)
+    }
+
+    /// Draw `sound` on a bus.
+    pub fn set_bus(&mut self, sound: SoundId, bus: usize) {
+        for v in self.voices.iter_mut().filter(|v| v.sound == sound) {
+            v.bus = Some(bus);
+        }
     }
 
     /// How many sounds are playing, those fading out included.
@@ -261,6 +324,7 @@ impl Mixer {
             target: volume,
             sides: [1.0; 2],
             sides_to: [1.0; 2],
+            bus: None,
             looped,
             ending: false,
             order: self.plays,
@@ -281,37 +345,29 @@ impl Mixer {
     pub fn render(&mut self, out: &mut [[f32; 2]]) {
         out.fill([0.0; 2]);
         let ramp = 1.0 / (self.rate as f32 * RAMP_SECONDS);
-        self.voices.retain_mut(|v| {
-            let frames = v.clip.frames();
-            let length = frames as f64;
-            for frame in out.iter_mut() {
-                if v.at >= length {
-                    if !v.looped {
-                        return false;
+        if self.buses.is_empty() {
+            self.voices.retain_mut(|v| v.draw(out, ramp).1);
+        } else {
+            for block in out.chunks_mut(BLOCK) {
+                let buses = &mut self.buses;
+                buses.clear(block.len());
+                self.voices.retain_mut(|v| {
+                    // One nobody can hear ducks nothing.
+                    let heard = !v.ending && v.target > 0.0;
+                    let bus = v.bus;
+                    let into = bus.and_then(|b| buses.frames(b));
+                    let (frames, stays) = match into {
+                        Some(into) => v.draw(&mut into[..block.len()], ramp),
+                        None => v.draw(block, ramp),
+                    };
+                    if let (Some(bus), true) = (bus, heard) {
+                        buses.sounded(bus, frames);
                     }
-                    v.at %= length;
-                }
-                v.volume += (v.target - v.volume).clamp(-ramp, ramp);
-                if v.ending && v.volume <= 0.0 {
-                    return false;
-                }
-                let i = v.at as usize;
-                let next = match i + 1 {
-                    n if n < frames => n,
-                    _ if v.looped => 0,
-                    _ => i,
-                };
-                let (a, b) = (v.clip.frame(i), v.clip.frame(next));
-                let t = (v.at - i as f64) as f32;
-                for side in 0..2 {
-                    v.sides[side] += (v.sides_to[side] - v.sides[side]).clamp(-ramp, ramp);
-                    frame[side] += (a[side] + (b[side] - a[side]) * t) * v.volume * v.sides[side];
-                }
-                v.at += v.step;
+                    stays
+                });
+                buses.mix_into(block);
             }
-            // Ended on this piece's last frame: gone before the next.
-            v.looped || v.at < length
-        });
+        }
         for frame in out.iter_mut() {
             self.master += (self.master_target - self.master).clamp(-ramp, ramp);
             frame[0] = (frame[0] * self.master).clamp(-1.0, 1.0);

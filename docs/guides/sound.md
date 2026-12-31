@@ -55,6 +55,41 @@ end
 
 `audio.set_master_volume` is over every group.
 
+## Echo and filters
+
+A group can have effects, up to four, applied in the order written:
+
+```ron
+"cave": (parent: "effects", effects: [
+    Echo(seconds: 0.18, feedback: 0.35, mix: 0.3),
+    LowPass(hertz: 2400.0),
+]),
+```
+
+- `Echo`: the sound again `seconds` later (0.01 to 2), `mix` times as loud
+  (0 to 1). Each echo is followed by one `feedback` times as loud (0 to
+  0.95).
+- `LowPass(hertz)` takes away what is higher, for a muffled sound.
+  `HighPass(hertz)` takes away what is lower, for a thin one.
+
+Sounds of a group inside the group go through them too. To switch a place
+on and off, play in another group: `{ group = "cave" }` inside the cave.
+
+## Ducking
+
+Turn the music down while someone speaks:
+
+```ron
+ducking: [
+    (lower: "music", under: "voice", to: 0.35, attack: 0.1, release: 0.6),
+],
+```
+
+While anything sounds in `under`, `lower` goes to `to` times its volume in
+`attack` seconds, and comes back in `release` seconds. `to`, `attack` and
+`release` can be left out (0.35, 0.1, 0.5). A sound nobody can hear does
+not duck anything.
+
 ## Sound from a place
 
 Give a sound a distance and it is quieter farther off, and on the left or

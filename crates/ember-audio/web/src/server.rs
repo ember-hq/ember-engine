@@ -4,7 +4,7 @@ use std::collections::HashSet;
 
 use ember_servers::mixer::{MAX_VOICES, RAMP_SECONDS, playable_pitch, sides, unit};
 use ember_servers::{
-    AudioClipId, AudioFeature, AudioServer, Levels, Mix, PlayOptions, ServerError, SoundId,
+    AudioClipId, AudioFeature, AudioServer, Graph, Levels, Mix, PlayOptions, ServerError, SoundId,
 };
 
 use crate::page::{Decoding, Page, Volume};
@@ -70,6 +70,10 @@ pub struct WebAudio<P: Page> {
     refusal_told: bool,
     /// The volume groups.
     levels: Levels,
+    /// The effects and ducking the page was last given.
+    graph: Graph,
+    /// Where ducking has each bus, and is taking it.
+    ducks: Vec<Ramp>,
 }
 
 impl<P: Page> WebAudio<P> {
@@ -85,6 +89,8 @@ impl<P: Page> WebAudio<P> {
             next_sound: 0,
             refusal_told: false,
             levels: Levels::default(),
+            graph: Graph::default(),
+            ducks: Vec::new(),
         }
     }
 
@@ -99,6 +105,74 @@ impl<P: Page> WebAudio<P> {
         for v in &mut self.voices {
             let to = v.own * self.levels.gain(&v.group) * v.far;
             move_to(page, v, to);
+        }
+    }
+
+    /// Give the page the mix's buses, when they are not the ones it has.
+    fn wire(&mut self) {
+        let graph = self.levels.mix().graph();
+        if graph == self.graph {
+            return;
+        }
+        self.graph = graph;
+        self.ducks = vec![Ramp::held(1.0); self.graph.buses.len()];
+        let Some(page) = &mut self.page else { return };
+        page.wire(&self.graph);
+        if !self.graph.buses.is_empty() {
+            for v in &self.voices {
+                page.route(v.sound, self.levels.mix().bus_of(&v.group));
+            }
+        }
+    }
+
+    /// Turn down what something sounds over, and bring back what nothing
+    /// does.
+    fn duck(&mut self) {
+        let Some(page) = &mut self.page else { return };
+        if self.graph.ducks.is_empty() {
+            return;
+        }
+        let now = page.now();
+        // Which rules something sounds under: a sound nobody can hear
+        // ducks nothing.
+        let mut active = vec![false; self.graph.ducks.len()];
+        for v in &self.voices {
+            if v.ending || v.over(now) || v.volume.to <= 0.0 {
+                continue;
+            }
+            let bus = self.levels.mix().bus_of(&v.group);
+            for (rule, active) in self.graph.ducks.iter().zip(&mut active) {
+                *active |= self.graph.inside(bus, rule.under);
+            }
+        }
+        for (bus, ramp) in self.ducks.iter_mut().enumerate() {
+            let rules = || {
+                let on_bus = self.graph.ducks.iter().zip(&active);
+                on_bus.filter(move |(rule, _)| rule.lower == bus)
+            };
+            let to: f32 = rules().filter(|(_, on)| **on).map(|(r, _)| r.to).product();
+            if to == ramp.to {
+                continue;
+            }
+            // As fast as the desktop goes: the whole way down takes
+            // `attack`, the whole way back `release`.
+            let down = to < ramp.to;
+            let whole = 1.0 - rules().map(|(r, _)| r.to).product::<f32>();
+            let seconds = rules()
+                .filter(|(_, on)| **on == down)
+                .map(|(r, _)| if down { r.attack } else { r.release })
+                .fold(f32::MAX, f32::min);
+            let start = now + AHEAD;
+            let from = ramp.at(start);
+            let part = ((to - from).abs() / whole.max(f32::EPSILON)).min(1.0);
+            let seconds = (seconds.min(60.0) * part).max(RAMP_SECONDS);
+            *ramp = Ramp {
+                from,
+                to,
+                start,
+                end: start + f64::from(seconds),
+            };
+            page.duck(bus, *ramp);
         }
     }
 
@@ -167,6 +241,9 @@ impl<P: Page> WebAudio<P> {
         let (volume, pitch) = (unit(volume), playable_pitch(pitch));
         match page.start(sound, clip, volume, pitch, looped) {
             Ok(()) => {
+                if !self.graph.buses.is_empty() {
+                    page.route(sound, self.levels.mix().bus_of(&group));
+                }
                 if let Some((_, pan)) = options.placement {
                     let (left, right) = sides(pan);
                     page.place(sound, left, right, false);
@@ -183,6 +260,7 @@ impl<P: Page> WebAudio<P> {
                     ending: false,
                     new: true,
                 });
+                self.duck();
             }
             Err(why) => {
                 page.release(sound);
@@ -219,6 +297,7 @@ impl<P: Page> WebAudio<P> {
             }
             true
         });
+        self.duck();
     }
 }
 
@@ -271,7 +350,9 @@ impl<P: Page> AudioServer for WebAudio<P> {
 
     fn set_mix(&mut self, mix: &Mix) {
         self.levels.set_mix(mix.clone());
+        self.wire();
         self.follow_levels();
+        self.duck();
     }
 
     fn set_placement(&mut self, sound: SoundId, gain: f32, pan: f32) {
@@ -285,6 +366,7 @@ impl<P: Page> AudioServer for WebAudio<P> {
             let (left, right) = sides(pan);
             page.place(sound, left, right, !v.new && page.running());
         }
+        self.duck();
     }
 
     fn mix(&self) -> Option<&Mix> {
@@ -294,6 +376,7 @@ impl<P: Page> AudioServer for WebAudio<P> {
     fn set_group_volume(&mut self, group: &str, volume: f32) {
         self.levels.set_player(group, volume);
         self.follow_levels();
+        self.duck();
     }
 
     fn group_volume(&self, group: &str) -> f32 {
@@ -320,6 +403,7 @@ impl<P: Page> AudioServer for WebAudio<P> {
         if let Some(page) = &mut self.page {
             move_to(page, v, to);
         }
+        self.duck();
     }
 
     fn is_playing(&self, sound: SoundId) -> bool {
@@ -364,6 +448,7 @@ impl<P: Page> AudioServer for WebAudio<P> {
     /// browser could not decode.
     fn flush(&mut self) {
         self.tidy();
+        self.duck();
         for v in &mut self.voices {
             v.new = false;
         }
@@ -439,6 +524,9 @@ mod tests {
         ramps: usize,
         refuses: bool,
         warned: Vec<String>,
+        graph: Graph,
+        routes: HashMap<SoundId, usize>,
+        ducks: HashMap<usize, Ramp>,
     }
 
     #[derive(Clone)]
@@ -544,6 +632,16 @@ mod tests {
         fn warn(&mut self, line: &str) {
             self.edit().warned.push(line.into());
         }
+        fn wire(&mut self, graph: &Graph) {
+            self.edit().graph = graph.clone();
+        }
+        fn route(&mut self, sound: SoundId, bus: usize) {
+            assert!(self.get().nodes.contains_key(&sound), "a sound");
+            self.edit().routes.insert(sound, bus);
+        }
+        fn duck(&mut self, bus: usize, ramp: Ramp) {
+            self.edit().ducks.insert(bus, ramp);
+        }
     }
 
     /// Longer than any change of volume takes.
@@ -560,6 +658,9 @@ mod tests {
             ramps: 0,
             refuses: false,
             warned: Vec::new(),
+            graph: Graph::default(),
+            routes: HashMap::new(),
+            ducks: HashMap::new(),
         })));
         (WebAudio::over(Some(page.clone())), page)
     }
@@ -648,6 +749,42 @@ mod tests {
         audio.set_volume(music, 0.5);
         frame(&mut audio, &page);
         assert_eq!(page.heard(music), 0.25);
+    }
+
+    #[test]
+    fn effects_route_a_sound_and_ducking_follows_what_sounds() {
+        use ember_servers::{Ducking, SoundEffect, SoundGroup};
+        let (mut audio, page) = audio(true);
+        let clip = clip(&mut audio, &page, 1.0);
+        let music = audio.play_looped(clip, 1.0);
+        let cave = SoundGroup::new("cave").effect(SoundEffect::LowPass { hertz: 900.0 });
+        let mix = Mix::new(vec![cave], vec![])
+            .unwrap()
+            .ducked(vec![Ducking::new("music", "voice", 0.25).times(0.2, 0.4)])
+            .unwrap();
+        // What plays already is sent its way.
+        audio.set_mix(&mix);
+        let (bus_music, bus_cave) = (mix.bus_of("music"), mix.bus_of("cave"));
+        assert_eq!(page.get().graph, mix.graph());
+        assert_eq!(page.get().routes[&music], bus_music);
+        let drip = audio.play_with(clip, &PlayOptions::new().group("cave"));
+        assert_eq!(page.get().routes[&drip], bus_cave);
+        assert!(page.get().ducks.is_empty());
+        frame(&mut audio, &page);
+        let talk = audio.play_with(clip, &PlayOptions::new().group("voice"));
+        let duck = page.get().ducks[&bus_music];
+        assert_eq!((duck.from, duck.to), (1.0, 0.25));
+        assert!((duck.end - duck.start - 0.2).abs() < 1e-6);
+        // It ends by itself, and the music comes back.
+        page.wait(1.1);
+        audio.flush();
+        let duck = page.get().ducks[&bus_music];
+        assert_eq!((duck.from, duck.to), (0.25, 1.0));
+        assert!((duck.end - duck.start - 0.4).abs() < 1e-6);
+        audio.stop(talk);
+        // No effect and no ducking: the page is told there are no buses.
+        audio.set_mix(&Mix::default());
+        assert_eq!(page.get().graph, Graph::default());
     }
 
     #[test]

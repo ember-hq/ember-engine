@@ -49,7 +49,11 @@ what happens while the game runs.
 - **Clips**: a file or a folder (ending in `/`) and the group it plays in.
   The longest match wins. This is how a sound gets its group without a
   line of code, from a script or a timeline key alike.
-- Effects are `Echo`, `LowPass` and `HighPass`.
+- Effects are `Echo`, `LowPass` and `HighPass`, four at most in a group.
+  An echo adds to the sound, which stays as loud; its tail goes on after
+  the sound has ended.
+- Ducking counts only what can be heard: a sound turned all the way down,
+  or out of its reach, lowers nothing.
 - No file, or a game made before it: every group at 1, no effect, no
   ducking. It sounds as before.
 
@@ -129,7 +133,9 @@ and never rewrites the file. A game keeps it in its saves.
   set, never on the device's thread.
 - **Web**: a gain node for each group, the browser's own filter and delay.
   As ADR-149 says, desktop and web will not give the same samples; the
-  numbers in the file mean the same on both.
+  numbers in the file mean the same on both. (A browser may hold a
+  feedback loop back by one block, 2.7 ms: Chrome's echoes after the
+  first come that much later.)
 - Ducking follows the sounds the server has, on both.
 
 ### Staying a patch

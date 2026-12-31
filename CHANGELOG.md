@@ -9,6 +9,9 @@ the starter kit.
 
 ### Added
 
+- **Echo, filters and ducking.** A group in `sound.emix` can have `Echo`,
+  `LowPass` and `HighPass` effects, and `ducking` rules turn one group
+  down while another sounds.
 - **Sound from a place.** A group or a sound node with a reach is quieter
   farther off and to the side it is on; `at` in `audio.play` and
   `sound:set_position` for scripts, `AudioListener2D` to say where it is

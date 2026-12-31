@@ -21,6 +21,88 @@ const BUILT_IN: [&str; 3] = [MUSIC, EFFECTS, VOICE];
 /// The most groups in one mix, the built-in three included.
 pub const MAX_GROUPS: usize = 16;
 
+/// The most effects in one group.
+pub const MAX_EFFECTS: usize = 4;
+
+/// What a group's sounds go through.
+#[derive(Debug, Clone, Copy, PartialEq)]
+#[non_exhaustive]
+pub enum SoundEffect {
+    /// The sound again `seconds` later, `mix` times as loud; each echo
+    /// is followed by one `feedback` times as loud.
+    Echo {
+        seconds: f32,
+        feedback: f32,
+        mix: f32,
+    },
+    /// Takes away what is higher than `hertz`.
+    LowPass { hertz: f32 },
+    /// Takes away what is lower than `hertz`.
+    HighPass { hertz: f32 },
+}
+
+impl SoundEffect {
+    /// What is wrong with its numbers.
+    fn check(self) -> Result<(), &'static str> {
+        match self {
+            Self::Echo {
+                seconds,
+                feedback,
+                mix,
+            } => {
+                if !(0.01..=2.0).contains(&seconds) {
+                    return Err("an echo's `seconds` are 0.01 to 2");
+                }
+                if !(0.0..=0.95).contains(&feedback) {
+                    return Err("an echo's `feedback` is 0 to 0.95");
+                }
+                if !(0.0..=1.0).contains(&mix) {
+                    return Err("an echo's `mix` is 0 to 1");
+                }
+                Ok(())
+            }
+            Self::LowPass { hertz } | Self::HighPass { hertz } => (10.0..=20_000.0)
+                .contains(&hertz)
+                .then_some(())
+                .ok_or("a filter's `hertz` are 10 to 20000"),
+        }
+    }
+}
+
+/// Turn a group down while anything sounds in another.
+#[derive(Debug, Clone, PartialEq)]
+#[non_exhaustive]
+pub struct Ducking {
+    pub lower: String,
+    pub under: String,
+    /// What is left of `lower`'s volume, 0 to 1.
+    pub to: f32,
+    /// Seconds to get there.
+    pub attack: f32,
+    /// Seconds to come back.
+    pub release: f32,
+}
+
+impl Ducking {
+    /// `lower` at `to` times its volume under `under`, there in 0.1 s
+    /// and back in 0.5.
+    pub fn new(lower: impl Into<String>, under: impl Into<String>, to: f32) -> Self {
+        Self {
+            lower: lower.into(),
+            under: under.into(),
+            to,
+            attack: 0.1,
+            release: 0.5,
+        }
+    }
+
+    pub fn times(mut self, attack: f32, release: f32) -> Self {
+        self.attack = attack;
+        self.release = release;
+        self
+    }
+}
+
 /// One volume group.
 #[derive(Debug, Clone, PartialEq)]
 #[non_exhaustive]
@@ -35,6 +117,8 @@ pub struct SoundGroup {
     /// How far they are heard at all; 0: they have no place, unless the
     /// group it is part of gives one.
     pub reach: f32,
+    /// What its sounds go through, in order.
+    pub effects: Vec<SoundEffect>,
 }
 
 impl SoundGroup {
@@ -46,6 +130,7 @@ impl SoundGroup {
             parent: None,
             near: 0.0,
             reach: 0.0,
+            effects: Vec::new(),
         }
     }
 
@@ -61,6 +146,12 @@ impl SoundGroup {
         self
     }
 
+    /// One more effect, after those it has.
+    pub fn effect(mut self, effect: SoundEffect) -> Self {
+        self.effects.push(effect);
+        self
+    }
+
     pub fn parent(mut self, parent: impl Into<String>) -> Self {
         self.parent = Some(parent.into());
         self
@@ -73,6 +164,7 @@ pub struct Mix {
     groups: Vec<SoundGroup>,
     /// A file, or a folder ending in `/`, and its group.
     clips: Vec<(String, String)>,
+    ducking: Vec<Ducking>,
 }
 
 impl Default for Mix {
@@ -81,6 +173,7 @@ impl Default for Mix {
         Self {
             groups: BUILT_IN.iter().map(|n| SoundGroup::new(*n)).collect(),
             clips: Vec::new(),
+            ducking: Vec::new(),
         }
     }
 }
@@ -108,6 +201,17 @@ impl Mix {
             if groups[..i].iter().any(|g| g.name == group.name) {
                 return Err(format!("group `{}` is there twice", group.name));
             }
+            if group.effects.len() > MAX_EFFECTS {
+                return Err(format!(
+                    "group `{}`: there can be {MAX_EFFECTS} effects",
+                    group.name
+                ));
+            }
+            for effect in &group.effects {
+                effect
+                    .check()
+                    .map_err(|e| format!("group `{}`: {e}", group.name))?;
+            }
         }
         let find = |name: &str| groups.iter().find(|g| g.name == name);
         for group in &groups {
@@ -126,7 +230,47 @@ impl Mix {
                 return Err(format!("`{path}`: there is no group `{group}`"));
             }
         }
-        Ok(Self { groups, clips })
+        Ok(Self {
+            groups,
+            clips,
+            ducking: Vec::new(),
+        })
+    }
+
+    /// This mix with `ducking` too, or what is wrong with a rule.
+    pub fn ducked(mut self, ducking: Vec<Ducking>) -> Result<Self, String> {
+        for rule in &ducking {
+            let said =
+                |what: &str| format!("ducking `{}` under `{}`: {what}", rule.lower, rule.under);
+            for name in [&rule.lower, &rule.under] {
+                if self.group(name).is_none() {
+                    return Err(said(&format!("there is no group `{name}`")));
+                }
+            }
+            // A sound would else turn itself down.
+            let inside = std::iter::successors(self.group(&rule.under), |g| {
+                g.parent.as_deref().and_then(|p| self.group(p))
+            })
+            .any(|g| g.name == rule.lower);
+            if inside {
+                return Err(said("`under` is part of `lower`"));
+            }
+            if !(0.0..=1.0).contains(&rule.to) {
+                return Err(said("`to` is 0 to 1"));
+            }
+            if ![rule.attack, rule.release]
+                .iter()
+                .all(|s| (0.0..=60.0).contains(s))
+            {
+                return Err(said("`attack` and `release` are seconds, up to 60"));
+            }
+        }
+        self.ducking = ducking;
+        Ok(self)
+    }
+
+    pub fn ducking(&self) -> &[Ducking] {
+        &self.ducking
     }
 
     pub fn groups(&self) -> &[SoundGroup] {
