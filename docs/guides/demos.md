@@ -22,9 +22,10 @@ plays the demo in a new window.
 - [`demos/tour.luau`](../../demos/tour.luau), **the Grand Tour**, about
   eight and a half minutes. It starts on the start screen and makes a small game
   from nothing (see [below](#the-grand-tour)).
-- [`demos/bones.luau`](../../demos/bones.luau), about 80 seconds, on the
-  sample game's puppet. It turns bones, cuts an arm into a mesh and bends
-  it, paints weights, drags a `Reach2D` and plays an animation.
+- [`demos/bones.luau`](../../demos/bones.luau), about 90 seconds, on the
+  sample game's fox. It turns bones, cuts her tail into a mesh and curls
+  it, leads her paw with a `Reach2D`, plays her idle animation and runs
+  the scene.
 
 ## The Grand Tour
 
@@ -167,6 +168,14 @@ a minute at the editor's own size, three times that maximised: add
 screen. The recording starts once the window has taken its size, so
 every frame is the same size. The window closes when the demo ends. On
 macOS, `brew install ffmpeg` installs it.
+
+A window that is covered or minimised is given no frames, so the video
+would skip. Add `--check` to film off screen instead, with no window (Shell
+steps are skipped):
+
+```sh
+ember-editor demo demos/bones.luau crates/ember-player/demo --check --record out
+```
 
 ### In tests
 

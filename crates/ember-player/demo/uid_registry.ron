@@ -1,8 +1,14 @@
 (
     assets: {
         "art/flame.png": "uid://flame_7c905",
+        "art/fox_night.png": "uid://fox_night_39008",
+        "art/fox_parts.png": "uid://fox_parts_191c5",
+        "art/fox_paw.png": "uid://fox_paw_b8ea3",
+        "art/fox_tail.png": "uid://fox_tail_ae432",
         "art/spark.png": "uid://spark_ee9d7",
         "art/tiles.png": "uid://tiles_2607e",
+        "fox_paw.emesh": "uid://fox_paw_63255",
+        "scenes/fox.eanim": "uid://fox_740f2",
         "scripts/coin.luau": "uid://coin_237e7",
         "scripts/flame.luau": "uid://flame_746ce",
         "sprites/spark.esprites": "uid://spark_4d4d7",

@@ -85,18 +85,20 @@ fn the_first_scene_demo_plays_to_its_end_and_saves_its_sprite() {
 }
 
 #[test]
-fn the_bones_demo_plays_to_its_end_and_leaves_the_puppet_at_rest() {
+fn the_bones_demo_plays_to_its_end_and_leaves_the_fox_at_rest() {
     let game = game();
     let source = std::fs::read_to_string(engine().join("demos/bones.luau")).unwrap();
     let d = play(&game, &source);
     assert_eq!(*d.player.status(), Status::Finished);
-    let saved = std::fs::read_to_string(game.join("scenes/puppet.escene")).unwrap();
-    // The arm is a mesh now, the reach is off and the chest is at rest
-    // after being turned (with the timeline open, Save still saves).
+    let saved = std::fs::read_to_string(game.join("scenes/fox.escene")).unwrap();
+    // The tail is a mesh now and its turns were undone (with the timeline
+    // open, Save still saves).
     assert!(saved.contains("class: \"Mesh2D\""), "{saved}");
-    assert!(saved.contains("\"weight\": Float(0.0)"), "{saved}");
-    assert!(saved.contains("\"rotation\": Float(-1.5708)"), "{saved}");
-    assert!(game.join("puppet_arm.emesh").is_file());
+    assert!(saved.contains("fox_tail.emesh"), "{saved}");
+    assert!(game.join("fox_tail.emesh").is_file());
+    let tail = &saved[saved.find("name: \"Tail1\"").unwrap()..];
+    let tail = &tail[..tail.find("name: \"Tail2\"").unwrap()];
+    assert!(tail.contains("\"rotation\": Float(0.0236)"), "{tail}");
 }
 
 /// The sprite is swapped for another node: the Scene tree's rows follow.
@@ -106,13 +108,13 @@ fn the_tree_selects_the_mesh_after_make_mesh() {
         &game(),
         r#"
         demo.click({ tab = "Project" })
-        demo.double_click({ text = "puppet.escene", within = "left dock" })
+        demo.double_click({ text = "fox.escene", within = "left dock" })
         demo.click({ tab = "Scene", within = "left dock" })
-        demo.click({ text = "Arm", within = "left dock" })
+        demo.click({ text = "Tail", within = "left dock", exact = true })
         demo.click({ text = "Edit", within = "top bar" })
         demo.click({ text = "Make Mesh" })
-        demo.click({ text = "Chest", within = "left dock" })
-        demo.click({ text = "Arm", within = "left dock" })
+        demo.click({ text = "Chest", within = "left dock", exact = true })
+        demo.click({ text = "Tail", within = "left dock", exact = true })
         demo.wait_for({ text = "Mesh2D", within = "status bar" }, 1)
         "#,
     );
