@@ -130,6 +130,7 @@ pub fn update_contact(
 }
 
 /// [`update_contact`], where `shape_a` may be a piece of solid ground.
+#[allow(clippy::too_many_arguments)]
 pub(crate) fn update_contact_on(
     ctx: &ContactUpdateContext,
     contact_sim: &mut ContactSim,
