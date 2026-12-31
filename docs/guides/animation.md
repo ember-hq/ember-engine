@@ -213,3 +213,12 @@ if it should.
 
 The player writes when its turn comes in `process`, in tree order. A script
 that runs after it and sets the same property wins for that frame.
+
+## Animations inside animations
+
+An `AnimationPlayer` has an `animation` property: setting it plays that one,
+and `""` stops. Key it on another player's timeline to run this player's
+animation from that moment: a face that blinks inside a walk, a torch that
+flickers inside a cutscene. Give the track a key at 0 (`""` for "nothing
+yet"), as a track holds its first key's value before it. Scrubbing the outer
+timeline shows the inner animation too.

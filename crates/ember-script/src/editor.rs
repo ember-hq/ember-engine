@@ -109,6 +109,10 @@ pub trait SceneEditor {
     ) -> Result<usize, String> {
         Err("no meshes here".into())
     }
+    /// Make a scene from a Spine export in the game. A report.
+    fn import_spine(&mut self, _json: &str, _into: &str) -> Result<String, String> {
+        Err("no importer here".into())
+    }
     /// An operation on a `.eanim` file, for `editor.animation` and the
     /// functions that change one.
     fn animation(
@@ -237,6 +241,11 @@ pub const ENTRIES: &[(&str, &str, &str)] = &[
         "paint_weight",
         "editor.paint_weight(node, bone, x, y, radius, amount) -> count",
         "Gives (`amount` up to 1) or takes (down to -1) a bone's hold on the mesh corners within `radius` of the picture pixel `x, y`. `bone` is a path from the skeleton.",
+    ),
+    (
+        "import_spine",
+        "editor.import_spine(json, folder?) -> report",
+        "Makes a scene, its animations and skins from a Spine JSON export lying in the game folder, into `folder` (default `spine/<name>`).",
     ),
     (
         "group",
@@ -586,6 +595,14 @@ pub(crate) fn api<'scope, 'env, 'a: 'env, 'b: 'env>(
                 })
             },
         )?,
+    )?;
+    t.set(
+        "import_spine",
+        scope.create_function(move |lua, (json, into): (String, Option<String>)| {
+            step(lua, ed, |e| {
+                e.import_spine(&json, into.as_deref().unwrap_or(""))
+            })
+        })?,
     )?;
     t.set(
         "rename",

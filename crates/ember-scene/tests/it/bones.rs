@@ -4,7 +4,9 @@
 use crate::common::Harness;
 use ember_core::Color;
 use ember_scene::prelude::*;
-use ember_scene::{Bone2D, Mesh2D, MeshFile, Reach2D, Shape2D, Skeleton2D, Spring2D};
+use ember_scene::{
+    AnimationPlayer, Bone2D, Mesh2D, MeshFile, Reach2D, Shape2D, Skeleton2D, Spring2D,
+};
 use ember_servers::RecordedCall;
 use glam::Vec2;
 
@@ -265,4 +267,59 @@ fn painting_moves_a_corner_from_one_bone_to_another() {
     data.paint(0, 1, 1.0);
     assert_eq!((data.weight(0, 0), data.weight(0, 1)), (0.0, 1.0));
     assert!(MeshFile::from_ron(&data.to_ron().unwrap()).unwrap() == data);
+}
+
+#[test]
+fn a_timeline_sets_another_player_running() {
+    let dir = std::env::temp_dir().join(format!("ember-nested-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let file = |name: &str, node: &str, property: &str, keys: &str| {
+        std::fs::write(
+            dir.join(name),
+            format!(
+                r#"(format: 1, animations: {{ "go": (length: 1.0, tracks: [
+                    Value(node: "{node}", property: "{property}", keys: [{keys}]) ]) }})"#
+            ),
+        )
+        .unwrap();
+    };
+    file(
+        "outer.eanim",
+        "Face",
+        "animation",
+        r#"(at: 0.0, value: String("")), (at: 0.5, value: String("go"))"#,
+    );
+    file(
+        "inner.eanim",
+        ".",
+        "rotation",
+        "(at: 0.0, value: Float(0.0)), (at: 1.0, value: Float(1.0))",
+    );
+    let assets = ember_assets::AssetServer::new(&dir).unwrap();
+    let mut tree = NodeTree::with_root(Node2D::default());
+    let root = tree.root().unwrap();
+    let player = |file: &str, autoplay: &str, name: &str| {
+        let mut p = AnimationPlayer::default();
+        p.file = file.into();
+        p.autoplay = autoplay.into();
+        p.set_name(name.into());
+        p
+    };
+    let face = tree.insert(player("inner.eanim", "", "Face"));
+    let outer = tree.insert(player("outer.eanim", "go", "Outer"));
+    tree.attach(outer, root).unwrap();
+    tree.attach(face, root).unwrap();
+    let mut h = Harness::new();
+    let mut run = |tree: &mut NodeTree, frames: u32| {
+        for _ in 0..frames {
+            let mut servers = h.servers();
+            servers.assets = Some(&assets);
+            tree.process(&mut servers, 0.1);
+        }
+    };
+    run(&mut tree, 3);
+    let turn = |tree: &NodeTree| tree.get_as::<Node2D>(root).unwrap().transform.rotation;
+    assert_eq!(turn(&tree), 0.0, "not yet");
+    run(&mut tree, 8);
+    assert!(turn(&tree) > 0.3, "{}", turn(&tree));
 }

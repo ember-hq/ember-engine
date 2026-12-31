@@ -6,6 +6,7 @@ use super::timeline_view::{Lane, TimelineCommand, TimelineShow};
 use super::{BottomTab, EditorApp};
 use crate::animations;
 use ember_core::Variant;
+use ember_scene::AnimationPlayer;
 use ember_scene::NodeId;
 use ember_scene::animation::{
     Animation, AnimationFile, AnimationRepeat, KeyData, KeyEase, Track, TrackId, sample,
@@ -360,6 +361,65 @@ impl EditorApp {
         self.timeline.selected = keys.last().map(|(id, _)| (id.clone(), at));
     }
 
+    /// What `animation`, on the nodes under `root`, holds at `time`. A
+    /// player it sets running is followed, so many deep.
+    fn sample_into(
+        &self,
+        animation: &Animation,
+        root: NodeId,
+        time: f32,
+        depth: u8,
+        out: &mut Vec<(NodeId, String, Variant)>,
+    ) {
+        let tree = self.doc.tree();
+        for track in &animation.tracks {
+            let Track::Value {
+                node,
+                property,
+                keys,
+            } = track
+            else {
+                continue;
+            };
+            let (Some(target), Some(value)) = (tree.find(root, node), sample(keys, time)) else {
+                continue;
+            };
+            out.push((target, property.clone(), value.clone()));
+            if property != "animation" || depth >= 3 {
+                continue;
+            }
+            // Since the key that set it running.
+            let since = keys
+                .iter()
+                .rev()
+                .find(|k| k.at <= time)
+                .map_or(0.0, |k| k.at);
+            let (Variant::String(name), Some(child)) =
+                (value, tree.get_as::<AnimationPlayer>(target))
+            else {
+                continue;
+            };
+            let (Some(assets), Some(child_root)) =
+                (self.doc.resource_assets(), tree.find(target, &child.root))
+            else {
+                continue;
+            };
+            let Ok(file) = assets.load::<AnimationFile>(&child.file) else {
+                continue;
+            };
+            let file = file.get();
+            if let Some(inner) = file.animations.get(&name) {
+                let local = (time - since) * child.speed.max(0.0);
+                let local = match inner.repeat {
+                    AnimationRepeat::Once => local.min(inner.length),
+                    _ if inner.length > 0.0 => local % inner.length,
+                    _ => 0.0,
+                };
+                self.sample_into(inner, child_root, local, depth + 1, out);
+            }
+        }
+    }
+
     /// Show the animation at the playhead in the scene view, without
     /// touching what the scene holds.
     pub(super) fn timeline_preview(&mut self) {
@@ -379,22 +439,8 @@ impl EditorApp {
         let Some(root) = root else {
             return;
         };
-        let values: Vec<(NodeId, String, Variant)> = animation
-            .tracks
-            .iter()
-            .filter_map(|track| match track {
-                Track::Value {
-                    node,
-                    property,
-                    keys,
-                } => Some((
-                    tree.find(root, node)?,
-                    property.clone(),
-                    sample(keys, t.time)?,
-                )),
-                _ => None,
-            })
-            .collect();
+        let mut values = Vec::new();
+        self.sample_into(animation, root, t.time, 0, &mut values);
         self.doc.preview(&values);
     }
 

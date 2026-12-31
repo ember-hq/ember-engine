@@ -493,6 +493,7 @@ Only in an **editor script**, run by `ember-editor run <project> <script.luau>`,
 | `editor.save_skin(node, name) -> count` | Writes the pictures the parts of a `Skeleton2D` show now into its `.eskin` file as the skin `name`. |
 | `editor.make_mesh(node, spacing?) -> count` | Makes the mesh of a `Sprite` or `Mesh2D` under a skeleton: triangles `spacing` pixels wide that follow the bones over the picture. Returns how many corners. |
 | `editor.paint_weight(node, bone, x, y, radius, amount) -> count` | Gives (`amount` up to 1) or takes (down to -1) a bone's hold on the mesh corners within `radius` of the picture pixel `x, y`. `bone` is a path from the skeleton. |
+| `editor.import_spine(json, folder?) -> report` | Makes a scene, its animations and skins from a Spine JSON export lying in the game folder, into `folder` (default `spine/<name>`). |
 | `editor.group(node, group, on?)` | Puts the node in a group, or takes it out with `on = false`. |
 | `editor.connect(from, signal, to, method)` | Connects a signal of `from` to a function of `to`, saved with the scene. |
 | `editor.undo() -> boolean` | Undoes the last change (one `editor` call is one change); false if there was none. |
@@ -582,6 +583,7 @@ What `h.name` reads and writes on each built-in class, with its kind, its defaul
 | `root` | string | `".."` | The node the paths of the tracks start from, as a path from the player (.. is its parent). |
 | `autoplay` | string | `""` | The animation it starts with. Empty: waits for play. |
 | `machine` | string | `""` | The state machine it runs from the start, in place of autoplay. |
+| `animation` | string | `""` | The animation it plays: setting it plays that one, empty stops. Key it on another player's timeline to run this one inside it. |
 | `speed` | number | `1` | Multiplies time: 1 is the file's pace, 0 holds. |
 
 ### Area2D
@@ -952,6 +954,7 @@ What `h.name` reads and writes on each built-in class, with its kind, its defaul
 | `centered` | bool | `true` | The picture's middle is on the node's place. |
 | `modulate` | color | `{ r = 1, g = 1, b = 1, a = 1 }` | Tints the picture: white keeps its colours, and its alpha fades it. |
 | `filter` | string | `"Linear"` | Nearest keeps pixel art sharp when it grows. Linear smooths it. |
+| `deform` | array | `{}` | How far each corner is moved from its place, for a timeline to key: a face that squashes, cloth that folds. |
 | `visible` | bool | `true` | Off hides the node and its children. They still run. |
 | `z` | number | `0` | Draw order: higher draws on top. It adds to the parent's z; nodes with the same z draw in tree order. |
 

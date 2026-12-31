@@ -63,6 +63,7 @@ mod plugin_git;
 mod plugins;
 mod read_only;
 mod spacing;
+mod spine;
 mod start;
 mod tile_brush;
 mod transforms;

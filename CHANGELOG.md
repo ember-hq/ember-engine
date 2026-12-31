@@ -9,6 +9,12 @@ the starter kit.
 
 ### Added
 
+- **Spine import.** `ember-editor import-spine <game> <skeleton.json>` and
+  `editor.import_spine` turn a JSON export into a skeleton, meshes,
+  animations and skins.
+- **Animations inside animations.** `AnimationPlayer` has an `animation`
+  property that a timeline can key. Value keys of equal-length lists now mix
+  item by item.
 - **Bending.** `Mesh2D` draws a picture as triangles that follow bones.
   Edit > Make Mesh builds one from a sprite with its weights, and Edit >
   Paint Weights corrects them. `RenderingServer::draw_mesh` is new, with a

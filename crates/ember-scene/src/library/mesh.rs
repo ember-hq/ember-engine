@@ -32,6 +32,10 @@ pub struct MeshFile {
     /// much.
     #[serde(default)]
     pub weights: Vec<Vec<(u16, f32)>>,
+    /// Where each corner lies in the node's space, in the rest pose, when
+    /// that is not where it is on the picture (an imported mesh).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub points: Vec<(f32, f32)>,
 }
 
 impl Default for MeshFile {
@@ -42,6 +46,7 @@ impl Default for MeshFile {
             vertices: Vec::new(),
             triangles: Vec::new(),
             weights: Vec::new(),
+            points: Vec::new(),
         }
     }
 }
@@ -211,6 +216,10 @@ pub struct Mesh2D {
     /// Nearest keeps pixel art sharp when it grows. Linear smooths it.
     #[export(enum = "Linear,Nearest")]
     pub filter: TextureFilter,
+    /// How far each corner is moved from its place, for a timeline to
+    /// key: a face that squashes, cloth that folds.
+    #[export]
+    pub deform: Vec<Vec2>,
     #[export]
     pub visible: bool,
     #[export]
@@ -234,6 +243,7 @@ impl Default for Mesh2D {
             centered: true,
             modulate: Color::WHITE,
             filter: TextureFilter::Linear,
+            deform: Vec::new(),
             visible: true,
             z: 0.0,
             loaded: None,
@@ -308,6 +318,15 @@ impl Mesh2D {
         }
     }
 
+    /// A corner's place in the node's space, before any bone.
+    fn unbent(&self, data: &MeshFile, i: usize) -> Vec2 {
+        let place = match data.points.get(i) {
+            Some(&p) => p.into(),
+            None => self.local_of(data.vertices[i].into()),
+        };
+        place + self.deform.get(i).copied().unwrap_or(Vec2::ZERO)
+    }
+
     /// The corners as they are drawn, in the node's space.
     pub fn corners(&self) -> Vec<Vec2> {
         let Some(data) = &self.data else {
@@ -316,8 +335,8 @@ impl Mesh2D {
         if self.posed.len() == data.vertices.len() {
             return self.posed.clone();
         }
-        let unbent = data.vertices.iter();
-        unbent.map(|&v| self.local_of(v.into())).collect()
+        let all = 0..data.vertices.len();
+        all.map(|i| self.unbent(data, i)).collect()
     }
 
     /// Where the bones put the corners of the mesh `id` now.
@@ -328,6 +347,10 @@ impl Mesh2D {
         let (Some(data), Some(skeleton)) = (&mesh.data, skeleton_of(tree, id)) else {
             return Vec::new();
         };
+        // No bone holds it: it moves with its node.
+        if data.weights.iter().all(Vec::is_empty) {
+            return Vec::new();
+        }
         // What each bone does to a point since the rest pose.
         let moves: Vec<Option<Affine2>> = data
             .bones
@@ -340,11 +363,9 @@ impl Mesh2D {
             .collect();
         let bind = to_skeleton(tree, skeleton, id, true);
         let back = to_skeleton(tree, skeleton, id, false).inverse();
-        data.vertices
-            .iter()
-            .enumerate()
-            .map(|(i, &v)| {
-                let rest = bind.transform_point2(mesh.local_of(v.into()));
+        (0..data.vertices.len())
+            .map(|i| {
+                let rest = bind.transform_point2(mesh.unbent(data, i));
                 let (mut sum, mut all) = (Vec2::ZERO, 0.0);
                 for &(bone, weight) in data.weights.get(i).into_iter().flatten() {
                     if let Some(Some(moved)) = moves.get(usize::from(bone)) {

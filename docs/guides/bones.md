@@ -101,6 +101,35 @@ spacing bends more smoothly and costs more) and
 `editor.paint_weight(node, bone, x, y, radius, amount)`, where `x, y` are
 picture pixels and `bone` a path from the skeleton.
 
+## Coming from Spine
+
+Export the skeleton as **JSON** (with its atlas, or with an `images`
+folder beside it), then:
+
+```bash
+ember-editor import-spine my-game export/hero.json
+```
+
+It makes `spine/hero/` in the game: `hero.escene` (the skeleton, its bones,
+pictures and meshes), `hero.eanim`, `hero.eskin`, the pictures cut out of
+the atlas and the `.emesh` files. A third argument chooses the folder. From
+a script, with the export inside the game:
+`editor.import_spine("export/hero.json")`.
+
+Carried over: bones, slots, skins, region, mesh and linked mesh
+attachments, two-bone IK, and the timelines of bones, slots, draw order,
+deform, IK and events (an event calls the method of its name on the
+skeleton's script). Animations loop; set `repeat` to `Once` where one should
+not.
+
+Not carried over: path, transform and physics constraints, two-colour tint,
+clipping and shear. An export that uses one is refused and named, and
+nothing is made. Bounding box and point attachments, and IK that is not a
+bone and its child, are left out with a warning.
+
+This is our own reader of the exported files. It has no Spine code, so a
+game made with it needs no Spine runtime.
+
 ## Animating
 
 A pose is just the bones' properties, so the timeline animates it: press
