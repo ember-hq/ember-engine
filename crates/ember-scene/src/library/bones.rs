@@ -1,11 +1,14 @@
 //! `Skeleton2D` and `Bone2D` (ADR-156): a character made of parts that
 //! hang on bones.
 
+use ember_core::Variant;
 use ember_core::math::{Rect, Transform2D};
 use ember_macros::Node;
 use glam::Vec2;
 
-use crate::{Node, NodeContext};
+use super::SkinFile;
+use crate::animation::{read_property, write_property};
+use crate::{Node, NodeContext, NodeId};
 
 /// The root of one character: its [`Bone2D`]s, and the pictures and
 /// hitboxes on them, are its descendants. Its parts are drawn together:
@@ -24,6 +27,16 @@ pub struct Skeleton2D {
     /// Draw order of the whole character: higher is drawn over lower.
     #[export]
     pub z: f32,
+    /// The skin file (.eskin) its skins are in.
+    #[export]
+    pub skins: String,
+    /// The skin it wears. Empty: the parts as the scene has them.
+    #[export]
+    pub skin: String,
+    /// The `skins` and `skin` last put on.
+    worn: (String, String),
+    /// What the parts held before the skin.
+    bare: Vec<(NodeId, String, Variant)>,
 }
 
 impl Default for Skeleton2D {
@@ -33,6 +46,10 @@ impl Default for Skeleton2D {
             transform: Transform2D::IDENTITY,
             visible: true,
             z: 0.0,
+            skins: String::new(),
+            skin: String::new(),
+            worn: Default::default(),
+            bare: Vec::new(),
         }
     }
 }
@@ -42,14 +59,68 @@ impl Skeleton2D {
         self.name = name.into();
         self
     }
+
+    /// Take the worn skin off and put `skin` on, when either name changed.
+    fn dress(&mut self, ctx: &mut NodeContext) {
+        if self.worn.0 == self.skins && self.worn.1 == self.skin {
+            return;
+        }
+        self.worn = (self.skins.clone(), self.skin.clone());
+        for (node, property, value) in std::mem::take(&mut self.bare).into_iter().rev() {
+            write(ctx, node, &property, &value);
+        }
+        if self.skins.is_empty() || self.skin.is_empty() {
+            return;
+        }
+        let Some(assets) = ctx.assets() else { return };
+        let file = match assets.load::<SkinFile>(&self.skins) {
+            Ok(handle) => handle,
+            Err(e) => {
+                ember_core::log_warn!("⚠️  {}: {}: {e}", self.name, self.skins);
+                return;
+            }
+        };
+        let id = ctx.current_id();
+        let (values, missing) = file.get().values(ctx.tree(), id, &self.skin);
+        for why in missing {
+            ember_core::log_warn!("⚠️  {}: {why}", self.name);
+        }
+        for (node, property, value) in values {
+            let before = ctx
+                .tree()
+                .get(node)
+                .and_then(|n| read_property(n, &property));
+            match before {
+                Some(before) if write(ctx, node, &property, &value) => {
+                    self.bare.push((node, property, before));
+                }
+                _ => ember_core::log_warn!("⚠️  {}: cannot set {property:?}", self.name),
+            }
+        }
+    }
+}
+
+/// Set a part's property as an animation does.
+fn write(ctx: &mut NodeContext, node: NodeId, property: &str, value: &Variant) -> bool {
+    let tree = ctx.tree();
+    let written = tree
+        .get_mut(node)
+        .is_some_and(|n| write_property(n, property, value));
+    if written {
+        tree.touch(node);
+    }
+    written
 }
 
 impl Node for Skeleton2D {
-    fn wants_process(&self) -> bool {
-        false
-    }
     fn wants_physics_process(&self) -> bool {
         false
+    }
+    fn ready(&mut self, ctx: &mut NodeContext) {
+        self.dress(ctx);
+    }
+    fn process(&mut self, _dt: f32, ctx: &mut NodeContext) {
+        self.dress(ctx);
     }
     fn z(&self) -> f32 {
         self.z

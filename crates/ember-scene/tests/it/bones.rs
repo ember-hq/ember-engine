@@ -4,7 +4,7 @@
 use crate::common::Harness;
 use ember_core::Color;
 use ember_scene::prelude::*;
-use ember_scene::{Bone2D, Shape2D, Skeleton2D};
+use ember_scene::{Bone2D, Reach2D, Shape2D, Skeleton2D, Spring2D};
 use ember_servers::RecordedCall;
 use glam::Vec2;
 
@@ -66,4 +66,131 @@ fn a_bone_goes_back_to_its_rest_pose() {
     bone.reset_pose();
     assert_eq!(bone.transform.rotation, 1.0);
     assert_eq!(bone.transform.position, Vec2::ZERO);
+}
+
+/// An arm of two bones, 50 pixels each, along x.
+fn arm(tree: &mut NodeTree, parent: NodeId) -> (NodeId, NodeId) {
+    let mut upper = Bone2D::named(Bone2D::default(), "Upper");
+    upper.length = 50.0;
+    let upper = tree.insert(upper);
+    tree.attach(upper, parent).unwrap();
+    let mut lower = Bone2D::named(Bone2D::default(), "Lower");
+    lower.length = 50.0;
+    lower.transform.position = Vec2::new(50.0, 0.0);
+    let lower = tree.insert(lower);
+    tree.attach(lower, upper).unwrap();
+    (upper, lower)
+}
+
+fn tip(tree: &NodeTree, bone: NodeId) -> Vec2 {
+    let length = tree.get_as::<Bone2D>(bone).unwrap().length;
+    tree.global_transform(bone)
+        .transform_point2(Vec2::new(length, 0.0))
+}
+
+fn run(tree: &mut NodeTree, h: &mut Harness, frames: u32) {
+    for _ in 0..frames {
+        tree.process(&mut h.servers(), 1.0 / 60.0);
+    }
+}
+
+#[test]
+fn a_reach_puts_the_tip_on_the_target_mirrored_or_not() {
+    for mirror in [1.0, -1.0] {
+        let mut tree = NodeTree::with_root(Node2D::default());
+        let root = tree.root().unwrap();
+        let mut skeleton = Skeleton2D::default();
+        skeleton.transform.scale.x = mirror;
+        let skeleton = tree.insert(skeleton);
+        tree.attach(skeleton, root).unwrap();
+        let (upper, lower) = arm(&mut tree, skeleton);
+        let mut reach = Reach2D::default();
+        reach.bone = "../Upper/Lower".into();
+        reach.transform.position = Vec2::new(30.0, 60.0);
+        let reach = tree.insert(reach);
+        tree.attach(reach, skeleton).unwrap();
+        let mut h = Harness::new();
+        run(&mut tree, &mut h, 2);
+        let target = tree.global_position(reach);
+        assert!(tip(&tree, lower).distance(target) < 0.01, "{mirror}");
+        // The other bend, the same place.
+        let joint = tree.global_position(lower);
+        tree.get_as_mut::<Reach2D>(reach).unwrap().flip = true;
+        run(&mut tree, &mut h, 1);
+        assert!(tip(&tree, lower).distance(target) < 0.01);
+        assert!(tree.global_position(lower).distance(joint) > 10.0);
+        // Too far: straight towards it.
+        tree.get_as_mut::<Reach2D>(reach)
+            .unwrap()
+            .transform
+            .position = Vec2::new(0.0, 500.0);
+        run(&mut tree, &mut h, 1);
+        assert!(tip(&tree, lower).distance(Vec2::new(0.0, 100.0)) < 0.1);
+        // No weight: the pose it was given.
+        tree.get_as_mut::<Reach2D>(reach).unwrap().weight = 0.0;
+        run(&mut tree, &mut h, 1);
+        for bone in [upper, lower] {
+            let turn = tree.get_as::<Bone2D>(bone).unwrap().transform.rotation;
+            assert!(turn.abs() < 1e-4, "{turn}");
+        }
+    }
+}
+
+#[test]
+fn a_spring_lags_behind_and_settles_on_the_pose() {
+    let mut tree = NodeTree::with_root(Node2D::default());
+    let root = tree.root().unwrap();
+    let mut tail = Bone2D::default();
+    tail.length = 40.0;
+    let tail = tree.insert(tail);
+    tree.attach(tail, root).unwrap();
+    let spring = tree.insert(Spring2D::default());
+    tree.attach(spring, tail).unwrap();
+    let mut h = Harness::new();
+    run(&mut tree, &mut h, 2);
+    let turn = |tree: &NodeTree| tree.get_as::<Bone2D>(tail).unwrap().transform.rotation;
+    assert_eq!(turn(&tree), 0.0);
+    // The joint jumps up: the tip stays behind, below.
+    tree.get_as_mut::<Bone2D>(tail).unwrap().transform.position = Vec2::new(0.0, -20.0);
+    run(&mut tree, &mut h, 1);
+    assert!(turn(&tree) > 0.1, "{}", turn(&tree));
+    run(&mut tree, &mut h, 300);
+    assert!(turn(&tree).abs() < 0.01, "{}", turn(&tree));
+    // A new pose is where it goes.
+    tree.get_as_mut::<Bone2D>(tail).unwrap().transform.rotation = 1.0;
+    run(&mut tree, &mut h, 300);
+    assert!((turn(&tree) - 1.0).abs() < 0.01, "{}", turn(&tree));
+}
+
+#[test]
+fn a_skeleton_puts_its_skin_on_and_takes_it_off() {
+    let dir = std::env::temp_dir().join(format!("ember-skins-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(
+        dir.join("hero.eskin"),
+        r#"(format: 1, skins: { "red": { "Art": { "color": Color(1.0, 0.0, 0.0, 1.0) } } })"#,
+    )
+    .unwrap();
+    let assets = ember_assets::AssetServer::new(&dir).unwrap();
+    let mut skeleton = Skeleton2D::default();
+    skeleton.skins = "hero.eskin".into();
+    skeleton.skin = "red".into();
+    let mut tree = NodeTree::with_root(skeleton);
+    let root = tree.root().unwrap();
+    let art = tree.insert(Shape2D::default().named("Art"));
+    tree.attach(art, root).unwrap();
+    let mut h = Harness::new();
+    let mut step = |tree: &mut NodeTree| {
+        let mut servers = h.servers();
+        servers.assets = Some(&assets);
+        tree.process(&mut servers, 0.016);
+    };
+    let colour = |tree: &NodeTree| tree.get_as::<Shape2D>(art).unwrap().color;
+    let own = colour(&tree);
+    step(&mut tree);
+    step(&mut tree);
+    assert_eq!(colour(&tree), Color::new(1.0, 0.0, 0.0, 1.0));
+    tree.get_as_mut::<Skeleton2D>(root).unwrap().skin.clear();
+    step(&mut tree);
+    assert_eq!(colour(&tree), own);
 }

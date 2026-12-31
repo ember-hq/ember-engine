@@ -671,7 +671,9 @@ impl Icon {
             "Bone2D" => Icon::Path2D,
             "Grains2D" => Icon::Particles2D,
             "Matter2D" => Icon::NoiseLayer,
+            "Reach2D" => Icon::Node2D,
             "Skeleton2D" => Icon::Node2D,
+            "Spring2D" => Icon::Path2D,
             _ => return None,
         })
     }

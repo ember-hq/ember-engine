@@ -88,6 +88,11 @@ pub trait SceneEditor {
     fn rest_pose(&mut self, _node: &str, _keep: bool) -> Result<usize, String> {
         Err("no bones here".into())
     }
+    /// Write the pictures of the skeleton `node` as the skin `name`.
+    /// How many parts.
+    fn save_skin(&mut self, _node: &str, _name: &str) -> Result<usize, String> {
+        Err("no skins here".into())
+    }
     /// An operation on a `.eanim` file, for `editor.animation` and the
     /// functions that change one.
     fn animation(
@@ -201,6 +206,11 @@ pub const ENTRIES: &[(&str, &str, &str)] = &[
         "reset_pose",
         "editor.reset_pose(node) -> count",
         "Puts the bones of `node` and under it back in their rest pose.",
+    ),
+    (
+        "save_skin",
+        "editor.save_skin(node, name) -> count",
+        "Writes the pictures the parts of a `Skeleton2D` show now into its `.eskin` file as the skin `name`.",
     ),
     (
         "group",
@@ -529,6 +539,12 @@ pub(crate) fn api<'scope, 'env, 'a: 'env, 'b: 'env>(
             })?,
         )?;
     }
+    t.set(
+        "save_skin",
+        scope.create_function(move |lua, (node, name): (String, String)| {
+            step(lua, ed, |e| e.save_skin(&node, &name))
+        })?,
+    )?;
     t.set(
         "rename",
         scope.create_function(move |lua, (node, name): (String, String)| {

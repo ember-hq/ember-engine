@@ -120,6 +120,16 @@ pub fn class_info(class: &str) -> ClassInfo {
             "The root of a character built on bones. Its parts are drawn together, ordered among themselves by their z.",
             None,
         ),
+        "Reach2D" => (
+            "Two bones reaching for a point",
+            "Makes a bone and its parent reach for a point: a foot for the ground, a hand for a handle.",
+            None,
+        ),
+        "Spring2D" => (
+            "A bone that swings",
+            "Put it under a bone to make that bone lag behind and settle: a tail, ears, hair.",
+            None,
+        ),
         "Bone2D" => (
             "A bone that carries pictures",
             "A bone, from its joint to its tip. Put pictures and hitboxes under it, and turn it to pose them.",

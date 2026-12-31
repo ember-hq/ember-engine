@@ -66,9 +66,11 @@ mod path;
 pub mod physics;
 mod plain;
 mod procgen;
+mod reach;
 pub mod rigid;
 mod screen;
 mod shape;
+mod skin;
 mod sky;
 mod snowfall;
 mod sprite;
@@ -104,9 +106,11 @@ pub use procgen::{
     ScatterMarker, ScatterSetup, WorldSeedNode, preview_procgen, preview_procgen_of, scatter_setup,
     world_seed,
 };
+pub use reach::{Reach2D, Spring2D};
 pub use rigid::{HingeJoint2D, JointBroken, RigidBody2D, WeldJoint2D};
 pub use screen::ScreenEffect;
 pub use shape::{Shape2D, ShapeKind};
+pub use skin::{Skin, SkinFile};
 pub use sky::{MAX_STARS, Sky2D, SkyLook};
 pub use snowfall::{MAX_FLAKES_PER_LAYER, MAX_SNOW_LAYERS, SnowLayer, Snowfall2D};
 pub use sprite::Sprite;

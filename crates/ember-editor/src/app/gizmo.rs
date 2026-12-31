@@ -42,7 +42,7 @@ use ember_core::math::Rect;
 use ember_core::{Color, CursorIcon, Variant};
 use ember_scene::{
     Bone2D, Camera2D, CollisionShape2D, CollisionShapeKind, DrawContext, Light2D, NodeId,
-    Occluder2D, Path2D, Shape2D, ShapeKind,
+    Occluder2D, Path2D, Reach2D, Shape2D, ShapeKind,
 };
 use ember_servers::{Camera2d, FontId, RenderingServer};
 use glam::{Affine2, Vec2};
@@ -396,6 +396,28 @@ pub fn bone_segment(doc: &Document, id: NodeId, camera: &Camera2d) -> Option<(Ve
     Some((screen(Vec2::ZERO), screen(bone.tip())))
 }
 
+/// Where a `Reach2D` reaches, on screen; `None` for another node.
+fn reach_point(doc: &Document, id: NodeId, camera: &Camera2d) -> Option<Vec2> {
+    let tree = doc.tree();
+    let reach = tree.get_as::<Reach2D>(id)?;
+    let target = match reach.target.is_empty() {
+        true => id,
+        false => tree.find(id, &reach.target)?,
+    };
+    Some(camera.world_to_screen(tree.global_position(target)))
+}
+
+/// The `Reach2D` whose own place is under `at`.
+pub fn reach_at(doc: &Document, camera: &Camera2d, at: Vec2) -> Option<NodeId> {
+    doc.node_ids().iter().copied().find(|&id| {
+        doc.tree()
+            .get_as::<Reach2D>(id)
+            .is_some_and(|r| r.target.is_empty())
+            && reach_point(doc, id, camera).is_some_and(|p| p.distance(at) <= GRAB)
+            && shows(doc, id)
+    })
+}
+
 /// Whether the node and all above it show.
 fn shows(doc: &Document, id: NodeId) -> bool {
     let tree = doc.tree();
@@ -418,6 +440,29 @@ pub fn bone_at(doc: &Document, camera: &Camera2d, at: Vec2) -> Option<NodeId> {
         }
     }
     best.map(|(_, id)| id)
+}
+
+/// Every reach, as a cross in a ring where it reaches.
+fn draw_reaches(r: &mut dyn RenderingServer, doc: &Document, view: &View, camera: &Camera2d) {
+    let p = style::palette();
+    for &id in doc.node_ids().iter() {
+        let Some(at) = reach_point(doc, id, camera) else {
+            continue;
+        };
+        if !shows(doc, id) {
+            continue;
+        }
+        let selected = view.selection.contains(&id);
+        let base = match selected {
+            true => p.accent,
+            false => p.accent_alpha(0.55),
+        };
+        let colour = lit(base, view.hover == Some(Hover::Node(id)));
+        r.draw_circle_outline(at, 6.0, 1.5, colour);
+        for arm in [Vec2::X, Vec2::Y] {
+            r.draw_line(at - arm * 10.0, at + arm * 10.0, 1.5, colour);
+        }
+    }
 }
 
 /// Every bone, as a long diamond from its joint to its tip.
@@ -1197,6 +1242,7 @@ pub fn draw(
     let group = ids.len() > 1;
     let r = ctx.render();
     draw_bones(r, doc, view, &camera);
+    draw_reaches(r, doc, view, &camera);
     if let Some(&id) = ids.first()
         && !group
     {

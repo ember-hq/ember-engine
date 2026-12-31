@@ -97,6 +97,7 @@ fn menus() -> Vec<(&'static str, Vec<Entry>)> {
                 Separator,
                 Item("Set Rest Pose", String::new(), C::SetRestPose),
                 Item("Reset to Rest Pose", String::new(), C::ResetPose),
+                Item("Save Skin", String::new(), C::SaveSkin),
                 Separator,
                 Item(
                     "Settings…",

@@ -1,6 +1,6 @@
 # ADR-156: bones
 
-Status: accepted 2026-12-31. Round 1 built.
+Status: accepted 2026-12-31. Rounds 1 and 2 built.
 
 ## Context
 

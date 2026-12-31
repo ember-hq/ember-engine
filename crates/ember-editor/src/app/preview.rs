@@ -163,7 +163,8 @@ pub fn pick_unless(
 ) -> Option<NodeId> {
     // Bones are drawn over the pictures, so they are picked first.
     let camera = preview_camera(viewport, layout);
-    if let Some(id) = super::gizmo::bone_at(doc, &camera, screen)
+    if let Some(id) = super::gizmo::reach_at(doc, &camera, screen)
+        .or_else(|| super::gizmo::bone_at(doc, &camera, screen))
         && !skip(id)
     {
         return Some(id);
