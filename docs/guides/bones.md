@@ -14,6 +14,9 @@ Hero (Skeleton2D)
     └ Hurtbox (Area2D)
 ```
 
+To see it done, pick **Bones and Meshes** under *Watch a demo* on the
+editor's start screen.
+
 ## The nodes
 
 A bone runs from its own place along its x axis for `length` pixels.

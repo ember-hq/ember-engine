@@ -9,6 +9,11 @@ the starter kit.
 
 ### Added
 
+- **Bones demo.** A third built-in demo, *Bones and Meshes*, on a puppet
+  added to the sample game.
+- **Fixes.** Cmd+S saves the scene while the Timeline has the keys, and the
+  Scene tree follows after **Make Mesh** (its row kept the old sprite). A double click opens a file low in the
+  Project list: the details card waits for it.
 - **Spine import.** `ember-editor import-spine <game> <skeleton.json>` and
   `editor.import_spine` turn a JSON export into a skeleton, meshes,
   animations and skins.

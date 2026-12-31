@@ -38,9 +38,10 @@ impl EditorApp {
             return;
         };
         self.mesh_paint = None;
-        self.inspector_stale = true;
         match self.doc.make_mesh(id, 0.0) {
             Ok((mesh, corners)) => {
+                // A sprite became another node: the tree's rows too.
+                self.changed();
                 self.select(Some(mesh));
                 self.status = format!("Mesh made ({corners} corners)");
             }

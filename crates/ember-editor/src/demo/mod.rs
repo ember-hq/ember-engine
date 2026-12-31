@@ -74,6 +74,13 @@ pub const BUILT_IN: &[BuiltIn] = &[
         sample_game: false,
         length: "8 min",
     },
+    BuiltIn {
+        id: "bones",
+        title: "Demo: Bones and Meshes",
+        script: include_str!("../../../../demos/bones.luau"),
+        sample_game: true,
+        length: "1 min",
+    },
 ];
 
 macro_rules! sample {
@@ -87,10 +94,16 @@ macro_rules! sample {
 pub const SAMPLE_GAME: &[(&str, &[u8])] = sample![
     "actions.ron",
     "art/flame.png",
+    "art/puppet_arm.png",
+    "art/puppet_head.png",
+    "art/puppet_leg.png",
+    "art/puppet_torso.png",
     "art/spark.png",
     "art/tiles.png",
     "game.eproject",
     "scenes/main.escene",
+    "scenes/puppet.eanim",
+    "scenes/puppet.escene",
     "scripts/coin.luau",
     "scripts/flame.luau",
     "sprites/spark.esprites",

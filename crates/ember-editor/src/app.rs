@@ -6365,7 +6365,8 @@ impl Node for EditorApp {
                     self.pending.push(Request::Command(command));
                 }
             }
-            (false, false, false)
+            // Only undo and redo are the timeline's: saving is the scene's.
+            (save, false, false)
         } else if scripting {
             let code = panel_of::<ScriptPanel>(tree, panels.script).map(|v| (v.editor, v.find));
             if let Some((editor, find)) = code {

@@ -48,6 +48,10 @@ const COVERED: &[(&str, &str)] = &[
         "crates/ember-editor/tests/it/lossless.rs",
     ),
     (
+        "crates/ember-player/demo/scenes/puppet.escene",
+        "crates/ember-editor/tests/it/lossless.rs",
+    ),
+    (
         "crates/ember-player/hourglass/scenes/crate.escene",
         "crates/ember-editor/tests/it/lossless.rs",
     ),
@@ -204,6 +208,31 @@ fn the_lit_check_game_saves_unchanged() {
         std::fs::copy(game.join(rel), dir.join(rel)).unwrap();
     }
     let path = dir.join("scenes/main.escene");
+    let text = std::fs::read_to_string(&path).unwrap();
+    let mut doc = Document::open(&path, ember_scene::builtin_classes()).unwrap();
+    doc.save().unwrap();
+    let saved = std::fs::read_to_string(&path).unwrap();
+    std::fs::remove_dir_all(&dir).unwrap();
+    assert_eq!(saved, text);
+}
+
+/// The bones demo's puppet, on the same game.
+#[test]
+fn the_player_demo_puppet_saves_unchanged() {
+    let game = repo().join("crates/ember-player/demo");
+    let dir = std::env::temp_dir().join(format!("ember-puppet-{}", std::process::id()));
+    for rel in [
+        "scenes/puppet.escene",
+        "scenes/puppet.eanim",
+        "art/puppet_arm.png",
+        "art/puppet_head.png",
+        "art/puppet_leg.png",
+        "art/puppet_torso.png",
+    ] {
+        std::fs::create_dir_all(dir.join(rel).parent().unwrap()).unwrap();
+        std::fs::copy(game.join(rel), dir.join(rel)).unwrap();
+    }
+    let path = dir.join("scenes/puppet.escene");
     let text = std::fs::read_to_string(&path).unwrap();
     let mut doc = Document::open(&path, ember_scene::builtin_classes()).unwrap();
     doc.save().unwrap();

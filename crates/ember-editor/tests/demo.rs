@@ -85,6 +85,64 @@ fn the_first_scene_demo_plays_to_its_end_and_saves_its_sprite() {
 }
 
 #[test]
+fn the_bones_demo_plays_to_its_end_and_leaves_the_puppet_at_rest() {
+    let game = game();
+    let source = std::fs::read_to_string(engine().join("demos/bones.luau")).unwrap();
+    let d = play(&game, &source);
+    assert_eq!(*d.player.status(), Status::Finished);
+    let saved = std::fs::read_to_string(game.join("scenes/puppet.escene")).unwrap();
+    // The arm is a mesh now, the reach is off and the chest is at rest
+    // after being turned (with the timeline open, Save still saves).
+    assert!(saved.contains("class: \"Mesh2D\""), "{saved}");
+    assert!(saved.contains("\"weight\": Float(0.0)"), "{saved}");
+    assert!(saved.contains("\"rotation\": Float(-1.5708)"), "{saved}");
+    assert!(game.join("puppet_arm.emesh").is_file());
+}
+
+/// The sprite is swapped for another node: the Scene tree's rows follow.
+#[test]
+fn the_tree_selects_the_mesh_after_make_mesh() {
+    let d = play(
+        &game(),
+        r#"
+        demo.click({ tab = "Project" })
+        demo.double_click({ text = "puppet.escene", within = "left dock" })
+        demo.click({ tab = "Scene", within = "left dock" })
+        demo.click({ text = "Arm", within = "left dock" })
+        demo.click({ text = "Edit", within = "top bar" })
+        demo.click({ text = "Make Mesh" })
+        demo.click({ text = "Chest", within = "left dock" })
+        demo.click({ text = "Arm", within = "left dock" })
+        demo.wait_for({ text = "Mesh2D", within = "status bar" }, 1)
+        "#,
+    );
+    assert_eq!(*d.player.status(), Status::Finished);
+}
+
+/// The details card opens under the list: not over a row between the two
+/// presses of a double click.
+#[test]
+fn a_double_click_opens_a_file_low_in_the_project_list() {
+    let game = game();
+    for name in ["a", "b", "c"] {
+        std::fs::copy(
+            game.join("art/flame.png"),
+            game.join(format!("art/{name}.png")),
+        )
+        .unwrap();
+    }
+    let d = play(
+        &game,
+        r#"
+        demo.click({ tab = "Project" })
+        demo.double_click({ text = "flame.luau", within = "left dock" })
+        demo.wait_for({ text = "Reload" }, 2)
+        "#,
+    );
+    assert_eq!(*d.player.status(), Status::Finished);
+}
+
+#[test]
 fn the_built_in_demos_are_the_files() {
     for d in demo::BUILT_IN {
         let path = engine().join(format!("demos/{}.luau", d.id));
@@ -93,6 +151,7 @@ fn the_built_in_demos_are_the_files() {
     // The first plays on the sample game, the tour makes its own.
     assert!(demo::BUILT_IN[0].sample_game);
     assert!(!demo::BUILT_IN[1].sample_game);
+    assert!(demo::BUILT_IN[2].sample_game);
 }
 
 #[test]
