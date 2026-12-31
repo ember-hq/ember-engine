@@ -6966,6 +6966,7 @@ pub const BUILTIN_SIGNALS: &[(&str, &[&str])] = &[
     ("Timer", &["timeout"]),
     ("AnimatedSprite", &["animation_finished"]),
     ("Tween", &["tween_finished"]),
+    ("AnimationPlayer", &["animation_finished"]),
     ("PathFollow2D", &["path_ended"]),
     ("Particles2D", &["particles_finished"]),
     ("Area2D", &["body_entered", "body_exited"]),

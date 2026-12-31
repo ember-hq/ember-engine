@@ -228,7 +228,11 @@ fn sheet(sources: &[Source], scale: u32) -> Result<(u32, u32, Vec<u8>), String> 
 
 /// Node classes with no picture of their own: another node's, until the
 /// sheet and `Icon` may grow (0.7).
-const BORROWED: [(&str, &str); 2] = [("Grains2D", "Particles2D"), ("Matter2D", "NoiseLayer")];
+const BORROWED: [(&str, &str); 3] = [
+    ("AnimationPlayer", "Tween"),
+    ("Grains2D", "Particles2D"),
+    ("Matter2D", "NoiseLayer"),
+];
 
 /// One icon drawn into a `cell`-pixel square: its alpha. Errors when it
 /// is not a 20 × 20 drawing, not white, or touches the cell's edge (a

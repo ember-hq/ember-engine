@@ -9,6 +9,12 @@ the starter kit.
 
 ### Added
 
+- **`AnimationPlayer`: keyed animations on one clock.** An `.eanim` file
+  holds named animations: tracks that move any node's properties (shader
+  parameters too) with an ease or a curve of their own, call script methods
+  and play sounds, once, looping or back and forth. A scene sets `file` and
+  `autoplay`; scripts `play`, `pause`, `seek` and `stop` it and hear
+  `animation_finished`. See `docs/guides/animation.md`.
 - **Ask what is under a tree.** `Matter2D.top_y(x, from)` and
   `press_snow(x, width, from)` start at a height you give: snow that lies on a
   body is not taken for the ground below it.

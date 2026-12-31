@@ -292,6 +292,23 @@ fn write(node: &mut dyn Node, property: &str, value: &Variant) -> bool {
     }
 }
 
+/// [`write`], with `value` taken as the kind the property has now: a whole
+/// number is rounded to, and a material's parameter is checked.
+pub(super) fn write_like(node: &mut dyn Node, property: &str, value: &Variant) -> bool {
+    if let Some(name) = param_of_path(property) {
+        return check_param(node, name, value).is_ok() && write(node, property, value);
+    }
+    match (node.get_property(property), value) {
+        (Some(Variant::Int(_)), Variant::Float(f)) => {
+            write(node, property, &Variant::Int(f.round() as i64))
+        }
+        (Some(Variant::Float(_)), Variant::Int(i)) => {
+            write(node, property, &Variant::Float(*i as f64))
+        }
+        _ => write(node, property, value),
+    }
+}
+
 /// `value` suits the parameter `name` of `node`'s shader, when it is
 /// known, and that parameter can tween (a float, a `vec2`, a colour).
 fn check_param(node: &dyn Node, name: &str, value: &Variant) -> Result<(), String> {

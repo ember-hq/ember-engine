@@ -181,6 +181,7 @@ fn addable_classes_come_from_the_class_db() {
                     "Node",
                     "Timer",
                     "Tween",
+                    "AnimationPlayer",
                     "AudioPlayer",
                     "MusicPlayer",
                     "WorldSeed",

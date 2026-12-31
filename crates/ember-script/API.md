@@ -316,6 +316,13 @@ On a node of that class only. A script's own field or function of the same name 
 | Tween | `tween:play()` | Plays it from the start. A `from` left empty starts where the property is now. Its `property` may name a material's parameter: `tween.property = "material_params/progress"`. |
 | Tween | `tween:stop()` | Stops it where it is; no `tween_finished`. |
 | Tween | `tween:is_playing() → bool` | Whether it is moving (or about to). |
+| AnimationPlayer | `player:play(name?, {from?, speed?}?)` | Plays an animation of its file from the start; the one already playing goes on, a paused one goes on where it is. `from` is in seconds, `speed` is kept as its `speed`. An error for a name the file does not have. |
+| AnimationPlayer | `player:stop()` | Stops it and its sounds; values stay as they are. |
+| AnimationPlayer | `player:pause()` | Holds where it is; `play` goes on. |
+| AnimationPlayer | `player:seek(seconds)` | Goes to a time in the current animation and shows it, calling no method and starting no sound. |
+| AnimationPlayer | `player:is_playing() → bool` | Whether its clock is running. |
+| AnimationPlayer | `player:current() → string` | The animation playing or paused; `""` when stopped. |
+| AnimationPlayer | `player:time() → number` | Seconds into the current animation. |
 | AnimatedSprite | `sprite:play(clip?)` | Plays a clip: another one from its start, the one playing goes on undisturbed. An error for a clip it does not have. |
 | AnimatedSprite | `sprite:restart()` | Plays the clip again from its first frame. |
 | AnimatedSprite | `sprite:stop()` | Stops on the clip's first frame. |
@@ -426,6 +433,7 @@ Connect a script function to them by name: `self:connect("Start", "clicked", "on
 |---|---|---|
 | `timeout` | Timer | — |
 | `animation_finished` | AnimatedSprite | the clip's name |
+| `animation_finished` | AnimationPlayer | the animation's name |
 | `tween_finished` | Tween | — |
 | `path_ended` | PathFollow2D | — |
 | `particles_finished` | Particles2D | — |
@@ -545,6 +553,15 @@ What `h.name` reads and writes on each built-in class, with its kind, its defaul
 | `material_params` | table | `{}` | The values the scene gives the shader's parameters. The others keep the shader's defaults. |
 | `visible` | bool | `true` | Off hides the node and its children. They still run. |
 | `z` | number | `0` | Draw order: higher draws on top. It adds to the parent's z; nodes with the same z draw in tree order. |
+
+### AnimationPlayer
+
+| Property | Kind | Default | What it does |
+|---|---|---|---|
+| `file` | string | `""` | The animation file (.eanim) it plays from. |
+| `root` | string | `".."` | The node the paths of the tracks start from, as a path from the player (.. is its parent). |
+| `autoplay` | string | `""` | The animation it starts with. Empty: waits for play. |
+| `speed` | number | `1` | Multiplies time: 1 is the file's pace, 0 holds. |
 
 ### Area2D
 

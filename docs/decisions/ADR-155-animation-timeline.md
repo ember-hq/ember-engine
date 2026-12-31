@@ -69,9 +69,8 @@ animation as text and through calls. Neither is the second-class way.
   in the properties it keys.
 - A property that two players key takes the value of the later one in
   the tree. A missing node or property is skipped, said once.
-- The player writes in `process`, after the scripts of that pass, so a
-  script that sets a keyed property loses. `Tween` stays for one-off
-  moves.
+- The player writes when its turn comes in `process`, in tree order: what
+  runs after it wins. `Tween` stays for one-off moves.
 
 ### State machine
 

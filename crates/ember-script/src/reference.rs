@@ -966,6 +966,48 @@ pub const ENTRIES: &[Entry] = &[
         "Whether it is moving (or about to).",
     ),
     class(
+        "AnimationPlayer",
+        "play",
+        "player:play(name?, {from?, speed?}?)",
+        "Plays an animation of its file from the start; the one already playing goes on, a paused one goes on where it is. `from` is in seconds, `speed` is kept as its `speed`. An error for a name the file does not have.",
+    ),
+    class(
+        "AnimationPlayer",
+        "stop",
+        "player:stop()",
+        "Stops it and its sounds; values stay as they are.",
+    ),
+    class(
+        "AnimationPlayer",
+        "pause",
+        "player:pause()",
+        "Holds where it is; `play` goes on.",
+    ),
+    class(
+        "AnimationPlayer",
+        "seek",
+        "player:seek(seconds)",
+        "Goes to a time in the current animation and shows it, calling no method and starting no sound.",
+    ),
+    class(
+        "AnimationPlayer",
+        "is_playing",
+        "player:is_playing() → bool",
+        "Whether its clock is running.",
+    ),
+    class(
+        "AnimationPlayer",
+        "current",
+        "player:current() → string",
+        "The animation playing or paused; `\"\"` when stopped.",
+    ),
+    class(
+        "AnimationPlayer",
+        "time",
+        "player:time() → number",
+        "Seconds into the current animation.",
+    ),
+    class(
         "AnimatedSprite",
         "play",
         "sprite:play(clip?)",
@@ -1575,6 +1617,11 @@ pub const ENTRIES: &[Entry] = &[
 pub const SIGNALS: &[(&str, &str, &str)] = &[
     ("timeout", "Timer", "—"),
     ("animation_finished", "AnimatedSprite", "the clip's name"),
+    (
+        "animation_finished",
+        "AnimationPlayer",
+        "the animation's name",
+    ),
     ("tween_finished", "Tween", "—"),
     ("path_ended", "PathFollow2D", "—"),
     ("particles_finished", "Particles2D", "—"),

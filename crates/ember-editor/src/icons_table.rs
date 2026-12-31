@@ -667,6 +667,7 @@ impl Icon {
             "Path2D" => Icon::Path2D,
             "PathFollow2D" => Icon::PathFollow2D,
             "Tween" => Icon::Tween,
+            "AnimationPlayer" => Icon::Tween,
             "Grains2D" => Icon::Particles2D,
             "Matter2D" => Icon::NoiseLayer,
             _ => return None,

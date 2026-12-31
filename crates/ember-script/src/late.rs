@@ -10,10 +10,10 @@ use crate::host::Shared;
 use crate::node::{NodeHandle, located, node_arg};
 use ember_core::Variant;
 use ember_scene::{
-    AnimatedSprite, AudioPlayer, Camera2D, CarvableSprite, ChunkedTileMap, Decals2D, FrameTarget,
-    Grains2D, HingeJoint2D, Matter2D, MusicPlayer, Node, NoiseLayer, PackedScene, Particles2D,
-    RigidBody2D, Scatter2D, Sky2D, SurfaceLayer2D, TileMap, Timer, Tween, WeldJoint2D,
-    WorldSeedNode,
+    AnimatedSprite, AnimationPlayer, AudioPlayer, Camera2D, CarvableSprite, ChunkedTileMap,
+    Decals2D, FrameTarget, Grains2D, HingeJoint2D, Matter2D, MusicPlayer, Node, NoiseLayer,
+    PackedScene, Particles2D, RigidBody2D, Scatter2D, Sky2D, SurfaceLayer2D, TileMap, Timer, Tween,
+    WeldJoint2D, WorldSeedNode,
 };
 use glam::Vec2;
 use mlua::{AnyUserData, IntoLua, Lua, Table, Value, Vector};
@@ -47,6 +47,18 @@ const DRAWN: &[&str] = &["material_param", "set_material_param"];
 const BY_CLASS: &[(&str, &[&str])] = &[
     ("Timer", &["start", "stop", "time_left"]),
     ("Tween", &["play", "stop", "is_playing"]),
+    (
+        "AnimationPlayer",
+        &[
+            "play",
+            "stop",
+            "pause",
+            "seek",
+            "is_playing",
+            "current",
+            "time",
+        ],
+    ),
     (
         "AnimatedSprite",
         &[
@@ -188,6 +200,7 @@ fn class_of(node: &dyn Node) -> Option<&'static str> {
     Some(match () {
         _ if n.is::<Timer>() => "Timer",
         _ if n.is::<Tween>() => "Tween",
+        _ if n.is::<AnimationPlayer>() => "AnimationPlayer",
         _ if n.is::<AnimatedSprite>() => "AnimatedSprite",
         _ if n.is::<Particles2D>() => "Particles2D",
         _ if n.is::<AudioPlayer>() => "AudioPlayer",
@@ -279,34 +292,54 @@ pub(crate) fn table(shared: &Rc<Shared>) -> mlua::Result<Table> {
     )?;
     t.raw_set(
         "play",
-        lua.create_function(|lua, (ud, clip): (AnyUserData, Option<String>)| {
-            let known = on(lua, &ud, "play", |n| {
-                if let Some(s) = cast::<AnimatedSprite>(n) {
-                    let clip = clip.clone().unwrap_or_else(|| s.clip().to_string());
-                    if clip.is_empty() {
-                        s.restart();
-                        return Some(true);
+        lua.create_function(
+            |lua, (ud, clip, opts): (AnyUserData, Option<String>, Option<Table>)| {
+                let (from, speed) = match &opts {
+                    Some(t) => (
+                        t.get::<Option<f32>>("from")?,
+                        t.get::<Option<f32>>("speed")?,
+                    ),
+                    None => (None, None),
+                };
+                let known = on(lua, &ud, "play", |n| {
+                    if let Some(s) = cast::<AnimatedSprite>(n) {
+                        let clip = clip.clone().unwrap_or_else(|| s.clip().to_string());
+                        if clip.is_empty() {
+                            s.restart();
+                            return Some(true);
+                        }
+                        return Some(s.play(&clip));
                     }
-                    return Some(s.play(&clip));
-                }
-                if let Some(x) = cast::<Tween>(n) {
-                    x.play();
-                } else if let Some(x) = cast::<AudioPlayer>(n) {
-                    x.play();
+                    if let Some(x) = cast::<AnimationPlayer>(n) {
+                        let name = clip.clone().unwrap_or_else(|| x.current().to_string());
+                        if name.is_empty() || !x.play(&name) {
+                            return Some(false);
+                        }
+                        if let Some(speed) = speed {
+                            x.speed = speed;
+                        }
+                        if let Some(from) = from {
+                            x.seek(from);
+                        }
+                    } else if let Some(x) = cast::<Tween>(n) {
+                        x.play();
+                    } else if let Some(x) = cast::<AudioPlayer>(n) {
+                        x.play();
+                    } else {
+                        cast::<MusicPlayer>(n)?.play();
+                    }
+                    Some(true)
+                })?;
+                if known {
+                    Ok(())
                 } else {
-                    cast::<MusicPlayer>(n)?.play();
+                    Err(located(
+                        lua,
+                        format!("`play`: no clip {:?}", clip.unwrap_or_default()),
+                    ))
                 }
-                Some(true)
-            })?;
-            if known {
-                Ok(())
-            } else {
-                Err(located(
-                    lua,
-                    format!("`play`: no clip {:?}", clip.unwrap_or_default()),
-                ))
-            }
-        })?,
+            },
+        )?,
     )?;
     t.raw_set(
         "stop",
@@ -315,6 +348,8 @@ pub(crate) fn table(shared: &Rc<Shared>) -> mlua::Result<Table> {
                 if let Some(x) = cast::<Timer>(n) {
                     x.stop();
                 } else if let Some(x) = cast::<Tween>(n) {
+                    x.stop();
+                } else if let Some(x) = cast::<AnimationPlayer>(n) {
                     x.stop();
                 } else if let Some(x) = cast::<AnimatedSprite>(n) {
                     x.stop();
@@ -356,6 +391,9 @@ pub(crate) fn table(shared: &Rc<Shared>) -> mlua::Result<Table> {
         "is_playing",
         lua.create_function(|lua, ud: AnyUserData| {
             on(lua, &ud, "is_playing", |n| {
+                if let Some(x) = cast::<AnimationPlayer>(n) {
+                    return Some(x.is_playing());
+                }
                 if let Some(x) = cast::<Tween>(n) {
                     return Some(x.is_running());
                 }
@@ -363,6 +401,38 @@ pub(crate) fn table(shared: &Rc<Shared>) -> mlua::Result<Table> {
                     return Some(x.is_playing());
                 }
                 cast::<MusicPlayer>(n).map(|x| x.is_playing())
+            })
+        })?,
+    )?;
+    t.raw_set(
+        "pause",
+        lua.create_function(|lua, ud: AnyUserData| {
+            on(lua, &ud, "pause", |n| {
+                cast::<AnimationPlayer>(n).map(|x| x.pause())
+            })
+        })?,
+    )?;
+    t.raw_set(
+        "seek",
+        lua.create_function(|lua, (ud, seconds): (AnyUserData, f32)| {
+            on(lua, &ud, "seek", |n| {
+                cast::<AnimationPlayer>(n).map(|x| x.seek(seconds))
+            })
+        })?,
+    )?;
+    t.raw_set(
+        "current",
+        lua.create_function(|lua, ud: AnyUserData| {
+            on(lua, &ud, "current", |n| {
+                cast::<AnimationPlayer>(n).map(|x| x.current().to_string())
+            })
+        })?,
+    )?;
+    t.raw_set(
+        "time",
+        lua.create_function(|lua, ud: AnyUserData| {
+            on(lua, &ud, "time", |n| {
+                cast::<AnimationPlayer>(n).map(|x| x.time())
             })
         })?,
     )?;
