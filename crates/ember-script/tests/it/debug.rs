@@ -87,8 +87,7 @@ fn run(
     tree.flush(&mut servers);
     tree.process(&mut servers, 0.1);
     assert!(tree.take_script_errors().is_empty());
-    let seen = seen.borrow().clone();
-    seen
+    seen.take()
 }
 
 #[test]
