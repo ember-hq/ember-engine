@@ -374,6 +374,8 @@ pub fn dock_frame(tree: &mut NodeTree, ui_root: NodeId, shown: BottomTab) -> Doc
         tree,
         body,
         VBox::new()
+            // What a tab hides takes no room.
+            .collapsing_hidden()
             .with_spacing(space::ROW_GAP)
             .with_anchors(Anchors::FULL_RECT),
     );

@@ -352,6 +352,15 @@ pub fn launch(classes: ClassDB) {
                     crate::app::DockPlace::Bottom(tab),
                 ));
             }
+            // Dev aid, with `EMBER_SCREENSHOT`: the Timeline tab on its
+            // state machines.
+            if std::env::var("EMBER_EDITOR_BOTTOM").is_ok_and(|n| n == "states") {
+                use crate::app::{BottomTab, DockPlace, EditorCommand as C};
+                app.request(C::OpenDock(DockPlace::Bottom(BottomTab::Timeline)));
+                app.request(C::Timeline(crate::app::TimelineCommand::Graph(
+                    crate::app::GraphCommand::Toggle,
+                )));
+            }
             // Dev aid, with `EMBER_SCREENSHOT`: these console lines (one a
             // line of the variable) are run at start, as typed in the
             // Console tab, for a picture of its transcript.

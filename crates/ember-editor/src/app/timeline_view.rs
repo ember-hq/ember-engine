@@ -9,6 +9,7 @@
 //! ```
 
 use super::atlas::editor_control;
+use super::machine_view::{Graph, GraphAsked, GraphCommand, GraphShow, Picked};
 use super::shell_view::{StripTabs, dock_frame, head_button, head_icons};
 use super::{BottomTab, EditorCommand, EditorLayout, node_mut, pin_panel, set_visible, style};
 use crate::icons::{Icon, IconSheet};
@@ -46,6 +47,8 @@ pub enum TimelineCommand {
     Undo,
     Redo,
     Record,
+    /// The state machine view.
+    Graph(GraphCommand),
 }
 
 /// One lane.
@@ -72,6 +75,8 @@ pub struct TimelineShow {
     /// Said in the empty lanes: why there is nothing to show.
     pub empty: String,
     pub note: String,
+    /// The state view, when the tab shows it instead of the lanes.
+    pub graph: Option<GraphShow>,
 }
 
 /// The lanes asked for something.
@@ -412,6 +417,24 @@ impl Control for Lanes {
 
 ember_ui::control_node!(Lanes);
 
+/// The state view's row.
+#[derive(Clone, Copy, Debug)]
+pub struct StateControls {
+    pub previous: NodeId,
+    pub machine: NodeId,
+    pub next: NodeId,
+    pub new_name: NodeId,
+    pub animation_before: NodeId,
+    pub animation: NodeId,
+    pub animation_after: NodeId,
+    pub speed: NodeId,
+    pub start: NodeId,
+    pub blend: NodeId,
+    pub at_end: NodeId,
+    pub when: NodeId,
+    pub delete: NodeId,
+}
+
 /// The Timeline tab's controls.
 #[derive(Clone, Debug)]
 pub struct TimelinePanel {
@@ -435,6 +458,10 @@ pub struct TimelinePanel {
     pub ease_after: NodeId,
     pub event: NodeId,
     pub lanes: NodeId,
+    /// Keys or states.
+    pub mode: NodeId,
+    pub graph: NodeId,
+    pub states: StateControls,
     shown: Option<TimelineShow>,
     sheet: Option<IconSheet>,
 }
@@ -497,6 +524,7 @@ impl TimelinePanel {
         let small = |tree: &mut NodeTree, text: &str, tip: &str| {
             add(tree, row, Button::new(text).flat().with_tooltip(tip))
         };
+        let mode = small(tree, "States", "The state machines, or the keys");
         let previous = small(tree, "‹", "The animation before");
         let animation = add(
             tree,
@@ -524,7 +552,46 @@ impl TimelinePanel {
         );
         let ease_after = small(tree, "›", "The ease after");
         let event = field(tree, "Method or sound", 130.0);
+        let states = {
+            let previous = small(tree, "‹", "The machine before");
+            let machine = add(
+                tree,
+                row,
+                Label::new("").with_min_size(Vec2::new(48.0, 0.0)),
+            );
+            let next = small(tree, "›", "The machine after");
+            let new_name = field(tree, "New machine", 96.0);
+            let animation_before = small(tree, "‹", "The animation before");
+            let animation = add(
+                tree,
+                row,
+                Label::new("").with_min_size(Vec2::new(48.0, 0.0)),
+            );
+            let animation_after = small(tree, "›", "The animation after");
+            let speed = field(tree, "Speed", 40.0);
+            let start = small(tree, "Start", "Begin in this state");
+            let blend = field(tree, "Blend", 40.0);
+            let at_end = small(tree, "At end", "Wait for the animation to end");
+            let when = field(tree, "speed > 10, jump", 150.0);
+            let delete = small(tree, "Delete", "Take it out (Delete)");
+            StateControls {
+                previous,
+                machine,
+                next,
+                new_name,
+                animation_before,
+                animation,
+                animation_after,
+                speed,
+                start,
+                blend,
+                at_end,
+                when,
+                delete,
+            }
+        };
         let lanes = add(tree, frame.column, Lanes::new().expanding());
+        let graph = add(tree, frame.column, Graph::new().expanding());
         let built = Self {
             name: "TimelinePanel".into(),
             panel: frame.panel,
@@ -546,6 +613,9 @@ impl TimelinePanel {
             ease_after,
             event,
             lanes,
+            mode,
+            graph,
+            states,
             shown: None,
             sheet: None,
         };
@@ -594,11 +664,27 @@ impl TimelinePanel {
         }
         let record = if show.recording { "● Rec" } else { "Rec" };
         super::set_button(tree, self.record, record);
-        let eased = show.ease != "No key";
+        let keys = show.graph.is_none();
+        let eased = keys && show.ease != "No key";
         for id in [self.ease_before, self.ease, self.ease_after] {
             set_visible(tree, id, eased);
         }
-        set_visible(tree, self.event, !eased);
+        set_visible(tree, self.event, keys && !eased);
+        for id in [
+            self.previous,
+            self.animation,
+            self.next,
+            self.new_name,
+            self.length,
+            self.repeat,
+            self.lanes,
+            self.record,
+            self.play,
+        ] {
+            set_visible(tree, id, keys);
+        }
+        super::set_button(tree, self.mode, if keys { "States" } else { "Keys" });
+        self.sync_states(tree, show.graph.as_ref());
         // Typed text stays until the value it stands for changes.
         let stale = self
             .shown
@@ -611,6 +697,70 @@ impl TimelinePanel {
             l.show = show.clone();
         }
         self.shown = Some(show.clone());
+    }
+
+    /// The state view and its row: what is there for what is selected.
+    fn sync_states(&self, tree: &mut NodeTree, graph: Option<&GraphShow>) {
+        let c = self.states;
+        let on = graph.is_some();
+        let picked = graph.and_then(|g| g.picked.as_ref());
+        let state = graph.zip(picked).and_then(|(g, p)| match p {
+            Picked::State(s) => g.states.iter().find(|b| b.name == *s),
+            Picked::Transition(_) => None,
+        });
+        let arrow = graph.zip(picked).and_then(|(g, p)| match p {
+            Picked::Transition(i) => g.arrows.get(*i),
+            Picked::State(_) => None,
+        });
+        set_visible(tree, self.graph, on);
+        for id in [c.previous, c.machine, c.next] {
+            set_visible(tree, id, on);
+        }
+        set_visible(tree, c.new_name, on && picked.is_none());
+        for id in [
+            c.animation_before,
+            c.animation,
+            c.animation_after,
+            c.speed,
+            c.start,
+        ] {
+            set_visible(tree, id, state.is_some());
+        }
+        for id in [c.blend, c.at_end, c.when] {
+            set_visible(tree, id, arrow.is_some());
+        }
+        set_visible(tree, c.delete, picked.is_some());
+        let Some(graph) = graph else { return };
+        super::set_label(tree, c.machine, graph.machine.as_str());
+        // Typed text stays until what it stands for changes.
+        let stale = self
+            .shown
+            .as_ref()
+            .and_then(|s| s.graph.as_ref())
+            .is_none_or(|g| {
+                g.picked != graph.picked || g.states != graph.states || g.arrows != graph.arrows
+            });
+        if let Some(s) = state {
+            super::set_label(tree, c.animation, s.animation.as_str());
+            if stale && let Some(f) = node_mut::<TextInput>(tree, c.speed) {
+                f.set_text(format!("{}", s.speed));
+            }
+        }
+        if let Some(a) = arrow {
+            let waits = if a.at_end { "● At end" } else { "At end" };
+            super::set_button(tree, c.at_end, waits);
+            if stale {
+                if let Some(f) = node_mut::<TextInput>(tree, c.blend) {
+                    f.set_text(format!("{}", a.blend));
+                }
+                if let Some(f) = node_mut::<TextInput>(tree, c.when) {
+                    f.set_text(a.when.as_str());
+                }
+            }
+        }
+        if let Some(g) = node_mut::<Graph>(tree, self.graph) {
+            g.show = graph.clone();
+        }
     }
 
     fn on_click(&self, button: NodeId) -> Option<EditorCommand> {
@@ -631,6 +781,20 @@ impl TimelinePanel {
             (self.repeat, T::Repeat),
             (self.ease_before, T::Ease(-1)),
             (self.ease_after, T::Ease(1)),
+            (self.mode, T::Graph(GraphCommand::Toggle)),
+            (self.states.previous, T::Graph(GraphCommand::Step(-1))),
+            (self.states.next, T::Graph(GraphCommand::Step(1))),
+            (
+                self.states.animation_before,
+                T::Graph(GraphCommand::Animation(-1)),
+            ),
+            (
+                self.states.animation_after,
+                T::Graph(GraphCommand::Animation(1)),
+            ),
+            (self.states.start, T::Graph(GraphCommand::Start)),
+            (self.states.at_end, T::Graph(GraphCommand::AtEnd)),
+            (self.states.delete, T::Remove),
         ]
         .into_iter()
         .find(|(b, _)| *b == button)
@@ -668,15 +832,37 @@ impl ember_scene::Node for TimelinePanel {
                 TimelineCommand::Length(ev.text.clone())
             } else if ev.input == p.event {
                 TimelineCommand::AddEvent(ev.text.clone())
+            } else if ev.input == p.states.new_name {
+                TimelineCommand::Graph(GraphCommand::New(ev.text.clone()))
+            } else if ev.input == p.states.speed {
+                TimelineCommand::Graph(GraphCommand::Speed(ev.text.clone()))
+            } else if ev.input == p.states.blend {
+                TimelineCommand::Graph(GraphCommand::Blend(ev.text.clone()))
+            } else if ev.input == p.states.when {
+                TimelineCommand::Graph(GraphCommand::When(ev.text.clone()))
             } else {
                 return;
             };
-            if !matches!(command, TimelineCommand::Length(_))
-                && let Some(f) = node_mut::<TextInput>(ctx.tree(), ev.input)
+            // A new name is taken; a value stays to be seen.
+            if matches!(
+                command,
+                TimelineCommand::New(_)
+                    | TimelineCommand::AddEvent(_)
+                    | TimelineCommand::Graph(GraphCommand::New(_))
+            ) && let Some(f) = node_mut::<TextInput>(ctx.tree(), ev.input)
             {
                 f.set_text("");
             }
             send(ctx, EditorCommand::Timeline(command));
+        });
+        ctx.connect::<GraphAsked>(me, move |ctx, ev| {
+            let me = ctx.current_id();
+            let mine =
+                node_mut::<TimelinePanel>(ctx.tree(), me).is_some_and(|p| p.graph == ev.view);
+            if mine {
+                let command = TimelineCommand::Graph(ev.command.clone());
+                send(ctx, EditorCommand::Timeline(command));
+            }
         });
         ctx.connect::<LanesAsked>(me, move |ctx, ev| {
             let me = ctx.current_id();

@@ -2,6 +2,7 @@
 //! file at once ([`crate::animations`]); Undo keeps the file's texts, so a
 //! change written by a script or an AI tool can be taken back the same way.
 
+use super::machine_view::GraphCommand;
 use super::timeline_view::{Lane, TimelineCommand, TimelineShow};
 use super::{BottomTab, EditorApp};
 use crate::animations;
@@ -54,6 +55,11 @@ pub struct Timeline {
     mark: Option<usize>,
     /// The panel has the keys: Delete and Undo are its own.
     pub focused: bool,
+    /// The tab shows the state machines, not the keys.
+    pub states: bool,
+    /// The machine shown, and what is selected in it.
+    pub machine: String,
+    pub picked: Option<super::machine_view::Picked>,
     pub data: AnimationFile,
     /// The file's text as last read; `None` while there is no file.
     seen: Option<String>,
@@ -116,7 +122,11 @@ impl Timeline {
     }
 
     /// Change the file and write it.
-    fn change(&mut self, root: &Path, f: impl FnOnce(&mut AnimationFile) -> Result<(), String>) {
+    pub(super) fn change(
+        &mut self,
+        root: &Path,
+        f: impl FnOnce(&mut AnimationFile) -> Result<(), String>,
+    ) {
         self.look(root);
         let mut data = self.data.clone();
         data.format = ember_scene::animation::ANIMATION_FORMAT;
@@ -251,6 +261,7 @@ impl EditorApp {
                 player,
                 file,
                 focused: t.focused,
+                states: t.states,
                 ..Timeline::default()
             };
             t.look(&root);
@@ -475,6 +486,7 @@ impl EditorApp {
             _ => "Press Record and change a node, or add a method or a sound above",
         };
         TimelineShow {
+            graph: self.graph_show(),
             animation: t.animation.clone(),
             length: animation.map_or(0.0, |a| a.length),
             repeat: animation.map_or_else(|| "Once".into(), |a| format!("{:?}", a.repeat)),
@@ -503,7 +515,8 @@ impl EditorApp {
             return;
         };
         let t = &mut self.timeline;
-        if t.file.is_empty() {
+        // The other view opens with nothing to show in it too.
+        if t.file.is_empty() && command != C::Graph(GraphCommand::Toggle) {
             return;
         }
         let name = t.animation.clone();
@@ -600,6 +613,8 @@ impl EditorApp {
                 t.selected = Some((id, at));
                 t.time = at;
             }
+            C::Graph(command) => t.graph_command(&root, command),
+            C::Remove if t.states => t.remove_picked(&root),
             C::Remove => {
                 let Some((id, at)) = t.selected.take() else {
                     return;
@@ -678,7 +693,11 @@ impl EditorApp {
 }
 
 /// The path of `node` from `root`; `None` when it is not under it.
-fn path_from(tree: &ember_scene::NodeTree, root: NodeId, node: NodeId) -> Option<String> {
+pub(super) fn path_from(
+    tree: &ember_scene::NodeTree,
+    root: NodeId,
+    node: NodeId,
+) -> Option<String> {
     let mut names = Vec::new();
     let mut at = node;
     while at != root {

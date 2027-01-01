@@ -41,6 +41,9 @@ pub struct MachineState {
     /// Multiplies the player's speed while in this state.
     #[serde(default = "one")]
     pub speed: f32,
+    /// Where the editor's state view draws it; the game ignores it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub at: Option<(f32, f32)>,
 }
 
 /// A way from one state to another.

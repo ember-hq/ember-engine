@@ -53,6 +53,8 @@ pub mod image_view;
 pub mod inspector;
 pub mod layout;
 pub mod live_view;
+mod machine;
+pub mod machine_view;
 pub mod menu;
 pub mod outline;
 pub mod output;
@@ -97,6 +99,8 @@ pub use inspector::{
 };
 pub use layout::{EditorLayout, MENU_H, MIN_PREVIEW_H, MIN_PREVIEW_W, STATUS_H, TAB_H, TOP_H};
 pub use live_view::{KeepSummary, LiveAsk, LiveInspector};
+pub use machine::{read_conditions, write_conditions};
+pub use machine_view::{Graph, GraphCommand, GraphShow, Picked};
 pub use menu::{Menu, MenuBar, MenuState};
 pub use outline::{DockTab, Outline};
 pub use output::{OutputPanel, output_rect};
@@ -6724,6 +6728,7 @@ fn is_strip_command(c: &EditorCommand) -> bool {
             | C::PauseProfiler
             | C::PickProfilerFrame(_)
             | C::Sound(_)
+            | C::Timeline(TimelineCommand::Graph(_))
             | C::ToggleBridge
             | C::PlayDemo(_)
             | C::ToggleDock(_)
@@ -6855,6 +6860,10 @@ pub(crate) fn set_visible(tree: &mut NodeTree, id: NodeId, visible: bool) {
         any.downcast_mut::<VBox>().map(|c| c.base_mut())
     } else if any.is::<ScrollContainer>() {
         any.downcast_mut::<ScrollContainer>().map(|c| c.base_mut())
+    } else if any.is::<Lanes>() {
+        any.downcast_mut::<Lanes>().map(|c| c.base_mut())
+    } else if any.is::<Graph>() {
+        any.downcast_mut::<Graph>().map(|c| c.base_mut())
     } else if any.is::<Label>() {
         any.downcast_mut::<Label>().map(|c| c.base_mut())
     } else if any.is::<Button>() {
@@ -6959,6 +6968,7 @@ pub fn attach_editor(tree: &mut NodeTree, app: EditorApp) -> NodeId {
             .register::<console_view::ModeChip>()
             .register::<profiler_view::FrameGraph>()
             .register::<Lanes>()
+            .register::<Graph>()
             .register::<Strips>()
             .register::<profiler_view::ShareBar>()
             .register::<shell_view::DockHead>()

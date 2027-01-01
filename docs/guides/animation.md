@@ -176,6 +176,24 @@ end
   weight})` runs one on any layer, and `play` on that layer ends it.
 - Paused layers and a `speed` of 0 take no transitions.
 
+### Drawing it in the editor
+
+**States** in the Timeline tab shows the player's machines as boxes and
+arrows; **Keys** brings the lanes back.
+
+- Type a name in **New machine**, then double-click the empty view for each
+  new state. Drag a box to place it, the view to move around.
+- Drag from a box's dot to another box to link them. Drag from **any**'s dot
+  for a transition from every state.
+- Click a state to pick its animation and speed, or to begin in it. Click an
+  arrow to set its blend, **At end**, and its conditions, written as
+  `speed > 10, jump` (also `<`, `=`, `!=`).
+- Delete takes the selection away, Undo brings it back.
+- While the game plays, the state it is in is lit.
+
+Every change is written to the `.eanim` at once. A box's place is kept there
+as `at`, which the game ignores.
+
 ## The node
 
 | Property | |
