@@ -7251,6 +7251,7 @@ pub fn attach_editor(tree: &mut NodeTree, app: EditorApp) -> NodeId {
             .register::<atoms::Chip>()
             .register::<atoms::LevelMeter>()
             .register::<atoms::FileTab>()
+            .register::<prop_row::LayerBoxes>()
             .register::<flame::FlameMark>()
             .register::<TerminalView>()
             .register::<ConsoleInput>()
