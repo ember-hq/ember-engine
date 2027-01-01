@@ -207,6 +207,17 @@ impl RenderingServer for Canvas<'_> {
     fn begin_picture(&mut self, picture: Picture, width: u32, height: u32, clear: Color) -> bool {
         self.inner.begin_picture(picture, width, height, clear)
     }
+    fn begin_scaled_picture(
+        &mut self,
+        picture: Picture,
+        width: u32,
+        height: u32,
+        scale: u32,
+        clear: Color,
+    ) -> bool {
+        self.inner
+            .begin_scaled_picture(picture, width, height, scale, clear)
+    }
     fn end_picture(&mut self) {
         self.inner.end_picture();
     }

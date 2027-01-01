@@ -41,6 +41,7 @@ pub struct SceneLoop<R: RenderingServer, A: AudioServer> {
     /// Keys renamed by the letters they type (an app's shortcuts).
     key_layout: Option<ember_input::KeyLayout>,
     sharp_pixels: bool,
+    picture_scale: u32,
     backdrop: Option<String>,
     /// The backdrop, loaded in `init`.
     backdrop_texture: Option<Handle<Texture>>,
@@ -108,6 +109,7 @@ impl<R: RenderingServer, A: AudioServer> SceneLoop<R, A> {
             key_layout: None,
             canvas_scale: CanvasScale::Fit,
             sharp_pixels: false,
+            picture_scale: 1,
             backdrop: None,
             backdrop_texture: None,
             window: Vec2::new(viewport.w, viewport.h),
@@ -154,6 +156,7 @@ impl<R: RenderingServer, A: AudioServer> SceneLoop<R, A> {
             .with_canvas_scale(w.scale)
             .with_max_canvas(w.max_canvas.map(|(x, y)| (x as f32, y as f32)))
             .with_sharp_pixels(w.sharp_pixels)
+            .with_picture_scale(w.picture_scale)
             .with_backdrop(w.backdrop.as_deref())
     }
 
@@ -593,6 +596,13 @@ impl<R: RenderingServer, A: AudioServer> SceneLoop<R, A> {
         self
     }
 
+    /// With sharp pixels: the canvas's picture takes this many pixels to
+    /// a unit, each way.
+    pub fn with_picture_scale(mut self, scale: u32) -> Self {
+        self.picture_scale = scale.max(1);
+        self
+    }
+
     /// The picture behind the canvas, filling the window, loaded through
     /// the loop's `AssetServer`: what the bars show (v0.4 H2).
     pub fn with_backdrop(mut self, path: Option<&str>) -> Self {
@@ -802,7 +812,12 @@ impl<R: RenderingServer, A: AudioServer> MainLoop for SceneLoop<R, A> {
             self.rendering.set_clear_color(v.bars);
             self.draw_backdrop();
             let (w, h) = (size.x as u32, size.y as u32);
-            if self.sharp_pixels && self.rendering.begin_picture(Picture::Canvas, w, h, v.bars) {
+            let scale = self.picture_scale;
+            if self.sharp_pixels
+                && self
+                    .rendering
+                    .begin_scaled_picture(Picture::Canvas, w, h, scale, v.bars)
+            {
                 // A snapped camera with smooth scrolling: the world's
                 // picture is shown moved by the part of a pixel the snap
                 // took, and the screen space is drawn after it, still.

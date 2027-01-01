@@ -323,6 +323,20 @@ pub trait RenderingServer {
         false
     }
 
+    /// [`begin_picture`](Self::begin_picture) with `scale` pixels of the
+    /// picture to a unit, each way: `width` and `height` stay in units.
+    /// A backend that cannot draws one pixel to a unit.
+    fn begin_scaled_picture(
+        &mut self,
+        picture: Picture,
+        width: u32,
+        height: u32,
+        _scale: u32,
+        clear: Color,
+    ) -> bool {
+        self.begin_picture(picture, width, height, clear)
+    }
+
     /// Back to the screen, with the clip and camera from before.
     fn end_picture(&mut self) {}
 
