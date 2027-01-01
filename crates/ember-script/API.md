@@ -503,6 +503,7 @@ Only in an **editor script**, run by `ember-editor run <project> <script.luau>`,
 | `editor.animation(file) -> table` | The animations of a `.eanim` file, by name: `{ length, repeat, tracks }`, each track with its `node`, `property` and `keys`. |
 | `editor.set_animation(file, name, { length?, repeat? }?)` | Makes an animation, and its file, or changes its length or `repeat` (`"Once"`, `"Loop"`, `"PingPong"`). Written at once, like every change to a `.eanim` file. |
 | `editor.remove_animation(file, name)` | Takes an animation out of its file. |
+| `editor.rename_animation(file, name, to)` | Renames an animation; the states of the file's machines that play it follow. Scenes and scripts that name it are left as they are. |
 | `editor.machines(file) -> table` | The state machines of a `.eanim` file, by name: `{ start, states, transitions }`. |
 | `editor.set_machine(file, name, { start, states, transitions? })` | Makes or replaces a state machine. `states` maps a name to an animation, or to `{ animation, speed? }`. A transition is `{ from, to, blend?, at_end?, when? }`; `from` may be `"*"`, and `when` lists `{ param }` (a trigger) or `{ param, "is"|"not"|"above"|"below", value }`. |
 | `editor.remove_machine(file, name)` | Takes a state machine out of its file. |

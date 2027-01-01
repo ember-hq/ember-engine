@@ -275,6 +275,7 @@ fn the_tools_are_described_and_none_reaches_a_shell_or_a_file() {
             "measure_game",
             "undo",
             "redo",
+            "skeleton_change",
             "animation_read",
             "animation_change",
             "sound_read",
@@ -788,4 +789,49 @@ fn the_animation_tools_change_a_file_and_read_it_back() {
     let r = text(&tool(&mut e, &sessions, "animation_read", args));
     assert_eq!(r["m"]["states"]["a"]["animation"], "hop");
     assert_eq!(r["m"]["transitions"][0]["when"][0][0], "go");
+}
+
+#[test]
+fn a_character_is_rigged_with_the_skeleton_tool() {
+    let sessions = temp("rig-sessions");
+    let mut e = editor(&sessions);
+    bridge_on(&mut e);
+    let dir = app(&e).doc.path().unwrap().parent().unwrap().to_path_buf();
+    let file = std::fs::File::create(dir.join("strip.png")).unwrap();
+    let mut png = png::Encoder::new(file, 80, 16);
+    png.set_color(png::ColorType::Rgba);
+    png.set_depth(png::BitDepth::Eight);
+    png.write_header()
+        .unwrap()
+        .write_image_data(&[255; 80 * 16 * 4])
+        .unwrap();
+    let code = r#"
+        editor.add("Skeleton2D", { name = "Hero" })
+        editor.add("Bone2D", { parent = "Hero", name = "Arm" })
+        editor.add("Sprite", { parent = "Hero", name = "Art" })
+        editor.set("Hero/Art", "texture", "strip.png")
+    "#;
+    let r = text(&tool(
+        &mut e,
+        &sessions,
+        "run_luau",
+        json!({ "code": code }),
+    ));
+    assert_eq!(r["error"], Value::Null, "{r}");
+    for args in [
+        json!({ "op": "save_skin", "node": "Hero", "name": "plain \"one\"" }),
+        json!({ "op": "make_mesh", "node": "Hero/Art", "spacing": 8 }),
+        json!({ "op": "paint_weight", "node": "Hero/Art", "bone": "Arm",
+                "x": 10, "y": 8, "radius": 6, "amount": 1 }),
+    ] {
+        let r = text(&tool(&mut e, &sessions, "skeleton_change", args));
+        assert_eq!(r["error"], Value::Null, "{r}");
+    }
+    let r = tool(
+        &mut e,
+        &sessions,
+        "skeleton_change",
+        json!({ "op": "make_mesh" }),
+    );
+    assert_eq!(r["isError"], true, "{r}");
 }

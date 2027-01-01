@@ -239,13 +239,18 @@ impl EditorApp {
             "animation_change" => {
                 let op = args["op"].as_str().unwrap_or_default();
                 match op {
-                    "set" | "remove" | "set_key" | "remove_key" | "move_key" | "set_machine"
-                    | "remove_machine" => self.bridge_animation(args, op, who),
-                    _ => Err("`op` is set, remove, set_key, remove_key, move_key, \
+                    "set" | "remove" | "rename" | "set_key" | "remove_key" | "move_key"
+                    | "set_machine" | "remove_machine" => self.bridge_animation(args, op, who),
+                    _ => Err(
+                        "`op` is set, remove, rename, set_key, remove_key, move_key, \
                          set_machine or remove_machine"
-                        .into()),
+                            .into(),
+                    ),
                 }
             }
+            "skeleton_change" if self.play.is_some() => editing().map(|()| Value::Null),
+            "skeleton_change" => skeleton_luau(args)
+                .and_then(|code| self.bridge_luau(&json!({ "code": code }), who, ctx)),
             "sound_read" => self.bridge_sound(args, "read", who),
             "sound_change" => {
                 let op = args["op"].as_str().unwrap_or_default();
@@ -786,4 +791,45 @@ fn json_of(v: &Variant) -> Value {
         Variant::Map(m) => Value::Object(m.iter().map(|(k, v)| (k.clone(), json_of(v))).collect()),
         _ => Value::Null,
     }
+}
+
+/// `skeleton_change` as the editor script call it stands for.
+fn skeleton_luau(args: &Value) -> Result<String, String> {
+    // A quoted Rust string reads as the same string in Luau.
+    let text = |key: &str| {
+        args[key]
+            .as_str()
+            .map(|s| format!("{s:?}"))
+            .ok_or_else(|| format!("`{key}` is needed, a string"))
+    };
+    let number = |key: &str| {
+        args[key]
+            .as_f64()
+            .ok_or_else(|| format!("`{key}` is needed, a number"))
+    };
+    Ok(match args["op"].as_str().unwrap_or_default() {
+        "make_mesh" => match args["spacing"].as_f64() {
+            Some(s) => format!("return editor.make_mesh({}, {s})", text("node")?),
+            None => format!("return editor.make_mesh({})", text("node")?),
+        },
+        "paint_weight" => format!(
+            "return editor.paint_weight({}, {}, {}, {}, {}, {})",
+            text("node")?,
+            text("bone")?,
+            number("x")?,
+            number("y")?,
+            number("radius")?,
+            number("amount")?
+        ),
+        "save_skin" => format!(
+            "return editor.save_skin({}, {})",
+            text("node")?,
+            text("name")?
+        ),
+        "import_spine" => match args["folder"].as_str() {
+            Some(folder) => format!("return editor.import_spine({}, {folder:?})", text("json")?),
+            None => format!("return editor.import_spine({})", text("json")?),
+        },
+        _ => return Err("`op` is make_mesh, paint_weight, save_skin or import_spine".into()),
+    })
 }

@@ -462,6 +462,15 @@ pub struct TimelinePanel {
     pub mode: NodeId,
     pub graph: NodeId,
     pub states: StateControls,
+    /// The keys row shows the animation's name to change, and Delete.
+    editing: bool,
+    edit: NodeId,
+    rename: NodeId,
+    delete: NodeId,
+    state_name: NodeId,
+    earlier: NodeId,
+    place: NodeId,
+    later: NodeId,
     shown: Option<TimelineShow>,
     sheet: Option<IconSheet>,
 }
@@ -552,6 +561,13 @@ impl TimelinePanel {
         );
         let ease_after = small(tree, "›", "The ease after");
         let event = field(tree, "Method or sound", 130.0);
+        let edit = small(tree, "Edit", "Rename or delete this animation");
+        let rename = field(tree, "Name", 96.0);
+        let delete = small(tree, "Delete", "Take this animation out of the file");
+        let state_name = field(tree, "Name", 72.0);
+        let earlier = small(tree, "‹", "Looked at earlier");
+        let place = add(tree, row, Label::new(""));
+        let later = small(tree, "›", "Looked at later");
         let states = {
             let previous = small(tree, "‹", "The machine before");
             let machine = add(
@@ -572,7 +588,7 @@ impl TimelinePanel {
             let start = small(tree, "Start", "Begin in this state");
             let blend = field(tree, "Blend", 40.0);
             let at_end = small(tree, "At end", "Wait for the animation to end");
-            let when = field(tree, "speed > 10, jump", 150.0);
+            let when = field(tree, "speed > 10, jump", 130.0);
             let delete = small(tree, "Delete", "Take it out (Delete)");
             StateControls {
                 previous,
@@ -616,6 +632,14 @@ impl TimelinePanel {
             mode,
             graph,
             states,
+            editing: false,
+            edit,
+            rename,
+            delete,
+            state_name,
+            earlier,
+            place,
+            later,
             shown: None,
             sheet: None,
         };
@@ -640,6 +664,20 @@ impl TimelinePanel {
     }
 
     /// Show `show`, while the tab is up (`None` hides it).
+    /// The fields and buttons that rename, delete and reorder, by what
+    /// they do: for tests and editor demos.
+    pub fn control(&self, name: &str) -> Option<NodeId> {
+        Some(match name {
+            "edit" => self.edit,
+            "rename" => self.rename,
+            "delete" => self.delete,
+            "state_name" => self.state_name,
+            "earlier" => self.earlier,
+            "later" => self.later,
+            _ => return None,
+        })
+    }
+
     pub fn sync(&mut self, ctx: &mut NodeContext, show: Option<&TimelineShow>) {
         let tree = ctx.tree();
         set_visible(tree, self.panel, show.is_some());
@@ -685,6 +723,33 @@ impl TimelinePanel {
         }
         super::set_button(tree, self.mode, if keys { "States" } else { "Keys" });
         self.sync_states(tree, show.graph.as_ref());
+        // The animation's name and Delete, in place of what a new one takes.
+        let editing = keys && self.editing && !show.animation.is_empty();
+        set_visible(tree, self.edit, keys && !show.animation.is_empty());
+        super::set_button(tree, self.edit, if editing { "Done" } else { "Edit" });
+        for id in [self.rename, self.delete] {
+            set_visible(tree, id, editing);
+        }
+        if editing {
+            for id in [
+                self.new_name,
+                self.length,
+                self.repeat,
+                self.ease_before,
+                self.ease,
+                self.ease_after,
+                self.event,
+            ] {
+                set_visible(tree, id, false);
+            }
+            let stale = self
+                .shown
+                .as_ref()
+                .is_none_or(|s| s.animation != show.animation);
+            if stale && let Some(f) = node_mut::<TextInput>(tree, self.rename) {
+                f.set_text(show.animation.as_str());
+            }
+        }
         // Typed text stays until the value it stands for changes.
         let stale = self
             .shown
@@ -713,8 +778,17 @@ impl TimelinePanel {
             Picked::State(_) => None,
         });
         set_visible(tree, self.graph, on);
+        // Room for what is selected: one machine at a time is enough then.
         for id in [c.previous, c.machine, c.next] {
-            set_visible(tree, id, on);
+            set_visible(tree, id, on && picked.is_none());
+        }
+        set_visible(tree, self.state_name, state.is_some());
+        for id in [self.earlier, self.place, self.later] {
+            set_visible(tree, id, arrow.is_some());
+        }
+        if let (Some(g), Some(Picked::Transition(i))) = (graph, picked) {
+            let place = format!("{} of {}", i + 1, g.arrows.len());
+            super::set_label(tree, self.place, place.as_str());
         }
         set_visible(tree, c.new_name, on && picked.is_none());
         for id in [
@@ -742,6 +816,9 @@ impl TimelinePanel {
             });
         if let Some(s) = state {
             super::set_label(tree, c.animation, s.animation.as_str());
+            if stale && let Some(f) = node_mut::<TextInput>(tree, self.state_name) {
+                f.set_text(s.name.as_str());
+            }
             if stale && let Some(f) = node_mut::<TextInput>(tree, c.speed) {
                 f.set_text(format!("{}", s.speed));
             }
@@ -795,6 +872,9 @@ impl TimelinePanel {
             (self.states.start, T::Graph(GraphCommand::Start)),
             (self.states.at_end, T::Graph(GraphCommand::AtEnd)),
             (self.states.delete, T::Remove),
+            (self.delete, T::Graph(GraphCommand::DeleteAnimation)),
+            (self.earlier, T::Graph(GraphCommand::Order(-1))),
+            (self.later, T::Graph(GraphCommand::Order(1))),
         ]
         .into_iter()
         .find(|(b, _)| *b == button)
@@ -815,8 +895,15 @@ impl ember_scene::Node for TimelinePanel {
         };
         ctx.connect::<ButtonClicked>(me, move |ctx, ev| {
             let me = ctx.current_id();
-            let command =
-                node_mut::<TimelinePanel>(ctx.tree(), me).and_then(|p| p.on_click(ev.button));
+            let command = node_mut::<TimelinePanel>(ctx.tree(), me).and_then(|p| {
+                if ev.button == p.edit {
+                    p.editing = !p.editing;
+                    // Shown again with the change.
+                    let shown = p.shown.take();
+                    return shown.map(|s| EditorCommand::Timeline(TimelineCommand::Scrub(s.time)));
+                }
+                p.on_click(ev.button)
+            });
             if let Some(command) = command {
                 send(ctx, command);
             }
@@ -832,6 +919,10 @@ impl ember_scene::Node for TimelinePanel {
                 TimelineCommand::Length(ev.text.clone())
             } else if ev.input == p.event {
                 TimelineCommand::AddEvent(ev.text.clone())
+            } else if ev.input == p.rename {
+                TimelineCommand::Graph(GraphCommand::RenameAnimation(ev.text.clone()))
+            } else if ev.input == p.state_name {
+                TimelineCommand::Graph(GraphCommand::RenameState(ev.text.clone()))
             } else if ev.input == p.states.new_name {
                 TimelineCommand::Graph(GraphCommand::New(ev.text.clone()))
             } else if ev.input == p.states.speed {

@@ -75,6 +75,7 @@ pub const OPS: &[&str] = &[
     "redo",
     "animation_read",
     "animation_change",
+    "skeleton_change",
     "sound_read",
     "sound_change",
 ];

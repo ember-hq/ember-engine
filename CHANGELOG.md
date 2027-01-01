@@ -9,6 +9,23 @@ the starter kit.
 
 ### Added
 
+- **Rename and reorder in the Timeline tab**: rename a state, put a
+  transition earlier or later, and rename or delete an animation (**Edit**).
+  Scripts have `editor.rename_animation`.
+- **`skeleton_change`**, an MCP tool: make a bending mesh, paint its
+  weights, save a skin, import from Spine.
+- **A day and night example** for `Dissolve2D`,
+  `crates/ember-player/dissolvecheck`.
+
+### Fixed
+
+- An animation's keys on a whole-number or true/false shader setting did
+  nothing, with no warning.
+- An animation that a state machine plays can no longer be removed, which
+  left the machine broken.
+
+### Added
+
 - **State machines drawn in the editor**: **States** in the Timeline tab
   shows states as boxes and transitions as arrows, built and changed with
   the mouse, with the running game's state lit.

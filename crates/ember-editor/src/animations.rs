@@ -140,7 +140,30 @@ pub fn change(file: &mut AnimationFile, op: &str, name: &str, args: &Args) -> Re
             .ok_or_else(|| format!("there is no machine {name:?}"));
     }
     let missing = || format!("there is no animation {name:?}");
+    if op == "rename" {
+        let to = string(args, "to")?.ok_or("`to` is needed: the new name")?;
+        if to.is_empty() || file.animations.contains_key(&to) {
+            return Err(format!("`to` is a name no animation has, not {to:?}"));
+        }
+        let animation = file.animations.remove(name).ok_or_else(missing)?;
+        file.animations.insert(to.clone(), animation);
+        // The states that play it follow.
+        for machine in file.machines.values_mut() {
+            for state in machine.states.values_mut() {
+                if state.animation == name {
+                    state.animation.clone_from(&to);
+                }
+            }
+        }
+        return Ok(());
+    }
     if op == "remove" {
+        let plays = |m: &Machine| m.states.values().any(|s| s.animation == name);
+        if let Some((machine, _)) = file.machines.iter().find(|(_, m)| plays(m)) {
+            return Err(format!(
+                "a state of the machine {machine:?} plays {name:?}: change it first"
+            ));
+        }
         return file.animations.remove(name).map(drop).ok_or_else(missing);
     }
     let animation = file.animations.get_mut(name).ok_or_else(missing)?;
