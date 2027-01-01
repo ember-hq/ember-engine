@@ -635,11 +635,9 @@ pub fn live_camera(
     if in_screen_space(tree, id) {
         return preview;
     }
-    match tree.view() {
-        Some(view) => {
-            let canvas = super::game_canvas(viewport, layout);
-            view.camera(Vec2::new(canvas.w, canvas.h)).then(preview)
-        }
+    let canvas = super::game_canvas(viewport, layout);
+    match tree.world_camera(Vec2::new(canvas.w, canvas.h)) {
+        Some(camera) => camera.then(preview),
         None => preview,
     }
 }

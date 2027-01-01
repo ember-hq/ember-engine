@@ -71,6 +71,7 @@ pub mod project_tab;
 pub mod prop_row;
 mod replay_view;
 mod review_view;
+pub(crate) mod running_view;
 mod script_assist;
 pub mod script_view;
 pub mod setting_row;
@@ -486,6 +487,7 @@ enum Request {
     /// A button of the AI review.
     Replay(replay_view::ReplayAction),
     Debug(debug_view::DebugAction),
+    Look(running_view::LookAction),
     Review(review_view::ReviewAction),
     Select(NodeId),
     Edit {
@@ -784,6 +786,8 @@ pub struct EditorApp {
     pub script_view: bool,
     /// The Script tab is shown while playing (U2): the game holds, the
     /// keys are the editor's, and saving reloads the script into it.
+    /// Shapes and the free camera over the running game (ADR-164).
+    running_view: running_view::RunningView,
     play_script: bool,
     /// The shown script's first compile error, and the text it was
     /// found in.
@@ -958,6 +962,7 @@ impl EditorApp {
             script_current: 0,
             script_view: false,
             play_script: false,
+            running_view: Default::default(),
             script_error: String::new(),
             note_anchor: None,
             script_checked: None,
@@ -1316,6 +1321,7 @@ impl EditorApp {
             self.play = Some(play);
         }
         self.debug.end();
+        self.running_view.end();
         self.control.reset();
         self.replay.reset();
         self.play_script = false;
@@ -4650,7 +4656,7 @@ impl EditorApp {
         // What the user's own command saves during an AI's task is
         // theirs too (ADR-160).
         let before = match request {
-            Request::Play(_) | Request::Review(_) | Request::Debug(_) => None,
+            Request::Play(_) | Request::Review(_) | Request::Debug(_) | Request::Look(_) => None,
             _ => self.before_user_command(),
         };
         let more = self.apply_request(request, ctx, panels);
@@ -4677,6 +4683,7 @@ impl EditorApp {
             Request::Play(entry) => self.play_entry(entry, ctx.tree()),
             Request::Review(action) => self.review_act(action, ctx),
             Request::Debug(action) => self.debug_action(action, ctx),
+            Request::Look(action) => self.look_action(action),
             Request::Replay(action) => {
                 let (tree, render) = ctx.tree_and_render();
                 self.replay_act(action, tree, render);
@@ -6158,6 +6165,11 @@ impl Node for EditorApp {
             if let Some(action) = action {
                 queue(ctx, Request::Debug(action));
             }
+            let action = node_mut::<EditorApp>(ctx.tree(), me)
+                .and_then(|app| app.running_view.action(ev.button));
+            if let Some(action) = action {
+                queue(ctx, running_view::request(action));
+            }
             let action =
                 node_mut::<EditorApp>(ctx.tree(), me).and_then(|app| app.replay.action(ev.button));
             if let Some(action) = action {
@@ -6203,6 +6215,7 @@ impl Node for EditorApp {
         self.poll_play_control(ctx.tree());
         self.poll_review(ctx.tree());
         self.poll_debug(ctx);
+        self.poll_running(ctx);
         self.poll_window();
         self.write_dev_parts(ctx.tree());
         let input = ctx.input().clone();
@@ -6427,6 +6440,7 @@ impl Node for EditorApp {
                             | Request::Review(_)
                             | Request::Replay(_)
                             | Request::Debug(_)
+                            | Request::Look(_)
                     ),
                 })
                 .collect();
@@ -6444,7 +6458,11 @@ impl Node for EditorApp {
                 } else {
                     input.clone()
                 };
-                if self.pick_frame(&input, ctx.render()) {
+                // The free camera takes the mouse whole.
+                if self.look_frame(&input, ctx.render()) {
+                    input = without_buttons(&input);
+                    input.mouse_wheel = Vec2::ZERO;
+                } else if self.pick_frame(&input, ctx.render()) {
                     input = without_buttons(&input);
                 }
                 // Held (F7): no frame, unless steps were asked; a step is
@@ -6915,7 +6933,10 @@ impl Node for EditorApp {
                 play,
                 self.viewport,
                 // Kept in a picture when it may be stopped mid-frame.
-                if self.sharp_pixels {
+                if self.running_view.free() {
+                    // The free view is not the game's picture.
+                    None
+                } else if self.sharp_pixels {
                     Some(1)
                 } else {
                     self.debug.armed().then_some(0)
@@ -6923,6 +6944,7 @@ impl Node for EditorApp {
                 self.phone_preview(),
                 &self.layout,
             );
+            self.draw_running(ctx, play.tree());
             if let Some(id) = self.live_selected() {
                 preview::draw_live_selection(ctx, play.tree(), id, self.viewport, &self.layout);
             }

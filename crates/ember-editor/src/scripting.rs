@@ -325,6 +325,10 @@ impl SceneEditor for Workspace {
         crate::review::current_report()
     }
 
+    fn show_shapes(&mut self, on: bool) -> Result<(), String> {
+        crate::app::running_view::ask_shapes(on)
+    }
+
     fn breakpoints(&mut self, path: &str, lines: &[u32]) -> Result<(), String> {
         if !path.ends_with(".luau") || !self.dir.join(path).is_file() {
             return Err(format!("`{path}` is not a script of the game"));

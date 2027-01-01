@@ -58,6 +58,10 @@ pub trait SceneEditor {
     fn breakpoints(&mut self, _path: &str, _lines: &[u32]) -> Result<(), String> {
         Err("breakpoints are set in the editor window".into())
     }
+    /// Draw the running game's collision shapes, or stop (ADR-164).
+    fn show_shapes(&mut self, _on: bool) -> Result<(), String> {
+        Err("collision shapes are shown in the editor window".into())
+    }
     /// What the type checker finds in the game's scripts, or in `path`
     /// (ADR-162), as a list.
     fn check(&mut self, _path: Option<&str>) -> Result<Variant, String> {
@@ -186,6 +190,11 @@ pub const ENTRIES: &[(&str, &str, &str)] = &[
         "check",
         "editor.check(path?) -> { problems }",
         "Type checks the game's saved scripts, or the one at `path`: `{ file, line, column, severity, message }` each.",
+    ),
+    (
+        "show_shapes",
+        "editor.show_shapes(on)",
+        "Draw the collision shapes over the running game, or stop. Only in the editor window.",
     ),
     (
         "breakpoints",
@@ -527,6 +536,13 @@ pub(crate) fn api<'scope, 'env, 'a: 'env, 'b: 'env>(
             let report = ed.borrow_mut().check(path.as_deref());
             let report = report.map_err(|m| located(lua, m))?;
             crate::bridge::to_lua(lua, &report)
+        })?,
+    )?;
+    t.set(
+        "show_shapes",
+        scope.create_function(move |lua, on: bool| {
+            let r = ed.borrow_mut().show_shapes(on);
+            r.map_err(|m| located(lua, m))
         })?,
     )?;
     t.set(

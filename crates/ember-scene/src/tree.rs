@@ -97,6 +97,8 @@ pub struct NodeTree {
     /// camera set it again, and on a scene change: a camera that is gone
     /// stops moving the world.
     view: Option<WorldView>,
+    /// A tool's camera in place of the view's, for drawing only.
+    seen_from: Option<ember_servers::Camera2d>,
     view_set: bool,
     /// The sounds that have a place (ADR-157).
     pub(crate) places: crate::sound_places::Places,
@@ -1309,6 +1311,24 @@ impl NodeTree {
     /// The world view `draw` applies: what the current `Camera2D` set
     /// (ADR-069). `None` draws the world through the renderer's camera
     /// as it is.
+    /// Draw the world through `camera` instead of the game's own view
+    /// (`None`: the game's again), for a tool looking around a running
+    /// game (ADR-164). The game cannot tell: [`view`](Self::view) and
+    /// its scripts are unchanged.
+    pub fn set_seen_from(&mut self, camera: Option<ember_servers::Camera2d>) {
+        self.seen_from = camera;
+    }
+
+    pub fn seen_from(&self) -> Option<ember_servers::Camera2d> {
+        self.seen_from
+    }
+
+    /// The camera the world is drawn through on a canvas `size` big:
+    /// [`set_seen_from`](Self::set_seen_from)'s, else the view's.
+    pub fn world_camera(&self, size: Vec2) -> Option<ember_servers::Camera2d> {
+        self.seen_from.or_else(|| Some(self.view?.camera(size)))
+    }
+
     pub fn view(&self) -> Option<WorldView> {
         self.view
     }
@@ -1673,16 +1693,16 @@ impl NodeTree {
         let screen = ctx.camera();
         let mut parallax = None;
         let mut world = screen;
-        if let Some(view) = self.view {
-            let canvas = ctx.viewport();
-            let size = Vec2::new(canvas.w, canvas.h);
-            let camera = view.camera(size);
+        let canvas = ctx.viewport();
+        let size = Vec2::new(canvas.w, canvas.h);
+        if let Some(camera) = self.world_camera(size) {
+            let snap = self.seen_from.is_none() && self.view.is_some_and(|v| v.snap);
             // Where the camera is, for the parallax layers (A6): the
             // top-left of what it shows, snapped as it is.
             parallax = Some(ParallaxView {
                 origin: camera.offset,
                 zoom: camera.zoom,
-                snap: view.snap,
+                snap,
             });
             world = camera.then(screen);
             ctx.set_cameras(screen, world);

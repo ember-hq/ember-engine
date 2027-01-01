@@ -315,6 +315,18 @@ impl EditorApp {
                 return None;
             }
             "picture" => {
+                let shapes = args["shapes"].as_bool().unwrap_or(false);
+                let look = args["camera"].as_object().map(|c| {
+                    let number = |k: &str| c.get(k).and_then(Value::as_f64).map(|v| v as f32);
+                    let center =
+                        glam::Vec2::new(number("x").unwrap_or(0.0), number("y").unwrap_or(0.0));
+                    (center, number("zoom").unwrap_or(1.0))
+                });
+                if self.play.is_some() && (shapes || look.is_some()) {
+                    self.picture_once(shapes, look);
+                } else if look.is_some() {
+                    return Some(Err("`camera` needs a running game: play_game first".into()));
+                }
                 let max_side = args["max_side"].as_u64().unwrap_or(1024).clamp(64, 4096) as u32;
                 let ask = PictureAsk {
                     reply: call.reply.clone(),

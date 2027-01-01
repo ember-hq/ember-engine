@@ -5,6 +5,7 @@ pub mod animation;
 pub mod app_life;
 pub mod ase_sprites;
 pub mod class_db;
+mod collision_view;
 mod context;
 // The player's dev console (v0.4 D2).
 pub mod dev_console;
@@ -71,6 +72,7 @@ pub use chunked_tiles::{
 pub use class_db::{
     BUILTIN_CLASSES, BUILTIN_GROUPS, ClassDbNodes, NodeGroup, builtin_classes, register_builtin,
 };
+pub use collision_view::{CollisionOutline, OutlineKind};
 pub use context::{DrawContext, DrawPass, NodeContext, Servers};
 pub use dev_console::DevConsole;
 pub use error::SceneError;

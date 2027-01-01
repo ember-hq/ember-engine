@@ -1222,11 +1222,16 @@ impl super::EditorApp {
         let from = self.doc.path().map(std::path::Path::to_path_buf);
         let doc = std::mem::replace(&mut self.doc, crate::console::stand_in(classes.clone()));
         let report = self.review_report();
-        let (run, asked) = crate::debugging::asking(|| {
-            crate::review::with_report(report, || {
-                crate::console::run_on_document(&dir, classes, doc, scene, line)
+        let ((run, asked), shapes) = super::running_view::asking_shapes(|| {
+            crate::debugging::asking(|| {
+                crate::review::with_report(report, || {
+                    crate::console::run_on_document(&dir, classes, doc, scene, line)
+                })
             })
         });
+        if let Some(on) = shapes {
+            self.set_show_shapes(on);
+        }
         for (path, lines) in asked {
             let breakpoint = |line| ember_script::debug::Breakpoint {
                 line,
