@@ -17,7 +17,7 @@ fn sources(dir: &Path, out: &mut Vec<(String, String)>) {
 
 #[test]
 fn every_symbol_is_in_the_editors_font() {
-    let data = include_bytes!("../../assets/NotoSans-EditorSubset.ttf");
+    let data = include_bytes!("../../assets/Inter-EditorSubset.ttf");
     let face = ttf_parser::Face::parse(data, 0).unwrap();
     let mut files = Vec::new();
     sources(

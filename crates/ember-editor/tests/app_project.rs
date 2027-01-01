@@ -985,8 +985,8 @@ fn the_bar_and_the_card_fit_the_dock() {
         let r = row(&e, "scenes");
         click(&mut e, r);
     }
-    let body = include_bytes!("../assets/NotoSans-EditorSubset.ttf");
-    let strong = include_bytes!("../assets/NotoSans-SemiBold-EditorSubset.ttf");
+    let body = include_bytes!("../assets/Inter-EditorSubset.ttf");
+    let strong = include_bytes!("../assets/Inter-SemiBold-EditorSubset.ttf");
     let body = ttf_parser::Face::parse(body, 0).unwrap();
     let strong = ttf_parser::Face::parse(strong, 0).unwrap();
     let size = ember_editor::app::style::theme().font_size;
