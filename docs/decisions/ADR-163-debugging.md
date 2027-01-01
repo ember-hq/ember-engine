@@ -1,6 +1,6 @@
 # ADR-163: Debugging game scripts
 
-Status: proposed 2027-01-01. Round 5 of 0.6.4 ("AI and developer
+Status: accepted 2027-01-01. Round 5 of 0.6.4 ("AI and developer
 together").
 
 ## Context
@@ -102,6 +102,21 @@ a debugger attached runs as before, with no hook installed.
 - The same breakpoint stops a game in a window, and one driven by the
   debug adapter.
 - With no breakpoint, frame times are as before.
+
+## What building it found
+
+- The trial held. A run takes ownership of the game and hands it back, so
+  nothing of a stopped game can be touched; only the renderer is lent, and
+  every question goes back into the script's own stack.
+- Steps use breakpoints on every line, not `lua_singlestep`, which only takes
+  hold in functions entered after it is set.
+- A debugged game compiles with no optimisation, or constants are folded away
+  and cannot be stopped on or shown. No difference was measurable.
+- The Debug view is a panel over the inspector while stopped, not a tab: the
+  dock's tab list is a public type, closed in a patch release.
+- Attaching to another computer is done through the debug adapter; the editor
+  window has no screen for it.
+- A stop in `ready` of a replay, or in a console line, does not happen.
 
 ## Limits to know
 

@@ -9,6 +9,12 @@ the starter kit.
 
 ### Added
 
+- **Debugging** (ADR-163): click a line number to stop the game there; the
+  call stack, variables, watches and stepping (F5, F10, F11), in Play, in a
+  window and in replays. MCP tools `set_breakpoints`, `debug_state`,
+  `debug_step` and `debug_eval`, and `editor.breakpoints()`.
+  `ember-editor debug-adapter` for other editors, with a VS Code extension
+  in `editors/vscode`, and `ember-player --debug` for another computer.
 - **Type checking and completion** (ADR-162): the Script view underlines
   mistakes as you type, completes names, shows signatures and types. `check`
   fails on a script's errors, the new `check_scripts` MCP tool and

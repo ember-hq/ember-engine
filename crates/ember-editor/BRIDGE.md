@@ -52,6 +52,7 @@ or the editor stops it too. A new session gets a new token.
 | `play_game`, `stop_game` | Play (the main scene, or the open one; `held` to start held) and Stop |
 | `start_task`, `review_changes` | Name the job, and see what it has changed (below) |
 | `check_scripts` | Type check the scripts: file, line, column, severity, message |
+| `set_breakpoints`, `debug_state`, `debug_step`, `debug_eval` | Stop the game at a line and look (below) |
 | `save_replay`, `open_replay`, `seek` | Keep a run, replay it, go to a step (below) |
 | `pause_game` | Holds the game, or lets it go on |
 | `play_frames` | Plays exactly N steps of 1/60 s with the input sent, then holds |
@@ -84,6 +85,15 @@ random numbers.
 
 While frames play, your keys do not reach the game. **F7** takes it back,
 held; **F5** stops. The client is told which happened.
+
+## Debugging
+
+`set_breakpoints` takes a script and line numbers, or `{ line, condition }`,
+and `stop_on_error`. Play the game; when it stops, `editor_status` has
+`stopped_at`, `debug_state` the stack with each frame's variables and what the
+script keeps on `self`, `debug_eval` runs Luau in a frame, and `debug_step`
+goes on. While it is stopped `play_frames` is refused, and `game_console` runs
+in the stopped frame. See [the guide](../../docs/guides/debugging.md).
 
 ## Replays
 

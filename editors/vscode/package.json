@@ -1,0 +1,51 @@
+{
+  "name": "ember-debug",
+  "displayName": "Ember debugging",
+  "description": "Breakpoints and stepping in an Ember game's Luau scripts",
+  "version": "0.1.0",
+  "license": "MIT OR Apache-2.0",
+  "publisher": "ember-hq",
+  "engines": { "vscode": "^1.80.0" },
+  "categories": ["Debuggers"],
+  "main": "./extension.js",
+  "activationEvents": ["onDebug"],
+  "contributes": {
+    "breakpoints": [{ "language": "luau" }, { "language": "lua" }],
+    "configuration": {
+      "title": "Ember",
+      "properties": {
+        "ember.editorPath": {
+          "type": "string",
+          "default": "ember-editor",
+          "description": "The ember-editor program, with ember-player beside it."
+        }
+      }
+    },
+    "debuggers": [
+      {
+        "type": "ember",
+        "label": "Ember",
+        "languages": ["luau", "lua"],
+        "configurationAttributes": {
+          "launch": {
+            "properties": {
+              "game": { "type": "string", "description": "The game folder.", "default": "${workspaceFolder}" },
+              "scene": { "type": "string", "description": "A scene to start on, e.g. scenes/level2.escene." }
+            }
+          },
+          "attach": {
+            "required": ["address", "token"],
+            "properties": {
+              "game": { "type": "string", "description": "This computer's copy of the game folder.", "default": "${workspaceFolder}" },
+              "address": { "type": "string", "description": "Where ember-player --debug waits, e.g. 192.168.1.20:7777." },
+              "token": { "type": "string", "description": "The token the player printed." }
+            }
+          }
+        },
+        "initialConfigurations": [
+          { "type": "ember", "request": "launch", "name": "Play the game", "game": "${workspaceFolder}" }
+        ]
+      }
+    ]
+  }
+}

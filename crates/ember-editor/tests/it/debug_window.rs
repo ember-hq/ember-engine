@@ -135,3 +135,88 @@ fn a_game_waiting_on_a_socket_takes_only_its_token() {
     child.kill().unwrap();
     child.wait().unwrap();
 }
+
+/// A message as the protocol frames it.
+fn framed(m: serde_json::Value) -> String {
+    let body = m.to_string();
+    format!("Content-Length: {}\r\n\r\n{body}", body.len())
+}
+
+/// Read until `wanted` is found among the adapter's messages.
+fn until(out: &mut impl BufRead, wanted: impl Fn(&serde_json::Value) -> bool) -> serde_json::Value {
+    loop {
+        let mut header = String::new();
+        assert!(out.read_line(&mut header).unwrap() > 0, "the adapter left");
+        let length: usize = header.trim().rsplit(' ').next().unwrap().parse().unwrap();
+        out.read_line(&mut header).unwrap();
+        let mut body = vec![0; length];
+        std::io::Read::read_exact(out, &mut body).unwrap();
+        let message: serde_json::Value = serde_json::from_slice(&body).unwrap();
+        if wanted(&message) {
+            return message;
+        }
+    }
+}
+
+#[test]
+#[ignore = "opens a window"]
+fn the_debug_adapter_stops_the_same_breakpoint() {
+    use serde_json::json;
+    let dir = game("adapter");
+    let mut child = Command::new(env!("CARGO_BIN_EXE_ember-editor"))
+        .arg("debug-adapter")
+        .arg(&dir)
+        .env("EMBER_PLAYER_DIR", player().parent().unwrap())
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .spawn()
+        .unwrap();
+    let mut input = child.stdin.take().unwrap();
+    let mut out = BufReader::new(child.stdout.take().unwrap());
+    let script = dir.join("scripts/main.luau");
+    let mut seq = 0;
+    let mut ask = |command: &str, arguments: serde_json::Value| {
+        seq += 1;
+        let m =
+            json!({ "seq": seq, "type": "request", "command": command, "arguments": arguments });
+        write!(input, "{}", framed(m)).unwrap();
+        input.flush().unwrap();
+    };
+    ask("initialize", json!({}));
+    ask("launch", json!({}));
+    ask(
+        "setBreakpoints",
+        json!({ "source": { "path": script }, "breakpoints": [{ "line": 7, "condition": "count == 3" }] }),
+    );
+    ask("configurationDone", json!({}));
+    let stopped = until(&mut out, |m| m["event"] == "stopped");
+    assert_eq!(stopped["body"]["reason"], "breakpoint", "{stopped}");
+    ask("stackTrace", json!({ "threadId": 1 }));
+    let stack = until(&mut out, |m| m["command"] == "stackTrace");
+    assert_eq!(stack["body"]["stackFrames"][0]["line"], 7, "{stack}");
+    ask("scopes", json!({ "frameId": 0 }));
+    let scopes = until(&mut out, |m| m["command"] == "scopes");
+    let locals = scopes["body"]["scopes"][0]["variablesReference"].clone();
+    ask("variables", json!({ "variablesReference": locals }));
+    let variables = until(&mut out, |m| m["command"] == "variables");
+    assert!(
+        variables["body"]["variables"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|v| v["name"] == "twice" && v["value"] == "6"),
+        "{variables}"
+    );
+    ask(
+        "evaluate",
+        json!({ "expression": "count * 10", "frameId": 0 }),
+    );
+    let value = until(&mut out, |m| m["command"] == "evaluate");
+    assert_eq!(value["body"]["result"], "30", "{value}");
+    ask("next", json!({ "threadId": 1 }));
+    let stepped = until(&mut out, |m| m["event"] == "stopped");
+    assert_eq!(stepped["body"]["reason"], "step", "{stepped}");
+    ask("disconnect", json!({}));
+    until(&mut out, |m| m["event"] == "terminated");
+    assert!(child.wait().unwrap().success());
+}
