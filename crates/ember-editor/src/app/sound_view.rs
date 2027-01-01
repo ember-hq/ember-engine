@@ -1,17 +1,26 @@
-//! The Sound tab of the bottom dock (ADR-157): a strip a group on the
-//! left, everything about the selected one on the right.
+//! The Sound tab of the bottom dock (ADR-157): a mixer. A strip a group
+//! on the left, what the selected one does to its sound on the right.
 //!
 //! ```text
-//!  [Output] … [Sound]                      [new group…]  Quiet  Undo  Redo │ ×
-//!  music    M S ▮▮▮▮▮▮▱▱ ▶ theme      │ Volume  ▮▮▮▮▱  │ Echo      on
-//!  effects  M S ▮▮▮▮▮▮▮▮ ▶ drip, fire │ Low-pass  off  │ Time    ▮▱▱▱
-//!  voice    M S ▮▮▮▮▮▮▮▮ ▶            │ Ducks   ‹ — ›  │ Feedback ▮▱▱
+//!  [Output] … [Sound]                     Mute the editor  Undo  Redo │ ×
+//!  music   effects  voice   +     │ music  hearth           ▶ Hear it
+//!   │ ▯     ■ ▯     │ ▯   Group  │ Low-pass      (●) │ Ducking   ( )
+//!   ■ ▮     │ ▮     ■ ▯          │ Cut  ───●── 2.4 k │
+//!   │ ▮     │ ▮     │ ▯          │ Echo          (●) │ High-pass ( )
+//!  −3.2 dB 0.0 dB  −1.5 dB       │ Time ─●─── 0.24 s │ Cut  ●─── off
+//!   M S     M S     M S
 //! ```
+//!
+//! In a dock too short for upright faders the strips lie down: a volume
+//! over its level, M and S under them.
 
 use super::atlas::editor_control;
-use super::atoms::{self, paint_letter, paint_meter, paint_slider, paint_switch};
+use super::atoms::{
+    self, SWITCH, paint_letter, paint_meter, paint_slider, paint_switch, text_sized,
+};
+use super::molecules::{cut, fader_along, fader_y, paint_fader};
 use super::shell_view::{StripTabs, dock_frame, head_button, head_icons};
-use super::style::Tone;
+use super::style::{Tone, space};
 use super::{BottomTab, EditorCommand, EditorLayout, node_mut, pin_panel, set_visible, style};
 use crate::icons::{Icon, IconSheet};
 use ember_core::math::Rect;
@@ -72,11 +81,25 @@ impl Knob {
 
     fn text(self, value: f32) -> String {
         match self {
+            Self::Volume | Self::DuckTo => decibels(value),
+            Self::LowPass | Self::HighPass if value >= 1_000.0 => {
+                format!("{} k", (value / 100.0).round() / 10.0)
+            }
             Self::LowPass | Self::HighPass => format!("{value} Hz"),
-            Self::EchoTime | Self::DuckRelease => format!("{value} s"),
-            _ => format!("{value}"),
+            Self::EchoTime | Self::DuckRelease => format!("{value:.2} s"),
+            Self::EchoFeedback | Self::EchoMix => format!("{} %", (value * 100.0).round()),
         }
     }
+}
+
+/// A volume (1 as recorded) in decibels, as a mixer says it.
+pub fn decibels(volume: f32) -> String {
+    if volume <= 0.0 {
+        return "−∞ dB".into();
+    }
+    let db = (200.0 * volume.log10()).round() / 10.0;
+    let sign = if db < 0.0 { "−" } else { "" };
+    format!("{sign}{:.1} dB", db.abs())
 }
 
 /// An effect a group has or not.
@@ -100,8 +123,11 @@ pub enum SoundCommand {
     Toggle(String, EffectKind),
     /// The group it ducks under: the one before (-1) or after (1).
     DuckUnder(String, i32),
+    /// It ducks under nothing.
+    StopDucking(String),
     /// Play one of the group's sounds, here.
     Audition(String),
+    /// With no name, the tab asks for one.
     NewGroup(String),
     /// Silence the whole of Play, or let it be heard.
     Quiet,
@@ -155,18 +181,32 @@ pub struct StripsAsked {
     pub command: SoundCommand,
 }
 
-const ROW_H: f32 = 22.0;
-/// The level under a volume.
-const METER_H: f32 = 3.0;
-const NAME_W: f32 = 84.0;
-const BOX: f32 = 18.0;
-/// The strips' share of the width.
-const LEFT: f32 = 0.5;
-const LABEL_W: f32 = 76.0;
-/// Room after a bar for its number and the ×.
-const VALUE_W: f32 = 66.0;
-/// Under this width the detail is one column, and scrolls.
-const TWO_COLUMNS: f32 = 440.0;
+/// An upright strip, and one lying down in a short dock.
+const STRIP_W: f32 = 72.0;
+const LYING_W: f32 = 112.0;
+const STRIP_GAP: f32 = 6.0;
+/// The dashed strip that adds a group.
+const ADD_W: f32 = 44.0;
+/// Under this height a fader has no run left.
+const UPRIGHT_H: f32 = 136.0;
+const LETTER: Vec2 = Vec2::new(22.0, 20.0);
+/// The detail keeps this much beside many strips.
+const DETAIL_W: f32 = 300.0;
+/// Under this width one strip shows at a time.
+const NARROW: f32 = 340.0;
+const HEAD_H: f32 = 26.0;
+const HEAR_W: f32 = 78.0;
+/// A card: its padding, its rows, the room for a row's name and number.
+const CARD_X: f32 = 10.0;
+const CARD_Y: f32 = 8.0;
+const CARD_ROW: f32 = 24.0;
+const LABEL_W: f32 = 62.0;
+const VALUE_W: f32 = 58.0;
+/// Narrower cards show no numbers.
+const NUMBERS: f32 = 176.0;
+/// From these widths the cards are two, then four, side by side.
+const TWO_CARDS: f32 = 350.0;
+const FOUR_CARDS: f32 = 800.0;
 
 /// What is at a point of the control.
 #[derive(Debug, Clone, PartialEq)]
@@ -175,9 +215,11 @@ enum Spot {
     Mute(usize),
     Solo(usize),
     Volume(usize),
-    Try(usize),
+    Hear,
+    Add,
     Knob(Knob),
     Toggle(EffectKind),
+    Ducking,
     Under(i32),
 }
 
@@ -185,9 +227,22 @@ enum Spot {
 struct Held {
     /// The bar being dragged, its group, and where it is.
     drag: Option<(Spot, String, f32)>,
+    /// From the pointer to the handle it took, along the bar, and where
+    /// the handle was: a press alone moves nothing.
+    grab: Option<(f32, f32)>,
+    /// How far the strips went left, and the detail up.
     scroll: f32,
-    /// The detail's, when it is one column.
     down: f32,
+}
+
+/// One effect of the detail.
+#[derive(Debug, Clone, PartialEq)]
+struct Card {
+    title: &'static str,
+    on: bool,
+    /// What its switch does.
+    switch: Spot,
+    rows: Vec<(&'static str, Row)>,
 }
 
 #[derive(Debug)]
@@ -207,6 +262,7 @@ impl Clone for Strips {
             show: self.show.clone(),
             held: Mutex::new(Held {
                 drag: held.drag.clone(),
+                grab: held.grab,
                 scroll: held.scroll,
                 down: held.down,
             }),
@@ -228,218 +284,513 @@ impl Strips {
         self.held.lock().unwrap_or_else(|e| e.into_inner())
     }
 
+    fn upright(&self) -> bool {
+        self.rect().h >= UPRIGHT_H
+    }
+
+    fn strip_w(&self) -> f32 {
+        if self.upright() { STRIP_W } else { LYING_W }
+    }
+
+    /// The width of every strip and the one that adds a group.
+    fn strips_w(&self) -> f32 {
+        self.show.strips.len() as f32 * (self.strip_w() + STRIP_GAP) + ADD_W
+    }
+
+    /// The strips' share: all they ask for, if the detail keeps its own.
     fn left_w(&self) -> f32 {
-        self.rect().w * LEFT
-    }
-
-    /// The volume bars' width: what the strip leaves, within reason.
-    fn bar_w(&self) -> f32 {
-        (self.left_w() - NAME_W - 3.0 * BOX - 80.0).clamp(40.0, 120.0)
-    }
-
-    fn two_columns(&self) -> bool {
-        self.rect().w - self.left_w() >= TWO_COLUMNS
-    }
-
-    /// How far down the one column goes past the panel, when the second
-    /// part starts after `first` rows.
-    fn overflow_of(&self, first: usize) -> f32 {
-        let echo = if self.show.detail.echo.is_some() {
-            4
+        let w = self.rect().w;
+        // In a very narrow dock, one strip.
+        let least = if w < NARROW {
+            self.strip_w() + STRIP_GAP
         } else {
-            1
+            w * 0.45
         };
-        if self.two_columns() || self.show.detail.name.is_empty() {
-            return 0.0;
+        (self.strips_w() + STRIP_GAP).min((w - DETAIL_W).max(least))
+    }
+
+    /// How far the strips can go left.
+    fn across(&self) -> f32 {
+        (self.strips_w() + STRIP_GAP - self.left_w()).max(0.0)
+    }
+
+    /// Strip `i`, or the one that adds a group after the last.
+    fn strip_box(&self, i: usize) -> Rect {
+        let r = self.rect();
+        let scroll = self.held().scroll.min(self.across());
+        let x = r.x + i as f32 * (self.strip_w() + STRIP_GAP) - scroll;
+        let w = if i < self.show.strips.len() {
+            self.strip_w()
+        } else {
+            ADD_W
+        };
+        Rect::new(x, r.y, w, r.h)
+    }
+
+    /// The parts of strip `i`: name, M, S, volume.
+    fn strip_parts(&self, i: usize) -> [Rect; 4] {
+        let b = self.strip_box(i);
+        if !self.upright() {
+            let (x, w) = (b.x + 8.0, b.w - 16.0);
+            let letter = |n: f32| Rect::new(x + n * 24.0, b.y + 41.0, 20.0, 18.0);
+            return [
+                Rect::new(x, b.y + 2.0, w, 16.0),
+                letter(0.0),
+                letter(1.0),
+                Rect::new(x, b.y + 19.0, w, 16.0),
+            ];
         }
-        ((first + echo) as f32 * ROW_H + 12.0 - self.rect().h).max(0.0)
-    }
-
-    fn row_y(&self, i: usize) -> f32 {
-        self.rect().y + 4.0 + ROW_H * i as f32 - self.held().scroll
-    }
-
-    /// The parts of strip `i`: name, M, S, volume, try.
-    fn strip_parts(&self, i: usize) -> [Rect; 5] {
-        let (x, y) = (self.rect().x + 6.0, self.row_y(i) + 2.0);
-        let h = ROW_H - 4.0;
-        let mute = x + NAME_W;
-        let bar = mute + 2.0 * (BOX + 3.0) + 6.0;
-        let bar_w = self.bar_w();
+        let middle = b.x + b.w / 2.0;
+        let foot = b.y + b.h - 8.0 - LETTER.y;
+        let letter = |x: f32| Rect::new(x, foot, LETTER.x, LETTER.y);
+        let top = b.y + 34.0;
         [
-            Rect::new(x, y, NAME_W - 4.0, h),
-            Rect::new(mute, y, BOX, h),
-            Rect::new(mute + BOX + 3.0, y, BOX, h),
-            Rect::new(bar, y, bar_w, h),
-            Rect::new(bar + bar_w + 8.0, y, BOX, h),
+            Rect::new(b.x + 4.0, b.y + 8.0, b.w - 8.0, 18.0),
+            letter(middle - LETTER.x - 2.0),
+            letter(middle + 2.0),
+            Rect::new(middle - 17.0, top, 20.0, foot - 24.0 - top),
         ]
     }
 
-    /// The two columns of the detail: each row's label and value.
-    fn cell(&self, column: usize, row: usize) -> (Rect, Rect) {
-        let r = self.rect();
-        let start = r.x + self.left_w() + 10.0;
-        let all = r.x + r.w - start - 8.0;
-        let (w, x, y) = if self.two_columns() {
-            let w = all / 2.0;
-            (w, start + w * column as f32, r.y + 6.0 + ROW_H * row as f32)
+    /// Where strip `i`'s level is, and the middle left of its decibels
+    /// (upright: their centre).
+    fn strip_level(&self, i: usize) -> (Rect, Vec2) {
+        let b = self.strip_box(i);
+        let [_, _, solo, bar] = self.strip_parts(i);
+        if self.upright() {
+            let level = Rect::new(bar.x + 29.0, bar.y, atoms::METER_W, bar.h);
+            (level, Vec2::new(b.x + b.w / 2.0, solo.y - 13.0))
         } else {
-            // The second column's rows come after the first's.
-            let ducks = if self.show.detail.duck.is_some() {
-                6
-            } else {
-                4
-            };
-            let row = row + column * ducks;
-            let down = self.held().down.min(self.overflow_of(ducks));
-            (all, start, r.y + 6.0 + ROW_H * row as f32 - down)
-        };
-        let h = ROW_H - 4.0;
-        (
-            Rect::new(x, y, LABEL_W, h),
-            Rect::new(x + LABEL_W, y, (w - LABEL_W - VALUE_W).max(40.0), h),
-        )
+            let level = Rect::new(bar.x, bar.y + bar.h + 1.0, bar.w, 3.0);
+            (level, Vec2::new(solo.x + solo.w, solo.y + solo.h / 2.0))
+        }
     }
 
-    /// The detail's rows: where, what it is called and what it holds.
-    fn rows(&self) -> Vec<(usize, usize, &'static str, Row)> {
+    /// The detail's room, before it scrolls.
+    fn detail_box(&self) -> Rect {
+        let r = self.rect();
+        let x = r.x + self.left_w() + space::MD;
+        Rect::new(x, r.y, (r.x + r.w - x).max(0.0), r.h)
+    }
+
+    /// The selected strip.
+    fn selected(&self) -> Option<usize> {
+        let name = &self.show.detail.name;
+        self.show.strips.iter().position(|s| s.name == *name)
+    }
+
+    /// The button that plays one of the group's sounds, if it has any.
+    fn hear_box(&self) -> Option<Rect> {
+        let tries = self.selected().is_some_and(|i| self.show.strips[i].tries);
+        let d = self.detail_box();
+        let y = d.y - self.held().down.min(self.overflow());
+        tries.then(|| Rect::new(d.x + d.w - HEAR_W, y, HEAR_W, HEAD_H - 2.0))
+    }
+
+    fn cards(&self) -> Vec<Card> {
         let d = &self.show.detail;
         if d.name.is_empty() {
             return Vec::new();
         }
-        let knob = |k, v| Row::Knob(k, v);
-        let mut rows = vec![
-            (0, 0, "Volume", knob(Knob::Volume, d.volume)),
-            (
-                0,
-                1,
-                "Low-pass",
-                d.low_pass
-                    .map_or(Row::Off(EffectKind::LowPass), |v| knob(Knob::LowPass, v)),
-            ),
-            (
-                0,
-                2,
+        let filter = |title, kind, knob, held: Option<f32>| Card {
+            title,
+            on: held.is_some(),
+            switch: Spot::Toggle(kind),
+            rows: vec![("Cut", held.map_or(Row::Off, |v| Row::Knob(knob, v)))],
+        };
+        let duck = d.duck.as_ref().map(|(under, to, release)| {
+            vec![
+                ("Under", Row::Under(under.clone())),
+                ("Down to", Row::Knob(Knob::DuckTo, *to)),
+                ("Back in", Row::Knob(Knob::DuckRelease, *release)),
+            ]
+        });
+        let echo = d.echo.map(|[time, feedback, mix]| {
+            vec![
+                ("Time", Row::Knob(Knob::EchoTime, time)),
+                ("Feedback", Row::Knob(Knob::EchoFeedback, feedback)),
+                ("Mix", Row::Knob(Knob::EchoMix, mix)),
+            ]
+        });
+        vec![
+            filter("Low-pass", EffectKind::LowPass, Knob::LowPass, d.low_pass),
+            Card {
+                title: "Ducking",
+                on: duck.is_some(),
+                switch: Spot::Ducking,
+                rows: duck.unwrap_or_default(),
+            },
+            Card {
+                title: "Echo",
+                on: echo.is_some(),
+                switch: Spot::Toggle(EffectKind::Echo),
+                rows: echo.unwrap_or_default(),
+            },
+            filter(
                 "High-pass",
-                d.high_pass
-                    .map_or(Row::Off(EffectKind::HighPass), |v| knob(Knob::HighPass, v)),
+                EffectKind::HighPass,
+                Knob::HighPass,
+                d.high_pass,
             ),
-            (
-                0,
-                3,
-                "Ducks under",
-                Row::Under(d.duck.as_ref().map_or("nothing", |d| &d.0).to_string()),
-            ),
-            (
-                1,
-                0,
-                "Echo",
-                if d.echo.is_some() {
-                    Row::On(EffectKind::Echo)
-                } else {
-                    Row::Off(EffectKind::Echo)
-                },
-            ),
-        ];
-        if let Some((_, to, release)) = d.duck {
-            rows.push((0, 4, "  down to", knob(Knob::DuckTo, to)));
-            rows.push((0, 5, "  back in", knob(Knob::DuckRelease, release)));
-        }
-        if let Some([time, feedback, mix]) = d.echo {
-            rows.push((1, 1, "  time", knob(Knob::EchoTime, time)));
-            rows.push((1, 2, "  feedback", knob(Knob::EchoFeedback, feedback)));
-            rows.push((1, 3, "  mix", knob(Knob::EchoMix, mix)));
-        }
-        rows
+        ]
     }
 
-    /// The switch beside a pitch filter that is on.
-    fn off_box(&self, row: usize) -> Rect {
-        let (_, value) = self.cell(0, row);
-        Rect::new(value.x + value.w + 52.0, value.y, 12.0, value.h)
+    /// The cards where they are, `up` from their place, and the height
+    /// of the whole detail.
+    fn laid(&self, up: f32) -> (Vec<(Card, Rect)>, f32) {
+        let d = self.detail_box();
+        let columns = match d.w {
+            w if w >= FOUR_CARDS => 4,
+            w if w >= TWO_CARDS => 2,
+            _ => 1,
+        };
+        let w = (d.w - space::SM * (columns - 1) as f32) / columns as f32;
+        let mut y = HEAD_H + space::SM;
+        let mut laid = Vec::new();
+        for line in self.cards().chunks(columns) {
+            let rows = line.iter().map(|c| c.rows.len()).max().unwrap_or(0);
+            let h = 2.0 * CARD_Y + 20.0 + CARD_ROW * rows as f32;
+            for (i, card) in line.iter().enumerate() {
+                let x = d.x + i as f32 * (w + space::SM);
+                laid.push((card.clone(), Rect::new(x, d.y + y - up, w, h)));
+            }
+            y += h + space::SM;
+        }
+        (laid, y - space::SM)
     }
 
-    /// The screen point of the middle of strip `i`'s name, M, S, volume
-    /// or try button (tests click it).
+    /// How far down the detail goes past the panel.
+    fn overflow(&self) -> f32 {
+        (self.laid(0.0).1 - self.rect().h).max(0.0)
+    }
+
+    fn placed(&self) -> Vec<(Card, Rect)> {
+        let down = self.held().down;
+        self.laid(down.min(self.overflow())).0
+    }
+
+    fn switch_box(card: Rect) -> Rect {
+        let x = card.x + card.w - CARD_X - SWITCH.x;
+        Rect::new(x, card.y + CARD_Y + 1.0, SWITCH.x, SWITCH.y)
+    }
+
+    /// What row `i` of a card in `card` holds: its bar.
+    fn value_box(card: Rect, i: usize) -> Rect {
+        let y = card.y + CARD_Y + 22.0 + CARD_ROW * i as f32;
+        let number = if card.w < NUMBERS { 0.0 } else { VALUE_W };
+        let w = card.w - 2.0 * CARD_X - LABEL_W - number;
+        Rect::new(card.x + CARD_X + LABEL_W, y, w.max(30.0), CARD_ROW - 2.0)
+    }
+
+    /// The screen point of the middle of strip `i`'s name, M, S or
+    /// volume, or (4) of the button that plays a sound of it, which the
+    /// selected strip alone has: the name, for another (tests click it).
     pub fn strip_point(&self, i: usize, part: usize) -> Vec2 {
-        let r = self.strip_parts(i)[part];
+        let parts = self.strip_parts(i);
+        let hear = self.hear_box().filter(|_| self.selected() == Some(i));
+        let r = match parts.get(part) {
+            Some(r) => *r,
+            None => hear.unwrap_or(parts[0]),
+        };
         Vec2::new(r.x + r.w / 2.0, r.y + r.h / 2.0)
     }
 
-    /// The screen point `along` the detail's row called `label`.
+    /// The screen point `along` what the detail calls `label`: a bar, or
+    /// the switch of an effect that is off. "Volume" is the fader of the
+    /// selected strip.
     pub fn detail_point(&self, label: &str, along: f32) -> Option<Vec2> {
-        let (column, row, ..) = self.rows().into_iter().find(|r| r.2.trim() == label)?;
-        let (_, value) = self.cell(column, row);
-        Some(Vec2::new(
-            atoms::slider_x(value, along.clamp(0.01, 0.99)),
-            value.y + value.h / 2.0,
-        ))
+        let along = along.clamp(0.01, 0.99);
+        if label == "Volume" {
+            let bar = self.strip_parts(self.selected()?)[3];
+            return Some(if self.upright() {
+                Vec2::new(bar.x + bar.w / 2.0, fader_y(bar, along))
+            } else {
+                Vec2::new(atoms::slider_x(bar, along), bar.y + bar.h / 2.0)
+            });
+        }
+        // By its card, or by its row's own name.
+        let (title, row) = match label {
+            "Ducks under" => ("Ducking", Some("Under")),
+            "Low-pass" | "High-pass" => (label, Some("Cut")),
+            "Echo" => (label, None),
+            _ => ("", Some(label)),
+        };
+        self.placed().into_iter().find_map(|(card, r)| {
+            let named = card.title == title;
+            if !title.is_empty() && !named {
+                return None;
+            }
+            let at = row.filter(|_| card.on).and_then(|row| {
+                let same = |name: &str| name.eq_ignore_ascii_case(row);
+                card.rows.iter().position(|(name, _)| same(name))
+            });
+            let b = match at {
+                Some(i) => Self::value_box(r, i),
+                None if named => {
+                    let s = Self::switch_box(r);
+                    return Some(Vec2::new(s.x + s.w / 2.0, s.y + s.h / 2.0));
+                }
+                None => return None,
+            };
+            Some(Vec2::new(atoms::slider_x(b, along), b.y + b.h / 2.0))
+        })
     }
 
     fn spot(&self, pos: Vec2) -> Option<Spot> {
         if pos.x < self.rect().x + self.left_w() {
-            return (0..self.show.strips.len()).find_map(|i| {
-                let part = self.strip_parts(i).iter().position(|r| r.contains(pos))?;
-                Some([
-                    Spot::Name,
-                    Spot::Mute,
-                    Spot::Solo,
-                    Spot::Volume,
-                    Spot::Try,
-                ][part](i))
-            });
-        }
-        self.rows().into_iter().find_map(|(column, row, _, what)| {
-            if matches!(what, Row::Knob(Knob::LowPass | Knob::HighPass, _))
-                && self.off_box(row).contains(pos)
-            {
-                let kind = if row == 1 {
-                    EffectKind::LowPass
-                } else {
-                    EffectKind::HighPass
-                };
-                return Some(Spot::Toggle(kind));
+            let count = self.show.strips.len();
+            if self.strip_box(count).contains(pos) {
+                return Some(Spot::Add);
             }
-            let (_, value) = self.cell(column, row);
-            value.contains(pos).then_some(match what {
-                Row::Knob(k, _) => Spot::Knob(k),
-                Row::On(kind) | Row::Off(kind) => Spot::Toggle(kind),
-                Row::Under(_) => Spot::Under(if pos.x < value.x + value.w / 2.0 {
-                    -1
-                } else {
-                    1
-                }),
-            })
+            return (0..count)
+                .find(|&i| self.strip_box(i).contains(pos))
+                .map(|i| {
+                    let part = self.strip_parts(i).iter().position(|r| r.contains(pos));
+                    match part {
+                        Some(1) => Spot::Mute(i),
+                        Some(2) => Spot::Solo(i),
+                        Some(3) => Spot::Volume(i),
+                        _ => Spot::Name(i),
+                    }
+                });
+        }
+        if self.hear_box().is_some_and(|r| r.contains(pos)) {
+            return Some(Spot::Hear);
+        }
+        let (card, r) = self.placed().into_iter().find(|(_, r)| r.contains(pos))?;
+        if Self::switch_box(r).contains(pos) {
+            return Some(card.switch);
+        }
+        card.rows.into_iter().enumerate().find_map(|(i, (_, row))| {
+            let value = Self::value_box(r, i);
+            value.contains(pos).then_some(())?;
+            match row {
+                Row::Knob(k, _) => Some(Spot::Knob(k)),
+                Row::Under(_) if pos.x < value.x + value.w / 2.0 => Some(Spot::Under(-1)),
+                Row::Under(_) => Some(Spot::Under(1)),
+                Row::Off => None,
+            }
         })
     }
 
-    /// Where `pos` is along the bar of `spot`.
-    fn along(&self, spot: &Spot, x: f32) -> Option<f32> {
-        let bar = match spot {
-            Spot::Volume(i) => self.strip_parts(*i)[3],
-            Spot::Knob(k) => {
-                let (column, row, ..) = self
-                    .rows()
-                    .into_iter()
-                    .find(|r| matches!(r.3, Row::Knob(other, _) if other == *k))?;
-                self.cell(column, row).1
+    /// Where `pos` is along the bar of `spot`, and where its handle is.
+    fn along(&self, spot: &Spot, pos: Vec2) -> Option<(f32, f32)> {
+        match spot {
+            Spot::Volume(i) => {
+                let bar = self.strip_parts(*i)[3];
+                let at = if self.upright() {
+                    fader_along(bar, pos.y)
+                } else {
+                    atoms::slider_along(bar, pos.x)
+                };
+                Some((at, self.show.strips.get(*i)?.volume))
             }
-            _ => return None,
+            Spot::Knob(k) => self.placed().into_iter().find_map(|(card, r)| {
+                card.rows.iter().enumerate().find_map(|(i, (_, row))| {
+                    let Row::Knob(knob, held) = row else {
+                        return None;
+                    };
+                    (knob == k).then(|| {
+                        let bar = Self::value_box(r, i);
+                        (atoms::slider_along(bar, pos.x), k.along(*held))
+                    })
+                })
+            }),
+            _ => None,
+        }
+    }
+
+    /// How much of its bar half a handle covers.
+    fn reach(&self, spot: &Spot) -> f32 {
+        let run = match spot {
+            Spot::Volume(i) if self.upright() => self.strip_parts(*i)[3].h,
+            Spot::Volume(i) => self.strip_parts(*i)[3].w,
+            _ => 100.0,
         };
-        Some(atoms::slider_along(bar, x))
+        7.0 / (run - 12.0).max(1.0)
     }
 
     fn ask(&mut self, command: SoundCommand) {
         self.base.emit(move |view| StripsAsked { view, command });
     }
+
+    fn paint_strip(&self, ui: &mut UiDrawContext, i: usize, drag: Option<f32>) {
+        let p = style::palette();
+        let small = ui.theme().font_size_small;
+        let size = ui.theme().font_size - 1.0;
+        let strip = &self.show.strips[i];
+        let on = strip.name == self.show.detail.name;
+        let b = self.strip_box(i);
+        ui.draw_background_rounded(b, 8.0, if on { p.selection } else { p.scene_view });
+        let [name, mute, solo, bar] = self.strip_parts(i);
+        // A group in another has a mark before its name, one a level.
+        let text = format!("{}{}", "› ".repeat(strip.depth), strip.name);
+        let text = cut(ui, FontRole::Strong, &text, size, name.w);
+        let font = ui.theme().font(FontRole::Strong);
+        let w = ui.render().measure_line(font, &text, size).width;
+        let inset = if self.upright() {
+            (name.w - w) / 2.0
+        } else {
+            0.0
+        };
+        let at = Vec2::new(name.x + inset, name.y + name.h / 2.0);
+        text_sized(ui, FontRole::Strong, &text, at, size, p.text_strong);
+        paint_letter(ui, mute, "M", strip.muted, Tone::Plain);
+        paint_letter(ui, solo, "S", strip.solo, Tone::Accent);
+        let volume = drag.unwrap_or(strip.volume);
+        let (level, said) = self.strip_level(i);
+        if self.upright() {
+            paint_fader(ui, bar, volume, strip.muted);
+        } else {
+            paint_slider(ui, bar, volume, strip.muted);
+        }
+        paint_meter(ui, level, strip.level);
+        let text = decibels(volume);
+        let font = ui.theme().font(FontRole::Mono);
+        let w = ui.render().measure_line(font, &text, small).width;
+        let x = if self.upright() {
+            said.x - w / 2.0
+        } else {
+            b.x + b.w - 8.0 - w
+        };
+        // Lying down, the unit goes first when both do not fit.
+        let text = if x < said.x && !self.upright() {
+            text.trim_end_matches(" dB").to_string()
+        } else {
+            text
+        };
+        let x = x.max(if self.upright() { b.x } else { said.x + 4.0 });
+        text_sized(
+            ui,
+            FontRole::Mono,
+            &text,
+            Vec2::new(x, said.y),
+            small,
+            p.text_strong,
+        );
+    }
+
+    /// The dashed box that adds a group.
+    fn paint_add(&self, ui: &mut UiDrawContext) {
+        let p = style::palette();
+        let b = self.strip_box(self.show.strips.len());
+        let (x, y, x1, y1) = (b.x + 0.5, b.y + 0.5, b.x + b.w - 0.5, b.y + b.h - 0.5);
+        for (from, to) in [
+            (Vec2::new(x, y), Vec2::new(x1, y)),
+            (Vec2::new(x1, y), Vec2::new(x1, y1)),
+            (Vec2::new(x1, y1), Vec2::new(x, y1)),
+            (Vec2::new(x, y1), Vec2::new(x, y)),
+        ] {
+            let long = (to - from).length();
+            let way = (to - from) / long.max(1.0);
+            let mut at = 3.0;
+            while at < long - 3.0 {
+                let end = (at + 4.0).min(long - 3.0);
+                ui.draw_stroke(&[from + way * at, from + way * end], 1.0, p.raised_border);
+                at += 7.0;
+            }
+        }
+        let c = Vec2::new(b.x + b.w / 2.0, b.y + b.h / 2.0 - 8.0);
+        for d in [Vec2::new(5.0, 0.0), Vec2::new(0.0, 5.0)] {
+            ui.draw_stroke(&[c - d, c + d], 1.5, p.text_muted);
+        }
+        let small = ui.theme().font_size_small;
+        let font = ui.theme().font(FontRole::Body);
+        let w = ui.render().measure_line(font, "Group", small).width;
+        let at = Vec2::new(c.x - w / 2.0, c.y + 17.0);
+        text_sized(ui, FontRole::Body, "Group", at, small, p.text_muted);
+    }
+
+    fn paint_head(&self, ui: &mut UiDrawContext) {
+        let Some(i) = self.selected() else { return };
+        let p = style::palette();
+        let strip = &self.show.strips[i];
+        let d = self.detail_box();
+        let mid = d.y - self.held().down.min(self.overflow()) + HEAD_H / 2.0 - 1.0;
+        let size = ui.theme().font_size;
+        let hear = self.hear_box();
+        let end = hear.map_or(d.x + d.w, |h| h.x - space::SM);
+        let title = ui.theme().font_size_large;
+        let name = cut(ui, FontRole::Strong, &strip.name, title, end - d.x);
+        let font = ui.theme().font(FontRole::Strong);
+        let w = ui.render().measure_line(font, &name, title).width;
+        let at = Vec2::new(d.x, mid);
+        text_sized(ui, FontRole::Strong, &name, at, title, p.text_strong);
+        // What sounds in it now.
+        let x = d.x + w + space::SM;
+        if end - x > 24.0 {
+            let text = cut(ui, FontRole::Body, &strip.sounding, size, end - x);
+            let at = Vec2::new(x, mid);
+            text_sized(ui, FontRole::Body, &text, at, size, p.playing_text);
+        }
+        if let Some(h) = hear {
+            ui.draw_background_rounded(h, p.radius_tab, p.button);
+            let x = h.x + space::SM;
+            ui.render().draw_triangle(
+                Vec2::new(x, mid - 5.0),
+                Vec2::new(x + 8.0, mid),
+                Vec2::new(x, mid + 5.0),
+                p.text,
+            );
+            let at = Vec2::new(x + 15.0, mid);
+            text_sized(ui, FontRole::Body, "Hear it", at, size, p.text);
+        }
+    }
+
+    fn paint_card(&self, ui: &mut UiDrawContext, card: &Card, r: Rect, drag: Option<(Knob, f32)>) {
+        let p = style::palette();
+        let size = ui.theme().font_size;
+        let small = size - 1.0;
+        ui.draw_background_rounded(r, 8.0, p.scene_view);
+        let at = Vec2::new(r.x + CARD_X, r.y + CARD_Y + 10.0);
+        let room = Self::switch_box(r).x - at.x - space::XS;
+        let title = cut(ui, FontRole::Body, card.title, size, room);
+        text_sized(ui, FontRole::Body, &title, at, size, p.text_strong);
+        paint_switch(ui, Self::switch_box(r), card.on);
+        for (i, (label, row)) in card.rows.iter().enumerate() {
+            let value = Self::value_box(r, i);
+            let mid = value.y + value.h / 2.0;
+            let at = Vec2::new(r.x + CARD_X, mid);
+            text_sized(ui, FontRole::Body, label, at, small, p.text_muted);
+            let said = match row {
+                Row::Knob(knob, held) => {
+                    let (along, shown) = match drag {
+                        Some((k, along)) if k == *knob => (along, knob.at(along)),
+                        _ => (knob.along(*held), *held),
+                    };
+                    paint_slider(ui, value, along, false);
+                    knob.text(shown)
+                }
+                Row::Off => {
+                    paint_slider(ui, value, 0.0, true);
+                    "off".into()
+                }
+                Row::Under(group) => {
+                    let text = format!("‹  {group}  ›");
+                    let room = r.x + r.w - CARD_X - value.x;
+                    let text = cut(ui, FontRole::Body, &text, size, room);
+                    let at = Vec2::new(value.x, mid);
+                    text_sized(ui, FontRole::Body, &text, at, size, p.text_strong);
+                    continue;
+                }
+            };
+            if r.w < NUMBERS {
+                continue;
+            }
+            let font = ui.theme().font(FontRole::Mono);
+            let w = ui.render().measure_line(font, &said, small).width;
+            let at = Vec2::new(r.x + r.w - CARD_X - w, mid);
+            text_sized(ui, FontRole::Mono, &said, at, small, p.text_strong);
+        }
+    }
 }
 
-/// One row of the detail.
+/// One row of a card.
 #[derive(Debug, Clone, PartialEq)]
 enum Row {
     Knob(Knob, f32),
-    On(EffectKind),
-    Off(EffectKind),
+    /// A filter's, while it is off.
+    Off,
     Under(String),
 }
 
@@ -464,18 +815,25 @@ impl Control for Strips {
             Spot::Name(i) => SoundCommand::Select(strip(i)),
             Spot::Mute(i) => SoundCommand::Mute(strip(i)),
             Spot::Solo(i) => SoundCommand::Solo(strip(i)),
-            Spot::Try(i) => SoundCommand::Audition(strip(i)),
+            Spot::Add => SoundCommand::NewGroup(String::new()),
+            Spot::Hear => SoundCommand::Audition(detail),
             Spot::Toggle(kind) => SoundCommand::Toggle(detail, kind),
+            Spot::Ducking if self.show.detail.duck.is_some() => SoundCommand::StopDucking(detail),
+            Spot::Ducking => SoundCommand::DuckUnder(detail, 1),
             Spot::Under(step) => SoundCommand::DuckUnder(detail, step),
-            Spot::Volume(i) => {
-                let name = strip(i);
-                let along = self.along(&spot, pos.x).unwrap_or_default();
-                self.held().drag = Some((spot, name, along));
-                return;
-            }
-            Spot::Knob(_) => {
-                let along = self.along(&spot, pos.x).unwrap_or_default();
-                self.held().drag = Some((spot, detail, along));
+            Spot::Volume(_) | Spot::Knob(_) => {
+                let name = match spot {
+                    Spot::Volume(i) => strip(i),
+                    _ => detail,
+                };
+                let (along, handle) = self.along(&spot, pos).unwrap_or_default();
+                // The handle stays where it was taken; the bar elsewhere
+                // brings it there.
+                let held = (along - handle).abs() <= self.reach(&spot);
+                let start = if held { handle } else { along };
+                let mut state = self.held();
+                state.grab = held.then_some((handle - along, handle));
+                state.drag = Some((spot, name, start));
                 return;
             }
         };
@@ -484,10 +842,12 @@ impl Control for Strips {
 
     fn on_mouse_drag(&mut self, pos: Vec2) {
         let spot = self.held().drag.as_ref().map(|d| d.0.clone());
-        if let Some(along) = spot.and_then(|s| self.along(&s, pos.x))
-            && let Some(drag) = &mut self.held().drag
-        {
-            drag.2 = along;
+        if let Some((along, _)) = spot.and_then(|s| self.along(&s, pos)) {
+            let mut held = self.held();
+            let from = held.grab.map_or(0.0, |g| g.0);
+            if let Some(drag) = &mut held.drag {
+                drag.2 = (along + from).clamp(0.0, 1.0);
+            }
         }
     }
 
@@ -496,10 +856,16 @@ impl Control for Strips {
             return;
         }
         // Written once, when the bar is let go.
-        let drag = self.held().drag.take();
+        let (drag, grab) = {
+            let mut held = self.held();
+            (held.drag.take(), held.grab.take())
+        };
         let Some((spot, name, along)) = drag else {
             return;
         };
+        if grab.is_some_and(|(_, was)| (along - was).abs() < 1e-4) {
+            return;
+        }
         let knob = match spot {
             Spot::Volume(_) => Knob::Volume,
             Spot::Knob(k) => k,
@@ -508,92 +874,56 @@ impl Control for Strips {
         self.ask(SoundCommand::Set(name, knob, knob.at(along)));
     }
 
-    fn on_mouse_wheel(&mut self, delta: f32) {
-        let most = (self.show.strips.len() as f32 * ROW_H + 8.0 - self.rect().h).max(0.0);
-        let ducks = if self.show.detail.duck.is_some() {
-            6
+    /// A fader goes back to 0 dB.
+    fn on_double_click(&mut self, pos: Vec2) {
+        if let Some(Spot::Volume(i)) = self.spot(pos) {
+            self.held().drag = None;
+            let name = self.show.strips[i].name.clone();
+            self.ask(SoundCommand::Set(name, Knob::Volume, 1.0));
+        }
+    }
+
+    /// Up and down moves the detail, sideways (or with Shift) the
+    /// strips; either moves the one that alone does not fit.
+    fn on_mouse_wheel_2d(&mut self, delta: Vec2, mods: KeyMods) {
+        let (across, down) = (self.across(), self.overflow());
+        let sideways = if mods.shift || down == 0.0 {
+            delta.x + delta.y
         } else {
-            4
+            delta.x
         };
-        let down = self.overflow_of(ducks);
         let mut held = self.held();
-        held.scroll = (held.scroll - delta).clamp(0.0, most);
-        held.down = (held.down - delta).clamp(0.0, down);
+        held.scroll = (held.scroll.min(across) - sideways).clamp(0.0, across);
+        if !mods.shift {
+            held.down = (held.down.min(down) - delta.y).clamp(0.0, down);
+        }
     }
 
     fn draw_control(&self, ui: &mut UiDrawContext) {
         let r = self.rect();
         let p = style::palette();
-        let small = ui.theme().font_size_small;
         let left = self.left_w();
         let drag = self.held().drag.clone();
         ui.draw_background(r, p.dock);
-        ui.push_clip(r);
-        ui.draw_background(Rect::new(r.x + left, r.y, 1.0, r.h), p.line);
         ui.push_clip(Rect::new(r.x, r.y, left, r.h));
-        for (i, strip) in self.show.strips.iter().enumerate() {
-            let [name, mute, solo, bar, try_] = self.strip_parts(i);
-            let base = name.y + name.h - 4.0;
-            if strip.name == self.show.detail.name {
-                let row = Rect::new(r.x + 2.0, name.y - 1.0, left - 4.0, ROW_H - 2.0);
-                ui.draw_background_rounded(row, 5.0, p.selection);
-            }
-            let indent = 10.0 * strip.depth as f32;
-            ui.draw_text(&strip.name, Vec2::new(name.x + indent, base), small, p.text);
-            paint_letter(ui, mute, "M", strip.muted, Tone::Error);
-            paint_letter(ui, solo, "S", strip.solo, Tone::Held);
-            let volume = match &drag {
-                Some((Spot::Volume(at), _, along)) if *at == i => *along,
-                _ => strip.volume,
+        for i in 0..self.show.strips.len() {
+            let moved = match &drag {
+                Some((Spot::Volume(at), _, along)) if *at == i => Some(*along),
+                _ => None,
             };
-            // How loud it is now, under the volume.
-            let (low, high) = (bar.h - METER_H, METER_H);
-            paint_slider(ui, Rect::new(bar.x, bar.y, bar.w, low), volume, strip.muted);
-            paint_meter(ui, Rect::new(bar.x, bar.y + low, bar.w, high), strip.level);
-            if strip.tries {
-                let (x, y) = (try_.x + 5.0, try_.y + 3.0);
-                ui.render().draw_triangle(
-                    Vec2::new(x, y),
-                    Vec2::new(x + 9.0, y + (try_.h - 6.0) / 2.0),
-                    Vec2::new(x, y + try_.h - 6.0),
-                    p.text_secondary,
-                );
-            }
-            ui.draw_text(
-                &strip.sounding,
-                Vec2::new(try_.x + try_.w + 8.0, base),
-                small,
-                p.playing_text,
-            );
+            self.paint_strip(ui, i, moved);
         }
+        self.paint_add(ui);
         ui.pop_clip();
-        for (column, row, label, what) in self.rows() {
-            let (name, value) = self.cell(column, row);
-            let base = name.y + name.h - 4.0;
-            ui.draw_text(label, Vec2::new(name.x, base), small, p.text_secondary);
-            match what {
-                Row::Knob(knob, held) => {
-                    let (along, shown) = match &drag {
-                        Some((Spot::Knob(k), _, along)) if *k == knob => (*along, knob.at(*along)),
-                        _ => (knob.along(held), held),
-                    };
-                    paint_slider(ui, value, along, false);
-                    let at = Vec2::new(value.x + value.w + 6.0, base);
-                    ui.draw_text(&knob.text(shown), at, small, p.text);
-                    if matches!(knob, Knob::LowPass | Knob::HighPass) {
-                        let off = self.off_box(row);
-                        ui.draw_text("×", Vec2::new(off.x + 2.0, base), small, p.text_muted);
-                    }
-                }
-                Row::On(_) | Row::Off(_) => {
-                    let on = matches!(what, Row::On(_));
-                    paint_switch(ui, value, on);
-                }
-                Row::Under(group) => {
-                    let text = format!("‹  {group}  ›");
-                    ui.draw_text(&text, Vec2::new(value.x, base), small, p.text);
-                }
-            }
+        ui.draw_background(Rect::new(r.x + left + 2.0, r.y, 1.0, r.h), p.line);
+        ui.push_clip(r);
+        self.paint_head(ui);
+        let moved = match drag {
+            Some((Spot::Knob(k), _, along)) => Some((k, along)),
+            _ => None,
+        };
+        for (card, at) in self.placed() {
+            self.paint_card(ui, &card, at, moved);
         }
         ui.pop_clip();
     }
@@ -614,6 +944,11 @@ pub struct SoundPanel {
     pub redo: NodeId,
     pub new_name: NodeId,
     pub strips: NodeId,
+    ui_root: NodeId,
+    /// Around the new group's name, shown while it is asked for.
+    naming: NodeId,
+    /// Frames until the name's field has the keys.
+    settling: u8,
     shown: Option<SoundShow>,
 }
 
@@ -641,29 +976,27 @@ impl ember_scene::NodeName for SoundPanel {
 impl SoundPanel {
     pub fn build(tree: &mut NodeTree, ui_root: NodeId, layout: &EditorLayout) -> Self {
         let frame = dock_frame(tree, ui_root, BottomTab::Sound);
+        let quiet = head_button(
+            tree,
+            frame.actions,
+            "Mute the editor",
+            "Mute the editor: play without its sound",
+        );
         let undo = head_button(tree, frame.actions, "Undo", "Take the last change back");
         let redo = head_button(tree, frame.actions, "Redo", "Do it again");
-        let row = super::add(
+        let naming = super::add(
             tree,
             frame.column,
-            HBox::new()
-                .with_spacing(style::space::XS)
-                .with_min_size(Vec2::new(0.0, style::CONTROL_H)),
+            HBox::new().with_min_size(Vec2::new(0.0, style::CONTROL_H)),
         );
         let new_name = super::add(
             tree,
-            row,
+            naming,
             TextInput::new()
-                .with_placeholder("New group")
-                .with_min_size(Vec2::new(130.0, style::CONTROL_H)),
+                .with_placeholder("The group's name, then Return")
+                .with_min_size(Vec2::new(240.0, style::CONTROL_H)),
         );
-        let quiet = super::add(
-            tree,
-            row,
-            Button::new("Quiet")
-                .flat()
-                .with_tooltip("Play without its sound"),
-        );
+        set_visible(tree, naming, false);
         let strips = super::add(tree, frame.column, Strips::new().expanding());
         let built = Self {
             name: "SoundPanel".into(),
@@ -676,6 +1009,9 @@ impl SoundPanel {
             redo,
             new_name,
             strips,
+            ui_root,
+            naming,
+            settling: 0,
             shown: None,
         };
         built.place(tree, layout);
@@ -689,6 +1025,7 @@ impl SoundPanel {
     /// The head buttons' icons.
     pub fn set_icons(&self, tree: &mut NodeTree, sheet: IconSheet) {
         let buttons = [
+            (self.quiet, Icon::AudioPlayer),
             (self.undo, Icon::Undo),
             (self.redo, Icon::Redo),
             (self.hide, Icon::Close),
@@ -704,16 +1041,47 @@ impl SoundPanel {
             self.shown = None;
             return;
         };
+        self.follow_name(tree);
         if self.shown.as_ref() == Some(show) {
             return;
         }
         super::set_label(tree, self.note, show.note.as_str());
-        let quiet = if show.quiet { "● Quiet" } else { "Quiet" };
-        super::set_button(tree, self.quiet, quiet);
+        if let Some(b) = node_mut::<Button>(tree, self.quiet) {
+            b.set_selected(show.quiet);
+        }
         if let Some(s) = node_mut::<Strips>(tree, self.strips) {
             s.show = show.clone();
         }
         self.shown = Some(show.clone());
+    }
+
+    /// Ask for a new group's name, or stop asking.
+    fn ask_name(&mut self, tree: &mut NodeTree, on: bool) {
+        set_visible(tree, self.naming, on);
+        self.settling = if on { 3 } else { 0 };
+        let input = on.then_some(self.new_name);
+        if let Some(root) = node_mut::<UiRoot>(tree, self.ui_root) {
+            root.request_focus(input);
+        }
+    }
+
+    /// The name's field goes when the keys go elsewhere.
+    fn follow_name(&mut self, tree: &mut NodeTree) {
+        if !super::is_shown(tree, self.naming) {
+            return;
+        }
+        let Some(root) = node_mut::<UiRoot>(tree, self.ui_root) else {
+            return;
+        };
+        if root.focused() == Some(self.new_name) {
+            self.settling = 0;
+        } else if self.settling > 0 {
+            // It takes the keys once it has been laid out.
+            self.settling -= 1;
+            root.request_focus(Some(self.new_name));
+        } else {
+            set_visible(tree, self.naming, false);
+        }
     }
 
     fn on_click(&self, button: NodeId) -> Option<EditorCommand> {
@@ -760,6 +1128,7 @@ impl ember_scene::Node for SoundPanel {
             if let Some(f) = node_mut::<TextInput>(ctx.tree(), ev.input) {
                 f.set_text("");
             }
+            ask_name(ctx, me, false);
             send(
                 ctx,
                 EditorCommand::Sound(SoundCommand::NewGroup(ev.text.clone())),
@@ -768,9 +1137,106 @@ impl ember_scene::Node for SoundPanel {
         ctx.connect::<StripsAsked>(me, move |ctx, ev| {
             let me = ctx.current_id();
             let mine = node_mut::<SoundPanel>(ctx.tree(), me).is_some_and(|p| p.strips == ev.view);
-            if mine {
+            if ev.command == SoundCommand::NewGroup(String::new()) {
+                if mine {
+                    ask_name(ctx, me, true);
+                }
+            } else if mine {
                 send(ctx, EditorCommand::Sound(ev.command.clone()));
             }
         });
+    }
+}
+
+/// [`SoundPanel::ask_name`] on the panel `me`.
+fn ask_name(ctx: &mut NodeContext, me: NodeId, on: bool) {
+    let Some(mut panel) = node_mut::<SoundPanel>(ctx.tree(), me).cloned() else {
+        return;
+    };
+    panel.ask_name(ctx.tree(), on);
+    if let Some(slot) = node_mut::<SoundPanel>(ctx.tree(), me) {
+        *slot = panel;
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn strips(w: f32, h: f32) -> Strips {
+        let mut s = Strips::new();
+        let strip = |name: &str| Strip {
+            name: name.into(),
+            volume: 0.5,
+            tries: true,
+            ..Strip::default()
+        };
+        s.show.strips = ["music", "effects", "voice"].map(strip).into();
+        s.show.detail = Detail {
+            name: "effects".into(),
+            volume: 0.5,
+            echo: Some([0.25, 0.4, 0.35]),
+            duck: Some(("music".into(), 0.35, 0.5)),
+            ..Detail::default()
+        };
+        s.set_rect(Rect::new(10.0, 20.0, w, h));
+        s
+    }
+
+    #[test]
+    fn a_volume_reads_in_decibels() {
+        assert_eq!(decibels(1.0), "0.0 dB");
+        assert_eq!(decibels(0.69), "−3.2 dB");
+        assert_eq!(decibels(0.0), "−∞ dB");
+        assert_eq!(Knob::LowPass.text(2_400.0), "2.4 k");
+        assert_eq!(Knob::EchoMix.text(0.18), "18 %");
+    }
+
+    #[test]
+    fn every_part_answers_where_it_is_drawn_upright_or_lying() {
+        for (w, h) in [(900.0, 260.0), (900.0, 62.0), (420.0, 170.0)] {
+            let s = strips(w, h);
+            for (part, spot) in [
+                Spot::Name(1),
+                Spot::Mute(1),
+                Spot::Solo(1),
+                Spot::Volume(1),
+                Spot::Hear,
+            ]
+            .into_iter()
+            .enumerate()
+            {
+                let at = s.strip_point(1, part);
+                assert_eq!(s.spot(at), Some(spot), "{w}×{h}, {at}");
+                assert!(s.rect().contains(at));
+            }
+        }
+    }
+
+    #[test]
+    fn a_double_click_puts_a_fader_back_and_a_press_alone_moves_nothing() {
+        let mut s = strips(900.0, 260.0);
+        let cap = s.detail_point("Volume", 0.5).unwrap();
+        s.on_mouse_down(MouseButton::Left, cap);
+        s.on_mouse_drag(cap);
+        s.on_mouse_up(MouseButton::Left, cap);
+        assert_eq!(s.base().queued_signals(), 0);
+        s.on_mouse_down(MouseButton::Left, cap);
+        s.on_double_click(cap);
+        s.on_mouse_drag(cap);
+        s.on_mouse_up(MouseButton::Left, cap);
+        assert_eq!(s.base().queued_signals(), 1, "back to 0 dB, once");
+    }
+
+    #[test]
+    fn what_does_not_fit_scrolls() {
+        let mut s = strips(420.0, 62.0);
+        let hidden = s.detail_point("High-pass", 0.5).unwrap();
+        assert!(!s.rect().contains(hidden));
+        s.on_mouse_wheel_2d(Vec2::new(0.0, -900.0), KeyMods::default());
+        assert!(s.rect().contains(s.detail_point("High-pass", 0.5).unwrap()));
+        let first = s.strip_point(0, 0).x;
+        s.on_mouse_wheel_2d(Vec2::new(-900.0, 0.0), KeyMods::default());
+        assert!(s.strip_point(0, 0).x < first);
     }
 }
