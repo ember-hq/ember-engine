@@ -99,6 +99,8 @@ pub struct NodeTree {
     view: Option<WorldView>,
     /// A tool's camera in place of the view's, for drawing only.
     seen_from: Option<ember_servers::Camera2d>,
+    /// Pixels of a sharp-pixel picture to a unit, less one.
+    picture_detail: u32,
     view_set: bool,
     /// The sounds that have a place (ADR-157).
     pub(crate) places: crate::sound_places::Places,
@@ -1306,6 +1308,17 @@ impl NodeTree {
         if let Some(slot) = self.nodes.get_mut(id) {
             slot.sounds.retain(|s| *s != sound);
         }
+    }
+
+    /// How many pixels of a sharp-pixel picture go to one unit, each way
+    /// (`picture_scale` in a project's `window`).
+    pub fn set_picture_scale(&mut self, scale: u32) {
+        self.picture_detail = scale.saturating_sub(1);
+    }
+
+    /// See [`set_picture_scale`](Self::set_picture_scale). 1 by default.
+    pub fn picture_scale(&self) -> u32 {
+        self.picture_detail + 1
     }
 
     /// Draw the world through `camera` instead of the game's own view

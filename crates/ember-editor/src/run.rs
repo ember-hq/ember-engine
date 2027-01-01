@@ -286,6 +286,9 @@ pub fn launch(classes: ClassDB) {
         }
         return;
     }
+    if args.first().is_some_and(|a| a == "types") {
+        std::process::exit(crate::cli::types(&args[1..], classes));
+    }
     let mut classes = run_command(&args, classes);
     let launch = Launch::parse(args).unwrap_or_else(|e| {
         eprintln!("ember-editor: {e}");

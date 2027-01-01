@@ -1300,6 +1300,8 @@ where
     let mut game = SceneLoop::new(tree, renderer, audio, Rect::new(0.0, 0.0, vw, vh))
         .with_class_db(setup.classes.clone())
         .with_project(setup.project);
+    let file = std::fs::read_to_string(setup.dir.join(PROJECT_FILE)).map_err(|e| e.to_string())?;
+    game = game.with_picture_scale(Project::picture_scale(&file).map_err(|e| e.to_string())?);
     if let Some(map) = setup.actions.cloned() {
         game = game.with_action_map(map);
     }
