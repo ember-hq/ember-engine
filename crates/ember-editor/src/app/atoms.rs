@@ -51,14 +51,21 @@ fn text_at(ui: &mut UiDrawContext, font: FontRole, text: &str, x: f32, mid_y: f3
     text_sized(ui, font, text, Vec2::new(x, mid_y), size, c);
 }
 
-fn text_sized(ui: &mut UiDrawContext, font: FontRole, text: &str, at: Vec2, size: f32, c: Color) {
+pub(super) fn text_sized(
+    ui: &mut UiDrawContext,
+    font: FontRole,
+    text: &str,
+    at: Vec2,
+    size: f32,
+    c: Color,
+) {
     let font = ui.theme().font(font);
     let m = ui.render().measure_line(font, text, size);
     let y = at.y - m.height / 2.0 + m.offset_y;
     ui.draw_text_in(font, text, Vec2::new(at.x, y), size, c);
 }
 
-fn dot(ui: &mut UiDrawContext, x: f32, mid_y: f32, c: Color) {
+pub(super) fn dot(ui: &mut UiDrawContext, x: f32, mid_y: f32, c: Color) {
     let r = Rect::new(x, mid_y - DOT / 2.0, DOT, DOT);
     ui.draw_background_rounded(r, DOT / 2.0, c);
 }

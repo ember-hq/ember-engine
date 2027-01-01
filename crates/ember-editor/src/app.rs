@@ -58,6 +58,7 @@ pub mod live_view;
 mod machine;
 pub mod machine_view;
 pub mod menu;
+pub mod molecules;
 pub mod outline;
 pub mod output;
 pub mod pace;
