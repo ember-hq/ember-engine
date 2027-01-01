@@ -5260,6 +5260,7 @@ impl EditorApp {
         );
         if let Some(z) = node_mut::<ZoomBar>(tree, p.zoom).cloned() {
             z.sync(tree, scene_front, area, zoom, fitted);
+            z.show_grid(tree, self.show_grid);
         }
         // The gizmo's tools; a tile brush tool hides them, leaving the
         // whole view to paint in.
@@ -7272,6 +7273,7 @@ pub fn attach_editor(tree: &mut NodeTree, app: EditorApp) -> NodeId {
             .register::<molecules::TimeTrack>()
             .register::<review_view::DiffLines>()
             .register::<frame::Frame>()
+            .register::<prop_row::LayerBoxes>()
             .register::<flame::FlameMark>()
             .register::<TerminalView>()
             .register::<ConsoleInput>()

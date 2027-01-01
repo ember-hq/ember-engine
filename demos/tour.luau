@@ -323,6 +323,7 @@ demo.key("left", 0.6)
 demo.key("up", 0.8)
 
 demo.say("The Console runs Luau inside the running game.")
+demo.key("cmd+j")
 demo.click({ tab = "Console" })
 demo.say("Where is the firefly now?")
 demo.click({ text = "Type Luau, Enter runs it" })
