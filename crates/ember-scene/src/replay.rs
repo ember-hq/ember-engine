@@ -111,10 +111,11 @@ impl InputState {
 
     pub fn to_input(&self) -> Input {
         let bit = |i: u16| self.buttons & (1 << i) != 0;
-        let mut app = AppState::default();
-        app.hidden = self.hidden;
-        app.focused = !self.unfocused;
-        app.quitting = self.quitting;
+        let app = AppState {
+            hidden: self.hidden,
+            focused: !self.unfocused,
+            quitting: self.quitting,
+        };
         Input {
             mouse_pos: self.mouse.into(),
             mouse_left_pressed: bit(0),
@@ -180,7 +181,7 @@ pub enum Given {
     Nothing,
     /// A new one, the same as the last.
     Same,
-    New(InputState),
+    New(Box<InputState>),
 }
 
 /// One frame of a run.
@@ -313,7 +314,7 @@ impl Recorder {
             Some(state) if self.last.as_ref() == Some(&state) => Given::Same,
             Some(state) => {
                 self.last = Some(state.clone());
-                Given::New(state)
+                Given::New(Box::new(state))
             }
         };
         let canvas = (canvas.x, canvas.y, canvas.w, canvas.h);

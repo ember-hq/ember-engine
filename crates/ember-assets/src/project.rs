@@ -586,7 +586,7 @@ pub const NOT_SHIPPED: [&str; 5] = ["export/", "dist/", "target/", "tools/", "no
 
 /// The files a build of the game in `root` ships (the editor's Export,
 /// `ember-player --index`, so `scripts/build-player-web.sh`): its
-/// [`index_files`] without the [`NOT_SHIPPED`] folders, what its
+/// [`index_files`] without replays, the [`NOT_SHIPPED`] folders, what its
 /// project file's `export: (leave_out: [...])` names, and the plugin
 /// files no build takes ([`ShippedPlugins`]: a plugin that is off or
 /// does not ship, and every plugin's `editor/` and `tests/`).
@@ -600,6 +600,8 @@ pub fn shipped_files(root: &Path) -> Result<Vec<String>, AssetError> {
         .into_iter()
         .filter(|f| {
             !NOT_SHIPPED.iter().any(|dir| f.starts_with(dir))
+                // Recorded runs (ADR-161) are for the developer.
+                && !f.ends_with(".ereplay")
                 && !game.export.leaves_out(f)
                 && plugins.takes(f)
         })

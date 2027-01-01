@@ -149,6 +149,30 @@ end
 Other scenes (`forest_test.escene`, a scene to try things by hand) are
 not test scenes: only the `.test.escene` ending counts.
 
+### A bug as a test
+
+A replay holds the input of a run that showed a bug (**Run > Save
+Replay** in the editor, or `replay.save()` in the game). A test scene
+plays it again and checks:
+
+```luau
+function ready(self)
+    test.replay("replays/stuck.ereplay")
+end
+
+function process(self, dt)
+    if test.replayed() then
+        check(self:get_node("Level/Player").position.y < 400, "not in the pit")
+        test.pass()
+    end
+end
+```
+
+The test scene has the recording's scene as a child (`instance:`), so a
+node's path starts with that child's name. `test.replay` starts the scene
+again with the recording's random seed and saves, then takes its input
+frame by frame. Keep `--frames` above the replay's length.
+
 ## Run them
 
 ```bash

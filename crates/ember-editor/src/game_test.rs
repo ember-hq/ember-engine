@@ -684,8 +684,8 @@ impl<B: Backend> Playing<B> {
             Given::Nothing => None,
             Given::Same => replay.last.clone(),
             Given::New(state) => {
-                replay.last = Some(state.clone());
-                Some(state.clone())
+                replay.last = Some((**state).clone());
+                Some((**state).clone())
             }
         };
         if replay.next == replay.recording.frames.len() {

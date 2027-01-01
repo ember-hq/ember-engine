@@ -1,6 +1,6 @@
 # ADR-161: Record a run, replay it, rewind
 
-Status: proposed 2027-01-01. Round 3 of 0.6.4 ("AI and developer
+Status: accepted 2027-01-01. Round 3 of 0.6.4 ("AI and developer
 together").
 
 ## Context
@@ -27,8 +27,9 @@ fixed?", and the fingerprints say at which second the run first differed.
 
 ### In the editor
 
-- Play always records, the last ten minutes at most. Nothing is written
-  until you ask.
+- Play always records the run from its start, up to an hour. Nothing is
+  written until you ask. (A replay runs the game from the start, so it
+  cannot keep only the last minutes.)
 - While held, a **time bar** under the game: drag back to rewind, drag
   forward to replay, **Play From Here** to take over with your own keys.
 - **Run > Save Replay** and **Open Replay**. Saves go to `replays/` in the
@@ -44,7 +45,7 @@ heavy one takes longer.
 Off unless the game asks:
 
 ```lua
-replay.record()              -- keep the last ten minutes
+replay.record()              -- in the first scene's ready
 replay.save("stuck-in-wall") -- a file on desktop, a download on the web
 ```
 

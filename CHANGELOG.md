@@ -9,6 +9,11 @@ the starter kit.
 
 ### Added
 
+- **Replays** (ADR-161): Play records each run. Hold the game, drag the
+  time bar back, play from there; save a run and open it again. A shipped
+  game can save one (`replay.record()`, `replay.save()`), a test scene can
+  play one (`test.replay`), and MCP has `save_replay`, `open_replay` and
+  `seek`.
 - **Keep or reject an AI's changes** (ADR-160): a chip in the top bar and
   a window list what changed since its task began. MCP tools `start_task`
   and `review_changes`, and `editor.changes()`.

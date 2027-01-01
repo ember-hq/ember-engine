@@ -108,8 +108,8 @@ impl PlaySession {
             Given::Nothing => None,
             Given::Same => replay.last.clone(),
             Given::New(state) => {
-                replay.last = Some(state.clone());
-                Some(state)
+                replay.last = Some((*state).clone());
+                Some(*state)
             }
         };
         if let Some(input) = input {
@@ -137,10 +137,7 @@ impl PlaySession {
         if let Some(replay) = &mut self.replaying {
             replay.owed += dt.clamp(0.0, 0.1);
         }
-        loop {
-            let Some(replay) = &mut self.replaying else {
-                break;
-            };
+        while let Some(replay) = &mut self.replaying {
             let next = replay.recording.frames.get(replay.next).map(|f| f.dt);
             let Some(next) = next.filter(|&next| next <= replay.owed + 1e-4) else {
                 break;

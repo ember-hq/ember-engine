@@ -5,6 +5,7 @@ use std::path::{Path, PathBuf};
 use ember_assets::AssetServer;
 use ember_editor::{Document, PlaySession};
 use ember_input::{ActionMap, Input, Key};
+use ember_scene::SceneLoop;
 use ember_scene::replay::{Recording, fingerprint};
 use ember_servers::MockRenderer;
 
@@ -105,6 +106,14 @@ fn a_saved_run_replays_to_the_same_places() {
         recording,
         "what was replayed is recorded"
     );
+    // A saved replay is not part of a build of the game.
+    std::fs::create_dir_all(game.join("replays")).unwrap();
+    std::fs::write(game.join("replays/mine.ereplay"), "").unwrap();
+    let shipped = ember_assets::project::shipped_files(&game).unwrap();
+    assert!(
+        !shipped.iter().any(|f| f.ends_with(".ereplay")),
+        "{shipped:?}"
+    );
     let _ = std::fs::remove_dir_all(game);
 }
 
@@ -185,7 +194,6 @@ fn a_recording_becomes_a_test_scene() {
 
 #[test]
 fn a_shipped_game_saves_a_replay_the_editor_plays() {
-    use ember::project::LoadedProject;
     use ember_core::{MainLoop, PlatformRequest};
     use ember_input::InputSink;
     use ember_servers::MockAudio;
@@ -203,15 +211,32 @@ fn a_shipped_game_saves_a_replay_the_editor_plays() {
     );
     std::fs::write(&script, text).unwrap();
 
-    let assets = AssetServer::new(&game).unwrap();
-    let source = ember_assets::project::DirSource::new(&game);
-    let mut run = LoadedProject::load_from(&source, Some(&assets), |_| {}, None)
+    // The loop `ember-player` runs, its recorder and script host.
+    let (doc, map) = open(&game);
+    let mut tree = ember_scene::NodeTree::new();
+    let root = doc
+        .to_scene()
         .unwrap()
-        .with_storage(ember_assets::storage::Storage::in_dir(
-            "t",
-            game.join("saves"),
-        ))
-        .playing(MockRenderer::new(), MockAudio::new(), assets);
+        .instantiate_with(doc.classes(), doc.resource_assets().unwrap(), &mut tree)
+        .unwrap();
+    tree.set_root(root);
+    ember_scene::attach_resources(&mut tree, root, doc.resource_assets().unwrap());
+    let recorder = ember_scene::replay::Recorder::new("scenes/main.escene", 7);
+    let folder = game.clone();
+    let host = ember_script::LuaHost::new(move |p| std::fs::read_to_string(folder.join(p)).ok())
+        .unwrap()
+        .with_random_seed(7)
+        .with_classes(doc.shared_classes());
+    let mut run = SceneLoop::new(
+        tree,
+        MockRenderer::new(),
+        MockAudio::new(),
+        ember_core::math::Rect::new(0.0, 0.0, 960.0, 540.0),
+    )
+    .with_assets(std::sync::Arc::new(AssetServer::new(&game).unwrap()))
+    .with_action_map(map.clone())
+    .with_recorder(recorder)
+    .with_scripts(Box::new(host));
     assert!(run.init());
     let mut saved = None;
     for i in 0..120 {
@@ -233,7 +258,6 @@ fn a_shipped_game_saves_a_replay_the_editor_plays() {
     let recording = Recording::from_text(&text).unwrap();
     assert_eq!(recording.frames.len(), 120);
 
-    let (doc, map) = open(&game);
     let mut out = MockRenderer::new();
     let mut again =
         PlaySession::start_replay(&doc, Some(&map), &mut out, recording, Default::default())
