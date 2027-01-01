@@ -520,6 +520,13 @@ impl PlaySession {
         let step = self.apply_scene_change(rendering, classes);
         let ran = (self.stepped - before) as u32;
         self.recorder.frame(dt, ran, canvas, &self.tree);
+        if let Some(name) = self.tree.take_replay_save() {
+            self.tree
+                .request_platform(ember_core::PlatformRequest::SaveFile {
+                    name: format!("{}.ereplay", name.trim_end_matches(".ereplay")),
+                    text: self.recorder.recording().to_text(),
+                });
+        }
         match step {
             PlayStep::Running if self.tree.quit_requested() => PlayStep::Quit,
             step => step,

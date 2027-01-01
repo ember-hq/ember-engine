@@ -42,6 +42,8 @@ name = "ember-editor"
 path = "src/main.rs"
 
 [dev-dependencies]
+# A shipped game's replay, opened here (ADR-161).
+ember = { workspace = true, features = ["script"] }
 ember-aseprite.workspace = true
 hound.workspace = true
 vorbis_rs.workspace = true

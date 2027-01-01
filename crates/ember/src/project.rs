@@ -269,12 +269,29 @@ impl LoadedProject {
             .any(|(id, _)| self.tree.script(id).is_some());
         let dev_console = self.dev_console;
         let plugins = self.plugins.clone();
+        // Another run, other numbers; its replay uses this one again.
+        let seed = ember_core::wall::now().map_or(1, |s| (s * 1000.0) as u64 as u32);
+        let scene = self.tree.scene_path().unwrap_or_default().to_string();
+        let recorder = ember_scene::replay::Recorder::new(&scene, seed);
+        let log = recorder.save_log();
         let game = self
             .scene_loop(rendering, audio)
             .with_assets(assets.clone())
             .with_dev_console(dev_console)
             .with_app_storage(storage.clone());
-        attach_scripts(game, scripted, classes, assets, storage, plugins)
+        let game = match scripted {
+            true => game.with_recorder(recorder),
+            false => game,
+        };
+        attach_scripts(
+            game,
+            scripted,
+            classes,
+            assets,
+            storage,
+            plugins,
+            (seed, log),
+        )
     }
 }
 
@@ -286,12 +303,15 @@ fn attach_scripts<R: RenderingServer, A: AudioServer>(
     assets: Arc<AssetServer>,
     storage: ember_assets::storage::Storage,
     plugins: Arc<ProjectPlugins>,
+    (seed, log): (u32, ember_scene::replay::SaveLog),
 ) -> SceneLoop<R, A> {
     ember_ui::register_script_signals();
     match ember_script::LuaHost::with_assets(assets) {
         Ok(host) => game.with_scripts(Box::new(
             host.with_classes(classes)
+                .with_random_seed(seed)
                 .with_storage(storage)
+                .with_save_log(log)
                 .with_plugins(plugins),
         )),
         Err(e) => {
@@ -309,6 +329,7 @@ fn attach_scripts<R: RenderingServer, A: AudioServer>(
     _assets: Arc<AssetServer>,
     _storage: ember_assets::storage::Storage,
     _plugins: Arc<ProjectPlugins>,
+    _replay: (u32, ember_scene::replay::SaveLog),
 ) -> SceneLoop<R, A> {
     if scripted {
         ember_core::log_warn!(

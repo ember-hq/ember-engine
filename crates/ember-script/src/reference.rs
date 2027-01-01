@@ -96,6 +96,10 @@ pub const TABLES: &[(&str, &str)] = &[
         "physics",
         "Asking what is there. World points; bodies are where the last physics step left them.",
     ),
+    (
+        "replay",
+        "Replays (ADR-161): the run's input, seed and saves in a file that the editor plays again. Typed text is not recorded.",
+    ),
     ("time", "The tree's clock."),
     (
         "perf",
@@ -513,6 +517,18 @@ pub const ENTRIES: &[Entry] = &[
         "gust_at",
         "physics.gust_at(position) → number",
         "How strong the gust is at a world point, 0 (calm) to 1 (a full gust): what a rustle or a sway can follow.",
+    ),
+    table(
+        "replay",
+        "record",
+        "replay.record() → boolean",
+        "Keep this run, to save it. Call it in the first scene's `ready`: `false` once a frame has passed without it. It records up to an hour.",
+    ),
+    table(
+        "replay",
+        "save",
+        "replay.save(name?) → boolean",
+        "Save the run so far as `<name>.ereplay`: a file on desktop, a download on the web. `false` if the run is not recorded.",
     ),
     table(
         "time",

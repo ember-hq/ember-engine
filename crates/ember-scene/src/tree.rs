@@ -76,6 +76,9 @@ pub struct NodeTree {
     quit: bool,
     /// What nodes asked of the window, until the loop takes it (ADR-093).
     requests: Vec<ember_core::PlatformRequest>,
+    /// `replay.record()` was called, and the name `replay.save` gave.
+    recording: bool,
+    replay_save: Option<String>,
     signals: SignalTable,
     deferred_emits: Vec<DeferredEmit>,
     /// Members of each group, in join order (ADR-051). A group with no
@@ -844,6 +847,30 @@ impl NodeTree {
     /// frame, in order.
     pub fn request_platform(&mut self, request: ember_core::PlatformRequest) {
         self.requests.push(request);
+    }
+
+    /// Keep this run's input to save it as a replay (ADR-161). Only
+    /// from the start: `false` once a frame has passed without it.
+    pub fn record_replay(&mut self) -> bool {
+        self.recording |= self.frame == 0;
+        self.recording
+    }
+
+    pub fn recording_replay(&self) -> bool {
+        self.recording
+    }
+
+    /// Save the run after this frame; `false` if it is not recorded.
+    pub fn save_replay(&mut self, name: &str) -> bool {
+        if self.recording {
+            self.replay_save = Some(name.to_string());
+        }
+        self.recording
+    }
+
+    /// The name [`save_replay`](Self::save_replay) was last given.
+    pub fn take_replay_save(&mut self) -> Option<String> {
+        self.replay_save.take()
     }
 
     /// The window requests made since the last call.

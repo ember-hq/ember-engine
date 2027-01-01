@@ -133,6 +133,15 @@ Asking what is there. World points; bodies are where the last physics step left 
 | `physics.wind_at(position) → vec2` | The wind at a world point, in pixels a second: the sum of the scene's `WindZone2D`s, gusts and swirls included (v0.5 W1). `vec2(0, 0)` without one. |
 | `physics.gust_at(position) → number` | How strong the gust is at a world point, 0 (calm) to 1 (a full gust): what a rustle or a sway can follow. |
 
+## `replay`
+
+Replays (ADR-161): the run's input, seed and saves in a file that the editor plays again. Typed text is not recorded.
+
+| Call | |
+|---|---|
+| `replay.record() → boolean` | Keep this run, to save it. Call it in the first scene's `ready`: `false` once a frame has passed without it. It records up to an hour. |
+| `replay.save(name?) → boolean` | Save the run so far as `<name>.ereplay`: a file on desktop, a download on the web. `false` if the run is not recorded. |
+
 ## `time`
 
 The tree's clock.

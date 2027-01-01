@@ -182,3 +182,64 @@ fn a_recording_becomes_a_test_scene() {
     );
     let _ = std::fs::remove_dir_all(game);
 }
+
+#[test]
+fn a_shipped_game_saves_a_replay_the_editor_plays() {
+    use ember::project::LoadedProject;
+    use ember_core::{MainLoop, PlatformRequest};
+    use ember_input::InputSink;
+    use ember_servers::MockAudio;
+
+    let game = game("shipped");
+    let script = game.join("scripts/player.luau");
+    let mut text = std::fs::read_to_string(&script).unwrap();
+    text = text.replace(
+        "function ready(self)\n",
+        "function ready(self)\n  replay.record()\n  self.frames = 0\n",
+    );
+    text.push_str(
+        "\nfunction process(self, dt)\n  self.frames += 1\n  \
+         if self.frames == 120 then replay.save(\"stuck\") end\nend\n",
+    );
+    std::fs::write(&script, text).unwrap();
+
+    let assets = AssetServer::new(&game).unwrap();
+    let source = ember_assets::project::DirSource::new(&game);
+    let mut run = LoadedProject::load_from(&source, Some(&assets), |_| {}, None)
+        .unwrap()
+        .with_storage(ember_assets::storage::Storage::in_dir(
+            "t",
+            game.join("saves"),
+        ))
+        .playing(MockRenderer::new(), MockAudio::new(), assets);
+    assert!(run.init());
+    let mut saved = None;
+    for i in 0..120 {
+        run.set_input(match i {
+            0..60 => held(Key::Right, i == 0),
+            _ => Input::default(),
+        });
+        run.physics_process(1.0 / 60.0);
+        run.process(1.0 / 60.0);
+        for request in run.take_requests() {
+            if let PlatformRequest::SaveFile { name, text } = request {
+                saved = Some((name, text));
+            }
+        }
+    }
+    let end = fingerprint(&run.tree);
+    let (name, text) = saved.expect("replay.save asked for a file");
+    assert_eq!(name, "stuck.ereplay");
+    let recording = Recording::from_text(&text).unwrap();
+    assert_eq!(recording.frames.len(), 120);
+
+    let (doc, map) = open(&game);
+    let mut out = MockRenderer::new();
+    let mut again =
+        PlaySession::start_replay(&doc, Some(&map), &mut out, recording, Default::default())
+            .unwrap();
+    while again.replay_step(&mut out, doc.classes()).is_some() {}
+    assert_eq!(again.replay_differs(), None);
+    assert_eq!(fingerprint(again.tree()), end);
+    let _ = std::fs::remove_dir_all(game);
+}

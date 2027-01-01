@@ -636,6 +636,7 @@ name = "ember-editor"
 version = "0.6.3"
 dependencies = [
  "alacritty_terminal",
+ "ember",
  "ember-aseprite",
  "ember-assets",
  "ember-audio-cpal",
