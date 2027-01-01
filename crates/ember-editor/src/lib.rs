@@ -57,6 +57,7 @@ pub mod prefs;
 pub mod project;
 pub mod recent;
 pub mod recovery;
+pub mod review;
 pub mod run;
 pub mod scripting;
 pub mod settings;

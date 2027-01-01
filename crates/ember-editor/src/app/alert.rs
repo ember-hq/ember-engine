@@ -454,6 +454,7 @@ impl super::EditorApp {
             || self.prefs.open
             || self.plugins.open
             || self.add_node_open(tree, panels)
+            || self.reviewing()
     }
 
     /// The alert's keys while it is open: Return answers Save, Esc

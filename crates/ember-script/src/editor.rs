@@ -47,6 +47,11 @@ pub trait SceneEditor {
     /// and open it.
     fn create(&mut self, scene: &str, class: &str) -> Result<(), String>;
     fn save(&mut self) -> Result<(), String>;
+    /// What the AI's task under way has changed (ADR-160); `None` with
+    /// no task, and where there is no window to review in.
+    fn changes(&mut self) -> Option<Variant> {
+        None
+    }
     /// The open scene, if any.
     fn scene(&self) -> Option<String>;
     /// Every scene of the project, sorted.
@@ -160,6 +165,11 @@ pub const ENTRIES: &[(&str, &str, &str)] = &[
         "save",
         "editor.save()",
         "Saves the open scene. Nothing is saved without it.",
+    ),
+    (
+        "changes",
+        "editor.changes() -> table?",
+        "What the AI's task under way has changed: `{ by, reason, files = { { path, change, you_saved, unsaved, lines, nodes } } }`; `nil` with no task. Keeping and rejecting are the user's, in the editor window.",
     ),
     (
         "scene",
@@ -478,6 +488,16 @@ pub(crate) fn api<'scope, 'env, 'a: 'env, 'b: 'env>(
         scope.create_function(move |lua, ()| {
             let r = ed.borrow_mut().save();
             r.map_err(|m| located(lua, m))
+        })?,
+    )?;
+    t.set(
+        "changes",
+        scope.create_function(move |lua, ()| {
+            let report = ed.borrow_mut().changes();
+            match report {
+                Some(report) => crate::bridge::to_lua(lua, &report),
+                None => Ok(mlua::Value::Nil),
+            }
         })?,
     )?;
     t.set(

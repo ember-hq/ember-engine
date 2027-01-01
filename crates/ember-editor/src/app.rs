@@ -68,6 +68,7 @@ pub mod procgen_view;
 pub mod profiler_view;
 pub mod project_tab;
 pub mod prop_row;
+mod review_view;
 pub mod script_view;
 pub mod setting_row;
 pub mod settings_panel;
@@ -479,6 +480,8 @@ pub type MapCell = (NodeId, (usize, usize));
 enum Request {
     /// A Run menu entry of `play_control`.
     Play(play_control::PlayEntry),
+    /// A button of the AI review.
+    Review(review_view::ReviewAction),
     Select(NodeId),
     Edit {
         node: NodeId,
@@ -852,6 +855,7 @@ pub struct EditorApp {
     pub paused: bool,
     step_once: bool,
     control: play_control::PlayControl,
+    review: review_view::ReviewState,
     /// A frame of the game ran since the last of the editor's.
     ran_play: bool,
     /// The Scene tab paused the game (it goes on with the Game tab).
@@ -983,6 +987,7 @@ impl EditorApp {
             paused: false,
             step_once: false,
             control: Default::default(),
+            review: Default::default(),
             scene_paused: false,
             ran_play: false,
             play_window: None,
@@ -4565,6 +4570,20 @@ impl EditorApp {
 
     /// Apply one request; `false` means quit.
     fn apply(&mut self, request: Request, ctx: &mut NodeContext, panels: Panels) -> bool {
+        // What the user's own command saves during an AI's task is
+        // theirs too (ADR-160).
+        let before = match request {
+            Request::Play(_) | Request::Review(_) => None,
+            _ => self.before_user_command(),
+        };
+        let more = self.apply_request(request, ctx, panels);
+        if let Some(before) = before {
+            self.after_user_command(before);
+        }
+        more
+    }
+
+    fn apply_request(&mut self, request: Request, ctx: &mut NodeContext, panels: Panels) -> bool {
         // A command (save, play, copy) works on the scene, not on the pose
         // the timeline shows.
         if let Request::Command(c) = &request
@@ -4579,6 +4598,7 @@ impl EditorApp {
             }
             Request::Edit { node, key, edit } => self.edit(node, key, edit),
             Request::Play(entry) => self.play_entry(entry, ctx.tree()),
+            Request::Review(action) => self.review_act(action, ctx),
             Request::Command(command) => match command {
                 EditorCommand::Timeline(command) => self.timeline_command(command),
                 EditorCommand::Sound(command) => self.sound_command(command),
@@ -6019,12 +6039,18 @@ impl Node for EditorApp {
             queue(ctx, Request::Command(ev.command.clone()));
         });
         self.add_play_entries(ctx.tree());
+        self.add_review_buttons(ctx.tree());
         ctx.connect::<ember_ui::ButtonClicked>(me, |ctx, ev| {
             let me = ctx.current_id();
             let entry =
                 node_mut::<EditorApp>(ctx.tree(), me).and_then(|app| app.control.entry(ev.button));
             if let Some(entry) = entry {
                 queue(ctx, Request::Play(entry));
+            }
+            let action =
+                node_mut::<EditorApp>(ctx.tree(), me).and_then(|app| app.review.action(ev.button));
+            if let Some(action) = action {
+                queue(ctx, Request::Review(action));
             }
         });
         self.ready_doc(ctx.render());
@@ -6064,6 +6090,7 @@ impl Node for EditorApp {
         self.poll_shells();
         self.poll_bridge(ctx);
         self.poll_play_control(ctx.tree());
+        self.poll_review(ctx.tree());
         self.poll_window();
         self.write_dev_parts(ctx.tree());
         let input = ctx.input().clone();
@@ -6227,7 +6254,11 @@ impl Node for EditorApp {
                 page: EditorPage::General,
             });
         }
-        let modal = modal || alerting || prefs_open || adding || helping;
+        if self.reviewing() && !alerting && escape {
+            self.pending
+                .push(Request::Review(review_view::ReviewAction::Close));
+        }
+        let modal = modal || alerting || prefs_open || adding || helping || self.reviewing();
         let escape = escape && !modal;
         if menu_open && input.is_key_pressed(Key::Escape) {
             close_menu(ctx.tree(), panels);
@@ -6250,7 +6281,7 @@ impl Node for EditorApp {
                 .into_iter()
                 .filter(|r| match r {
                     Request::Command(c) => is_strip_command(c),
-                    r => matches!(r, Request::Play(_)),
+                    r => matches!(r, Request::Play(_) | Request::Review(_)),
                 })
                 .collect();
             for request in strip {

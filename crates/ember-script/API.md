@@ -477,6 +477,7 @@ Only in an **editor script**, run by `ember-editor run <project> <script.luau>`,
 | `editor.open(scene)` | Opens a scene (`"scenes/level1.escene"`, from the project folder). Refused while the open one has unsaved changes. |
 | `editor.new(scene, class?)` | Writes a new scene whose root is a `class` (default `Node2D`) named after the file, and opens it. Refused if the file exists. |
 | `editor.save()` | Saves the open scene. Nothing is saved without it. |
+| `editor.changes() -> table?` | What the AI's task under way has changed: `{ by, reason, files = { { path, change, you_saved, unsaved, lines, nodes } } }`; `nil` with no task. Keeping and rejecting are the user's, in the editor window. |
 | `editor.scene() -> string?` | The open scene's path. |
 | `editor.scenes() -> { string }` | Every scene of the project, sorted. |
 | `editor.nodes(under?) -> { node }` | The nodes from `under` (default the root) down, in outline order: `{ path, name, class, script?, instance?, locked }`. |

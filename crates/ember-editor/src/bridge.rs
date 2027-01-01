@@ -70,6 +70,8 @@ pub const OPS: &[&str] = &[
     "output",
     "play",
     "stop",
+    "start_task",
+    "review",
     "pause",
     "frames",
     "test",

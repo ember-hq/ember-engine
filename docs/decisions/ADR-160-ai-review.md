@@ -1,6 +1,6 @@
 # ADR-160: You keep or reject an AI's changes
 
-Status: proposed 2027-01-01. Round 2 of 0.6.4 ("AI and developer
+Status: accepted 2027-01-01. Round 2 of 0.6.4 ("AI and developer
 together").
 
 ## Context
@@ -41,8 +41,8 @@ open. Because the copy is of the folder, this covers scripts the AI wrote
 with its own tools too.
 
 The folder cannot say who wrote a file. A file you also saved during the
-task is marked **you saved this too**, and Reject all leaves it unless you
-tick it.
+task is marked **you saved this too**, and Reject all leaves it: its own
+**Reject** button still puts it back.
 
 A reject can be taken back (**Restore**) until the next task starts.
 

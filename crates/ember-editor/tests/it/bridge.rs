@@ -271,6 +271,8 @@ fn the_tools_are_described_and_none_reaches_a_shell_or_a_file() {
             "read_output",
             "play_game",
             "stop_game",
+            "start_task",
+            "review_changes",
             "pause_game",
             "play_frames",
             "test_game",
@@ -988,4 +990,197 @@ fn f7_takes_the_game_back_from_an_ai_and_it_is_told() {
     assert_eq!(r["interrupted"], "the user pressed F7", "{r}");
     assert_eq!(r["held"], true);
     assert!(r["ran"].as_u64().unwrap() < 30, "{r}");
+}
+
+use ember_ui::prelude::Control as _;
+
+/// The button that reads `text` and is on screen.
+fn button(e: &Editor, text: &str) -> Option<ember_scene::NodeId> {
+    let mut all = vec![e.tree.root().unwrap()];
+    while let Some(id) = all.pop() {
+        let node = e.tree.get(id).unwrap().as_any();
+        if node
+            .downcast_ref::<ember_ui::Panel>()
+            .is_some_and(|p| !p.base().visible)
+        {
+            continue;
+        }
+        all.extend(e.tree.children(id));
+        if node
+            .downcast_ref::<ember_ui::Button>()
+            .is_some_and(|b| b.text == text)
+        {
+            return Some(id);
+        }
+    }
+    None
+}
+
+fn click(e: &mut Editor, text: &str) {
+    let id = button(e, text).unwrap_or_else(|| panic!("no button {text}: {}", app(e).status));
+    let node = e.tree.get(id).unwrap().as_any();
+    let r = node.downcast_ref::<ember_ui::Button>().unwrap().rect();
+    let pos = glam::Vec2::new(r.x + r.w * 0.5, r.y + r.h * 0.5);
+    for down in [true, false] {
+        e.set_input(Input {
+            mouse_pos: pos,
+            mouse_left_pressed: down,
+            mouse_left_down: down,
+            mouse_left_released: !down,
+            ..Input::default()
+        });
+        e.process(1.0 / 60.0);
+        e.draw();
+    }
+    settle(e);
+}
+
+/// What an AI changes in the test game: the scene (saved), a new
+/// animation file, and a script written with its own tools.
+fn a_task(e: &mut Editor, sessions: &Path) -> PathBuf {
+    let dir = app(e).doc.path().unwrap().parent().unwrap().to_path_buf();
+    let r = text(&tool(
+        e,
+        sessions,
+        "start_task",
+        json!({ "reason": "a second life" }),
+    ));
+    assert_eq!(r["task"], "a second life", "{r}");
+    let code = r#"editor.add("Node2D", { name = "Extra" }) editor.save()"#;
+    let r = text(&tool(e, sessions, "run_luau", json!({ "code": code })));
+    assert_eq!(r["error"], Value::Null, "{r}");
+    let r = tool(
+        e,
+        sessions,
+        "animation_change",
+        json!({ "op": "set", "file": "moves.eanim", "name": "bob", "length": 1.0 }),
+    );
+    assert_ne!(r["isError"], true, "{r}");
+    std::fs::write(dir.join("scripts/main.luau"), "export = { lives = 4 }\n").unwrap();
+    dir
+}
+
+#[test]
+fn reject_all_puts_back_what_an_ai_changed_and_restore_brings_it_again() {
+    let sessions = temp("review-sessions");
+    let mut e = editor(&sessions);
+    bridge_on(&mut e);
+    let dir = app(&e).doc.path().unwrap().parent().unwrap().to_path_buf();
+    let read = |rel: &str| std::fs::read_to_string(dir.join(rel)).ok();
+    let before = [
+        read("main.escene"),
+        read("scripts/main.luau"),
+        read("moves.eanim"),
+    ];
+    a_task(&mut e, &sessions);
+    let after = [
+        read("main.escene"),
+        read("scripts/main.luau"),
+        read("moves.eanim"),
+    ];
+    assert!(before.iter().zip(&after).all(|(a, b)| a != b));
+
+    let r = text(&tool(&mut e, &sessions, "review_changes", json!({})));
+    let files = r["task"]["files"].as_array().unwrap();
+    assert_eq!(files.len(), 3, "{r}");
+    assert!(
+        r.to_string().contains("Root/Extra") || r.to_string().contains("Extra"),
+        "{r}"
+    );
+    let luau = text(&tool(
+        &mut e,
+        &sessions,
+        "run_luau",
+        json!({ "code": "print(#editor.changes().files)" }),
+    ));
+    assert!(luau["printed"].to_string().contains('3'), "{luau}");
+
+    click(&mut e, "test-client: 3 changes");
+    click(&mut e, "Reject All");
+    let now = [
+        read("main.escene"),
+        read("scripts/main.luau"),
+        read("moves.eanim"),
+    ];
+    assert_eq!(now, before);
+    assert!(app(&e).doc.find("Extra").is_none(), "the screen too");
+    assert!(!app(&e).doc.is_dirty());
+
+    click(&mut e, "Restore");
+    let now = [
+        read("main.escene"),
+        read("scripts/main.luau"),
+        read("moves.eanim"),
+    ];
+    assert_eq!(now, after);
+    assert!(app(&e).doc.find("Extra").is_some());
+    click(&mut e, "Close");
+}
+
+#[test]
+fn keep_leaves_the_changes_and_the_ai_is_told() {
+    let sessions = temp("keep-sessions");
+    let mut e = editor(&sessions);
+    bridge_on(&mut e);
+    let dir = a_task(&mut e, &sessions);
+    tool(&mut e, &sessions, "review_changes", json!({}));
+    click(&mut e, "test-client: 3 changes");
+    click(&mut e, "Keep");
+    assert!(app(&e).doc.find("Extra").is_some());
+    assert!(dir.join("moves.eanim").is_file());
+    let r = text(&tool(&mut e, &sessions, "review_changes", json!({})));
+    assert_eq!(r["task"], Value::Null, "{r}");
+    assert_eq!(r["review"], "the user kept your changes", "{r}");
+}
+
+#[test]
+fn a_file_the_user_saved_too_survives_reject_all_and_a_read_leaves_no_task() {
+    let sessions = temp("yours-sessions");
+    let mut e = editor(&sessions);
+    bridge_on(&mut e);
+    // Looking is no task.
+    tool(
+        &mut e,
+        &sessions,
+        "run_luau",
+        json!({ "code": "print(editor.scene())" }),
+    );
+    let r = text(&tool(&mut e, &sessions, "review_changes", json!({})));
+    assert_eq!(r["task"], Value::Null, "{r}");
+
+    let dir = a_task(&mut e, &sessions);
+    // The user edits the open scene and saves it.
+    let code = r#"editor.add("Node2D", { name = "Mine" })"#;
+    tool(&mut e, &sessions, "run_luau", json!({ "code": code }));
+    app_mut(&mut e).request(EditorCommand::Save);
+    settle(&mut e);
+    let r = text(&tool(&mut e, &sessions, "review_changes", json!({})));
+    assert!(r.to_string().contains("\"you_saved\":true"), "{r}");
+    let saved = std::fs::read_to_string(dir.join("main.escene")).unwrap();
+    click(&mut e, "test-client: 3 changes");
+    click(&mut e, "Reject All");
+    assert_eq!(
+        std::fs::read_to_string(dir.join("main.escene")).unwrap(),
+        saved
+    );
+    assert!(!dir.join("moves.eanim").exists());
+}
+
+#[test]
+fn an_unsaved_change_is_rejected_on_screen_and_the_users_own_unsaved_work_stays() {
+    let sessions = temp("unsaved-sessions");
+    let mut e = editor(&sessions);
+    bridge_on(&mut e);
+    // The user's own, not saved: there before the task.
+    let add =
+        |name: &str| json!({ "code": format!("editor.add(\"Node2D\", {{ name = \"{name}\" }})") });
+    tool(&mut e, &sessions, "run_luau", add("Mine"));
+    click(&mut e, "test-client: 1 change");
+    click(&mut e, "Keep");
+    tool(&mut e, &sessions, "run_luau", add("Theirs"));
+    click(&mut e, "test-client: 1 change");
+    click(&mut e, "Reject All");
+    assert!(app(&e).doc.find("Theirs").is_none());
+    assert!(app(&e).doc.find("Mine").is_some());
+    assert!(app(&e).doc.is_dirty(), "still not saved");
 }
