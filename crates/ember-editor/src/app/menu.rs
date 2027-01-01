@@ -340,7 +340,9 @@ impl MenuBar {
                 .with_background(style::palette().field)
                 .with_border(1.0, Some(style::palette().field_border))
                 .with_corner_radius(7.0)
-                .with_padding(space::xy(space::MD, 0.0)),
+                .with_padding(space::xy(space::MD, 0.0))
+                // The scene's tab says it since 0.6.4.
+                .hidden(),
         );
         let file = add(
             tree,

@@ -57,6 +57,7 @@ demo.wait(1)
 
 -- The console runs Luau on the open scene.
 demo.say("The Console runs Luau on the scene.")
+demo.key("cmd+j")
 demo.click({ tab = "Console" })
 demo.say("Every line it runs is one undo step.")
 demo.click({ text = "Type Luau, Enter runs it" })

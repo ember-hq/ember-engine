@@ -171,13 +171,13 @@ fn a_missing_target_names_the_line_and_the_closest_texts() {
 
 #[test]
 fn two_equal_matches_are_an_error_that_lists_them() {
-    let d = play(&game(), "demo.click(\"Scene\")");
+    let d = play(&game(), "demo.click({ tooltip = \"Show or hide\" })");
     let Status::Failed(message) = d.player.status() else {
         panic!("{:?}", d.player.status());
     };
-    assert!(message.contains("matches 2 places"), "{message}");
+    assert!(message.contains("matches 3 places"), "{message}");
     assert!(
-        message.contains("left dock") && message.contains("scene view"),
+        message.contains("left dock") && message.contains("top bar"),
         "{message}"
     );
 }
@@ -188,8 +188,9 @@ fn find_and_wait_for_see_what_shows() {
         &game(),
         r#"
         assert(demo.find("Inspector").kind == "text")
-        assert(demo.find({ tooltip = "Save the scene" }) ~= nil)
+        assert(demo.find({ tooltip = "Take back the last change" }) ~= nil)
         assert(demo.find("Nothing like this") == nil)
+        demo.key("cmd+j")
         demo.click({ tab = "Console" })
         demo.wait_for({ text = "Type Luau, Enter runs it" }, 1)
         demo.click({ text = "Hide the bottom dock", within = "bottom dock" })
@@ -199,10 +200,11 @@ fn find_and_wait_for_see_what_shows() {
     let Status::Failed(message) = d.player.status() else {
         panic!("{:?}", d.player.status());
     };
-    assert!(message.contains("t.luau:7:"), "{message}");
+    assert!(message.contains("t.luau:8:"), "{message}");
     let d = play(
         &game(),
         r#"
+        demo.key("cmd+j")
         demo.click({ tab = "Console" })
         demo.click({ tooltip = "Hide the bottom dock" })
         demo.wait_gone({ text = "Type Luau, Enter runs it" }, 1)
@@ -322,6 +324,7 @@ fn a_held_key_plays_the_game_and_a_line_break_presses_enter() {
         r#"
         demo.click({ tooltip = "Play the game from its main scene" })
         demo.wait_for({ text = "Stop" })
+        demo.key("cmd+j")
         demo.click({ tab = "Console" })
         demo.click({ text = "Type Luau, Enter runs it" })
         demo.type("x0 = tree.find(\"Player\").position.x\n")

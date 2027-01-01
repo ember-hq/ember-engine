@@ -49,6 +49,7 @@ pub mod dialog;
 pub mod docks;
 pub mod editor_settings;
 pub mod flame;
+mod frame;
 pub mod gizmo;
 pub mod help_view;
 pub mod image_view;
@@ -865,6 +866,7 @@ pub struct EditorApp {
     step_once: bool,
     control: play_control::PlayControl,
     review: review_view::ReviewState,
+    frame: frame::FrameState,
     debug: debug_view::DebugView,
     replay: replay_view::ReplayView,
     /// A frame of the game ran since the last of the editor's.
@@ -1000,6 +1002,7 @@ impl EditorApp {
             step_once: false,
             control: Default::default(),
             review: Default::default(),
+            frame: Default::default(),
             debug: Default::default(),
             replay: Default::default(),
             scene_paused: false,
@@ -6134,6 +6137,7 @@ impl Node for EditorApp {
         });
         self.add_play_entries(ctx.tree());
         self.add_review_buttons(ctx.tree());
+        self.add_frame_buttons(ctx.tree());
         self.add_replay_controls(ctx.tree());
         ctx.connect::<ember_ui::TextSubmitted>(me, |ctx, ev| {
             let me = ctx.current_id();
@@ -6143,12 +6147,23 @@ impl Node for EditorApp {
                 app.add_watch(&ev.text);
             }
         });
+        ctx.connect::<ember_ui::Toggled>(me, |ctx, ev| {
+            let me = ctx.current_id();
+            if node_mut::<EditorApp>(ctx.tree(), me).is_some_and(|a| a.debug_switch(ev.switch)) {
+                queue(ctx, Request::Debug(debug_view::DebugAction::StopOnErrors));
+            }
+        });
         ctx.connect::<ember_ui::ButtonClicked>(me, |ctx, ev| {
             let me = ctx.current_id();
             let entry =
                 node_mut::<EditorApp>(ctx.tree(), me).and_then(|app| app.control.entry(ev.button));
             if let Some(entry) = entry {
                 queue(ctx, Request::Play(entry));
+            }
+            let request =
+                node_mut::<EditorApp>(ctx.tree(), me).and_then(|app| app.frame_request(ev.button));
+            if let Some(request) = request {
+                queue(ctx, request);
             }
             let action =
                 node_mut::<EditorApp>(ctx.tree(), me).and_then(|app| app.review.action(ev.button));
@@ -6465,7 +6480,7 @@ impl Node for EditorApp {
                         .is_some_and(|(at, total)| at >= total)
                     {
                         self.paused = true;
-                        self.status = "The replay ends here: Play From Here goes on".into();
+                        self.status = "The replay ends here: Play from here goes on".into();
                     }
                 } else {
                     let once = u32::from(std::mem::take(&mut self.step_once));
@@ -7251,6 +7266,11 @@ pub fn attach_editor(tree: &mut NodeTree, app: EditorApp) -> NodeId {
             .register::<atoms::Chip>()
             .register::<atoms::LevelMeter>()
             .register::<atoms::FileTab>()
+            .register::<molecules::ListRow>()
+            .register::<molecules::ChangeRow>()
+            .register::<molecules::TimeTrack>()
+            .register::<review_view::DiffLines>()
+            .register::<frame::Frame>()
             .register::<flame::FlameMark>()
             .register::<TerminalView>()
             .register::<ConsoleInput>()
@@ -7298,6 +7318,7 @@ pub fn attach_editor(tree: &mut NodeTree, app: EditorApp) -> NodeId {
     let timeline = TimelinePanel::build(tree, ui_root, &layout);
     let sound = SoundPanel::build(tree, ui_root, &layout);
     let live = LiveInspector::build(tree, ui_root, &layout);
+    let cover = add(tree, ui_root, frame::Frame::new(layout));
     let docks = Docks::build(tree, ui_root, &layout);
     let zoom = ZoomBar::build(tree, ui_root);
     let tools = ToolStrip::build(tree, ui_root);
@@ -7342,6 +7363,7 @@ pub fn attach_editor(tree: &mut NodeTree, app: EditorApp) -> NodeId {
     if let Some(app) = node_mut::<EditorApp>(tree, root) {
         app.panels = Some(panels);
         app.live.panel = Some(live);
+        app.frame.cover = Some(cover);
     }
     // The saved tabs in front.
     let d = layout.docks;

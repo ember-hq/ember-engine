@@ -155,13 +155,11 @@ const PLAY_W: f32 = 78.0;
 const MORE_W: f32 = 24.0;
 const CREASE_W: f32 = 1.0;
 const SMALL_W: f32 = CONTROL_H;
-pub const GROUP_H: f32 = CONTROL_H - 2.0 * GROUP_PAD;
+pub const GROUP_H: f32 = CONTROL_H;
 /// Space around the group's parts, inside its rounded track: the track
 /// is the toolbar buttons' height ([`CONTROL_H`]).
 const GROUP_PAD: f32 = space::XXS;
 const GROUP_GAP: f32 = space::XXS;
-/// The track's corners: its parts' (the theme's 6) plus the padding.
-const GROUP_RADIUS: f32 = 8.0;
 /// The group's width: Play, the crease and ▾ joined, then Pause and
 /// Step.
 pub const GROUP_W: f32 =
@@ -234,7 +232,7 @@ impl Toolbar {
             ui_root,
             Panel::new()
                 .with_background(p.top_bar)
-                .with_border(1.0, Some(p.line)),
+                .with_border(0.0, None),
         );
         let bar = add(
             tree,
@@ -244,6 +242,7 @@ impl Toolbar {
                 // The flame's stroke lands near PANEL_PAD with the
                 // brand's XXS: in line with the docks' content under it.
                 .with_padding(space::xy(space::SM, (TOP_H - CONTROL_H) / 2.0))
+                .collapsing_hidden()
                 .with_anchors(Anchors::FULL_RECT),
         );
         let menus_slot = add(
@@ -274,7 +273,12 @@ impl Toolbar {
                 .with_color(p.text_strong)
                 .with_min_size(Vec2::new(0.0, MENU_H)),
         );
-        style::separator(tree, bar, true);
+        style::spacer(tree, bar);
+        let file_slot = add(
+            tree,
+            bar,
+            HBox::new().with_spacing(space::SM).collapsing_hidden(),
+        );
         let cmd = style::command_key;
         let tip = |text: &str, tip: String| tool_button(text).with_tooltip(tip);
         let open = add(
@@ -320,9 +324,10 @@ impl Toolbar {
                 "Delete the selected node and its children (Del).".into(),
             ),
         );
-        style::spacer(tree, bar);
-        let file_slot = add(tree, bar, HBox::new().with_spacing(space::SM));
-        style::separator(tree, bar, true);
+        // In the menus and by key since 0.6.4; Add is on the scene tree.
+        for id in [open, save, add_button, delete] {
+            set_visible(tree, id, false);
+        }
         let toggle = |text: &str, tip: String| tool_button(text).with_tooltip(tip);
         let dock_left = add(
             tree,
@@ -359,9 +364,8 @@ impl Toolbar {
             tree,
             ui_root,
             Panel::new()
-                .with_background(p.field)
-                .with_border(1.0, Some(p.field_border))
-                .with_corner_radius(GROUP_RADIUS)
+                .with_background(p.top_bar)
+                .with_border(0.0, None)
                 .with_padding(Margins::all(GROUP_PAD))
                 .with_min_size(Vec2::new(GROUP_W, TRACK_H)),
         );
@@ -460,7 +464,7 @@ impl Toolbar {
         let tab = |text: &str| {
             Button::new(text)
                 .with_style(ButtonStyle::Tab)
-                .with_min_size(Vec2::new(84.0, 0.0))
+                .with_padding(Vec2::new(9.0, 0.0))
         };
         let scene_tab = add(tree, row, tab("Scene").with_selected(true));
         let game_tab = add(tree, row, tab("Game"));
@@ -498,7 +502,7 @@ impl Toolbar {
             ui_root,
             Panel::new()
                 .with_background(p.status_bar)
-                .with_border(1.0, Some(p.line)),
+                .with_border(0.0, None),
         );
         let line = add(
             tree,
@@ -668,13 +672,13 @@ impl Toolbar {
     /// when its words would not fit.
     fn place_group(&mut self, tree: &mut NodeTree, width: f32) {
         let right = |id| rect_of(tree, id).map(|r| r.x + r.w);
-        let left_end = right(self.delete).unwrap_or(0.0);
+        let left_end = right(self.menus_slot).unwrap_or(0.0);
         let right_start = tree
             .children(self.file_slot)
             .iter()
             .filter(|&&c| is_shown(tree, c))
             .find_map(|&c| rect_of(tree, c).map(|r| r.x))
-            .or_else(|| rect_of(tree, self.dock_left).map(|r| r.x - space::SM))
+            .or_else(|| rect_of(tree, self.undo).map(|r| r.x - space::SM))
             .unwrap_or(width);
         let shown = is_shown(tree, self.pill);
         let room = right_start - (left_end + 3.0 * space::MD + GROUP_W);
@@ -830,9 +834,9 @@ impl Toolbar {
         }
         let words = match text.run {
             RunState::Editing => String::new(),
-            RunState::InEditor { paused: true, .. } => "Paused".to_string(),
+            RunState::InEditor { paused: true, .. } => "Held".to_string(),
             RunState::InEditor { fps, .. } if self.pill_compact => format!("{fps:.0} fps"),
-            RunState::InEditor { fps, .. } => format!("Playing · {fps:.0} fps"),
+            RunState::InEditor { fps, .. } => format!("Live · {fps:.0} fps"),
             RunState::Window if self.pill_compact => "Window".to_string(),
             RunState::Window => "Playing in a window".to_string(),
         };

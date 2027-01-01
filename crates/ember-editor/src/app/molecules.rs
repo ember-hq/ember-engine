@@ -105,6 +105,26 @@ pub fn section(tree: &mut NodeTree, parent: NodeId, title: &str) -> NodeId {
     )
 }
 
+// --- Buttons ---
+
+/// A control-high button.
+pub fn plain_button(text: &str) -> Button {
+    Button::new(text).with_min_size(Vec2::new(0.0, style::CONTROL_H))
+}
+
+/// The one button a panel is for.
+pub fn main_button(text: &str) -> Button {
+    plain_button(text).with_style(ButtonStyle::Accent)
+}
+
+/// A button that throws work away.
+pub fn danger_button(text: &str) -> Button {
+    let p = style::palette();
+    main_button(text)
+        .with_tint(p.danger_bg)
+        .with_text_color(p.error)
+}
+
 // --- Empty state ---
 
 /// The parts of an [`empty_state`].

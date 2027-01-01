@@ -681,3 +681,32 @@ impl Icon {
         })
     }
 }
+
+/// Icons added since `Icon` was settled.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub(crate) enum More {
+    Ai,
+    Bug,
+    Help,
+    States,
+    StepInto,
+    StepOut,
+    StepOver,
+    Swap,
+}
+
+impl More {
+    /// Its cell in the sheet: (column, row).
+    pub(crate) const fn cell(self) -> (u32, u32) {
+        match self {
+            More::Ai => (1, 8),
+            More::Bug => (2, 8),
+            More::Help => (3, 8),
+            More::States => (4, 8),
+            More::StepInto => (5, 8),
+            More::StepOut => (6, 8),
+            More::StepOver => (7, 8),
+            More::Swap => (8, 8),
+        }
+    }
+}

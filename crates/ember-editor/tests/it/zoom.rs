@@ -58,7 +58,7 @@ fn editor_sized(window: Vec2) -> Editor {
 }
 
 fn editor() -> Editor {
-    editor_sized(Vec2::new(1100.0, 700.0))
+    editor_sized(Vec2::new(1164.0, 700.0))
 }
 
 fn step(e: &mut Editor, input: Input) {

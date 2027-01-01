@@ -52,6 +52,7 @@ demo.wait(0.8)
 
 demo.say("Keys on a timeline give her an idle animation.")
 node("Player")
+demo.key("cmd+j")
 demo.click({ tab = "Timeline" })
 demo.click({ tooltip = "Play the animation in the scene view" })
 demo.wait(4)

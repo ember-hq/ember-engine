@@ -278,7 +278,7 @@ fn the_toolbar_button_plays_and_stops() {
 }
 
 #[test]
-fn the_game_tab_plays_and_the_scene_tab_edits_while_the_game_holds() {
+fn the_game_tab_shows_the_game_and_the_scene_tab_edits_while_the_game_holds() {
     let mut e = editor();
     let toolbar = panel::<Toolbar>(&e.tree).unwrap().clone();
     let tab = |e: &Editor, id| {
@@ -289,7 +289,15 @@ fn the_game_tab_plays_and_the_scene_tab_edits_while_the_game_holds() {
     // The Scene tab while editing does nothing.
     click_button(&mut e, toolbar.scene_tab);
     assert!(!app(&e).is_playing());
-    click_button(&mut e, toolbar.game_tab);
+    let game: &Button = e
+        .tree
+        .get(toolbar.game_tab)
+        .unwrap()
+        .as_any()
+        .downcast_ref()
+        .unwrap();
+    assert!(!game.base().visible, "no game, no tab");
+    press(&mut e, Key::F5);
     assert!(app(&e).is_playing(), "{}", app(&e).status);
     assert!(!tab(&e, toolbar.scene_tab) && tab(&e, toolbar.game_tab));
     click_button(&mut e, toolbar.game_tab);

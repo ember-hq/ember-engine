@@ -2,12 +2,15 @@
 //! editor's gutter, and while the game is stopped, a panel with the call
 //! stack, the variables and the watches.
 
+use super::frame::{self, SideTool};
+use super::molecules::{self, ListRow};
 use super::script_view::{DocView, ScriptPanel};
-use super::style::space;
-use super::{EditorApp, add, game_canvas, node_mut, panel_of, place, set_visible};
+use super::style::{self, Tone, space};
+use super::{EditorApp, add, atoms, game_canvas, node_mut, panel_of};
 use crate::PlaySession;
 use crate::PlayStep;
 use crate::debugging::{Debugging, Run, Stop, Turn};
+use crate::icons::{Icon, IconSheet, More};
 use crate::play::OutputLine;
 use ember_scene::{NodeContext, NodeId};
 use ember_script::debug::wire::{FromGame, ToGame};
@@ -46,6 +49,11 @@ pub(super) enum DebugAction {
     Open(String),
     Unwatch(usize),
     StopOnErrors,
+    /// The panel, from the rail.
+    Show,
+    /// A breakpoint's line, and taking it away.
+    Look(String, u32),
+    Clear(String, u32),
 }
 
 #[derive(Default)]
@@ -67,6 +75,14 @@ pub(super) struct DebugView {
     panel: Option<NodeId>,
     input: Option<NodeId>,
     actions: Vec<(NodeId, DebugAction)>,
+    /// "Stop on errors".
+    errors: Option<NodeId>,
+    /// What each variable held at this stop and at the one before: a
+    /// changed one is marked.
+    values: BTreeMap<String, String>,
+    before: BTreeMap<String, String>,
+    /// The stop opened the panel: going on gives the dock back.
+    took_side: bool,
     /// The panel's words are out of date.
     stale: bool,
     /// The script at the stop is to be shown.
@@ -164,9 +180,17 @@ impl DebugView {
         self.stop_on_error
     }
 
+    /// The panel, once built.
+    pub(super) fn panel(&self) -> Option<NodeId> {
+        self.panel
+    }
+
     /// A game in another process stopped here, or went on.
     fn remote(&mut self, stop: Option<Stop>) {
         self.reveal = stop.is_some();
+        if stop.is_some() {
+            self.before = std::mem::take(&mut self.values);
+        }
         self.stop = stop;
         self.level = 0;
         self.stale = true;
@@ -183,6 +207,7 @@ impl DebugView {
             sound.store(true, Ordering::Relaxed);
         }
         self.sound = sound;
+        self.before = std::mem::take(&mut self.values);
         self.stop = Some(run.stop());
         SESSIONS.with(|s| {
             if let Some(session) = s.borrow_mut().get_mut(&id) {
@@ -429,6 +454,7 @@ impl EditorApp {
         self.sync_gutter(ctx);
         if self.debug.stale {
             self.debug.stale = false;
+            self.follow_stop();
             self.build_debug_panel(ctx);
         }
     }
@@ -527,6 +553,29 @@ impl EditorApp {
                 }
             }
             DebugAction::StopOnErrors => self.set_stop_on_error(!self.debug.stop_on_error),
+            DebugAction::Show => {
+                self.leave_side(ctx.tree());
+                self.show_side(Some(SideTool::Debug));
+                self.debug.took_side = false;
+            }
+            DebugAction::Look(path, line) => {
+                self.open_script(&path, ctx);
+                if let Some(editor) = self.script_editor(ctx)
+                    && let Some(edit) = node_mut::<TextEdit>(ctx.tree(), editor)
+                {
+                    edit.reveal_line(line.saturating_sub(1) as usize);
+                }
+            }
+            DebugAction::Clear(path, line) => {
+                let mut list = self
+                    .debug
+                    .breakpoints
+                    .get(&path)
+                    .cloned()
+                    .unwrap_or_default();
+                list.retain(|b| b.line != line);
+                self.set_breakpoints(&path, list);
+            }
         }
         self.debug.stale = true;
     }
@@ -540,119 +589,223 @@ impl EditorApp {
         }
     }
 
+    /// A stop brings the panel to the left dock; going on gives the dock
+    /// back.
+    fn follow_stop(&mut self) {
+        let stopped = self.debug_stop().is_some();
+        if stopped && self.frame.tool.is_none() {
+            self.show_side(Some(SideTool::Debug));
+            self.debug.took_side = true;
+        } else if !stopped && std::mem::take(&mut self.debug.took_side) {
+            self.show_side(None);
+        }
+    }
+
+    /// The "Stop on errors" switch was flipped.
+    pub(super) fn debug_switch(&self, switch: NodeId) -> bool {
+        self.debug.errors == Some(switch)
+    }
+
     fn build_debug_panel(&mut self, ctx: &mut NodeContext) {
-        let Some(panels) = self.panels else { return };
         if let Some(panel) = self.debug.panel.take() {
             ctx.tree().remove(panel);
         }
         self.debug.input = None;
+        self.debug.errors = None;
         self.debug.actions.clear();
-        let Some(stop) = self.debug_stop() else {
-            return;
-        };
-        let level = self.debug.level.min(stop.frames.len().saturating_sub(1));
-        let watched: Vec<(String, Result<Answer, String>)> = self
-            .debug
-            .watches
-            .clone()
-            .into_iter()
-            .map(|w| {
-                let answer = self.debug_eval(level, &w, ctx.render());
-                (w, answer)
-            })
-            .collect();
+        let stop = self.debug_stop();
+        let frames = stop.as_ref().map_or(0, |s| s.frames.len());
+        let level = self.debug.level.min(frames.saturating_sub(1));
+        let mut watched: Vec<(String, Result<Answer, String>)> = Vec::new();
         let mut held: BTreeMap<String, Vec<Var>> = BTreeMap::new();
-        for name in self.debug.open.clone() {
-            if let Ok(answer) = self.debug_eval(level, &name, ctx.render()) {
-                held.insert(name, answer.children);
+        if stop.is_some() {
+            for w in self.debug.watches.clone() {
+                let answer = self.debug_eval(level, &w, ctx.render());
+                watched.push((w, answer));
+            }
+            for name in self.debug.open.clone() {
+                if let Ok(answer) = self.debug_eval(level, &name, ctx.render()) {
+                    held.insert(name, answer.children);
+                }
             }
         }
 
-        let area = self.layout.inspector();
-        let p = super::style::palette();
+        let p = style::palette();
         let tree = ctx.tree();
-        let panel = add(
-            tree,
-            panels.ui_root,
-            Panel::new().with_background(p.card).floating(),
-        );
-        place::<Panel>(
-            tree,
-            panel,
-            Vec2::new(area.x, area.y),
-            Vec2::new(area.w, area.h),
-        );
-        set_visible(tree, panel, true);
+        let sheet = self.icon_sheet(tree);
+        let panel = Panel::new()
+            .with_background(p.dock)
+            .with_border(0.0, None)
+            .blocking()
+            .hidden();
+        let Some(panel) = self.under_frame(tree, panel) else {
+            return;
+        };
         self.debug.panel = Some(panel);
         let column = add(
             tree,
             panel,
             VBox::new()
-                .with_spacing(space::SM)
-                .with_padding(space::xy(space::SM, space::SM))
+                .with_spacing(0.0)
                 .with_anchors(Anchors::FULL_RECT),
         );
-        add(tree, column, super::dialog::title_label("Stopped"));
-        add(tree, column, Label::new(reason(&stop)).with_ellipsis());
-        let going = add(tree, column, HBox::new().with_spacing(space::XXS));
-        for (text, resume) in [
-            ("Continue", Resume::Continue),
-            ("Over", Resume::Over),
-            ("Into", Resume::Into),
-            ("Out", Resume::Out),
-        ] {
-            self.debug_button(tree, going, text, DebugAction::Go(resume), false);
-        }
-        let errors = if self.debug.stop_on_error {
-            "Stop on errors: on"
-        } else {
-            "Stop on errors: off"
-        };
-        self.debug_button(tree, column, errors, DebugAction::StopOnErrors, true);
-        let scroll = add(tree, column, ScrollContainer::new().expanding());
-        let list = add(tree, scroll, VBox::new().with_spacing(space::XXS));
-
-        add(tree, list, Label::new("Call stack"));
-        for (i, frame) in stop.frames.iter().enumerate() {
-            let mark = if i == level { "> " } else { "   " };
-            let name = match frame.function.as_str() {
-                "" => "(file)",
-                name => name,
-            };
-            let file = frame.path.rsplit('/').next().unwrap_or(&frame.path);
-            let text = format!("{mark}{name}  {file}:{}", frame.line);
-            self.debug_button(tree, list, &text, DebugAction::Level(i), true);
-        }
-        if let Some(frame) = stop.frames.get(level) {
-            for (title, vars) in [("Locals", &frame.locals), ("Upvalues", &frame.upvalues)] {
-                if vars.is_empty() {
-                    continue;
-                }
-                add(tree, list, Label::new(title));
-                for var in vars {
-                    self.debug_var(tree, list, var, &var.name, &held);
-                }
-            }
-        }
-
-        add(tree, list, Label::new("Watches"));
-        for (i, (source, answer)) in watched.into_iter().enumerate() {
-            let row = add(tree, list, HBox::new().with_spacing(space::XXS));
-            let value = match answer {
-                Ok(a) => a.value.value,
-                Err(e) => e,
-            };
+        let head = molecules::panel_head(tree, column, "Debug", "");
+        if let Some(stop) = &stop {
+            let go = Button::new("Continue")
+                .with_style(ButtonStyle::Accent)
+                .with_min_size(Vec2::new(0.0, style::CONTROL_H))
+                .with_tooltip("Go on (F5)");
+            let go = add(tree, head.row, go);
+            self.debug
+                .actions
+                .push((go, DebugAction::Go(Resume::Continue)));
+            let line = add(
+                tree,
+                column,
+                HBox::new().with_padding(space::xy(space::MD, 0.0)),
+            );
             add(
                 tree,
-                row,
-                Label::new(format!("{source} = {value}"))
+                line,
+                Label::new(reason(stop))
+                    .with_role(TextRole::Secondary)
                     .with_ellipsis()
                     .expanding(),
             );
-            self.debug_button(tree, row, "x", DebugAction::Unwatch(i), false);
         }
-        let input = add(tree, list, TextInput::new().with_placeholder("Watch…"));
-        self.debug.input = Some(input);
+        let bar = add(
+            tree,
+            column,
+            HBox::new()
+                .with_spacing(space::XXS)
+                .with_padding(space::xy(space::SM, space::XS)),
+        );
+        if stop.is_some() {
+            for (text, tip, resume, icon) in [
+                ("Over", "Step over (F10)", Resume::Over, More::StepOver),
+                ("Into", "Step into (F11)", Resume::Into, More::StepInto),
+                ("Out", "Step out (⇧F11)", Resume::Out, More::StepOut),
+            ] {
+                let id = add(tree, bar, frame::icon_button(text, tip));
+                if let Some(sheet) = sheet {
+                    frame::only_icon(tree, id, sheet.more(icon), space::ICON);
+                }
+                self.debug.actions.push((id, DebugAction::Go(resume)));
+            }
+        }
+        style::spacer(tree, bar);
+        add(
+            tree,
+            bar,
+            Label::new("Stop on errors").with_role(TextRole::Secondary),
+        );
+        let errors = Switch::new(self.debug.stop_on_error)
+            .with_track(atoms::SWITCH)
+            .with_min_size(Vec2::new(atoms::SWITCH.x + space::XS, style::CONTROL_H));
+        self.debug.errors = Some(add(tree, bar, errors));
+        style::separator(tree, column, false);
+        let scroll = add(tree, column, ScrollContainer::new().expanding());
+        let list = add(
+            tree,
+            scroll,
+            VBox::new()
+                .with_spacing(0.0)
+                .with_padding(space::xy(space::SM, space::XS)),
+        );
+
+        if let Some(stop) = &stop {
+            molecules::section(tree, list, "Call stack");
+            for (i, frame) in stop.frames.iter().enumerate() {
+                let name = match frame.function.as_str() {
+                    "" => "(file)",
+                    name => name,
+                };
+                let file = frame.path.rsplit('/').next().unwrap_or(&frame.path);
+                let file = file.strip_suffix(".luau").unwrap_or(file);
+                let row = ListRow::new(name, format!("{file}:{}", frame.line));
+                self.debug_row(
+                    tree,
+                    list,
+                    row.with_selected(i == level),
+                    DebugAction::Level(i),
+                );
+            }
+            let frame = stop.frames.get(level);
+            molecules::section(tree, list, "Variables");
+            for var in frame
+                .iter()
+                .flat_map(|f| f.locals.iter().chain(&f.upvalues))
+            {
+                self.debug_var(tree, list, var, &var.name, 0, &held);
+            }
+        }
+        molecules::section(tree, list, "Watches");
+        for (i, source) in self.debug.watches.clone().into_iter().enumerate() {
+            let value = match watched.get(i) {
+                Some((_, Ok(a))) => a.value.value.clone(),
+                Some((_, Err(e))) => e.clone(),
+                None => String::new(),
+            };
+            let row = add(tree, list, HBox::new().with_spacing(space::XXS));
+            let tone = self.mark(&source, &value);
+            add(
+                tree,
+                row,
+                ListRow::variable(&source, value)
+                    .with_tone(tone)
+                    .expanding(),
+            );
+            self.debug_remove(
+                tree,
+                row,
+                "Stop watching this",
+                DebugAction::Unwatch(i),
+                sheet,
+            );
+        }
+        let input = TextInput::new().with_placeholder("Watch a name or an expression");
+        self.debug.input = Some(add(tree, list, input));
+
+        molecules::section(tree, list, "Breakpoints");
+        let points: Vec<(String, Breakpoint)> = self
+            .debug
+            .breakpoints
+            .iter()
+            .flat_map(|(path, list)| list.iter().map(|b| (path.clone(), b.clone())))
+            .collect();
+        if points.is_empty() {
+            add(
+                tree,
+                list,
+                Label::new("Click beside a line number to stop there.")
+                    .with_role(TextRole::Caption),
+            );
+        }
+        for (path, b) in points {
+            let name = path.rsplit('/').next().unwrap_or(&path);
+            let name = match &b.condition {
+                Some(when) => format!("{name}  when {when}"),
+                None => name.to_string(),
+            };
+            let row = add(tree, list, HBox::new().with_spacing(space::XXS));
+            self.debug_row(
+                tree,
+                row,
+                ListRow::new(name, b.line.to_string()).expanding(),
+                DebugAction::Look(path.clone(), b.line),
+            );
+            let clear = DebugAction::Clear(path, b.line);
+            self.debug_remove(tree, row, "Remove this breakpoint", clear, sheet);
+        }
+    }
+
+    /// Amber when `name` held something else at the stop before.
+    fn mark(&mut self, name: &str, value: &str) -> Tone {
+        self.debug.values.insert(name.into(), value.into());
+        match self.debug.before.get(name) {
+            Some(old) if old != value => Tone::Held,
+            _ => Tone::Plain,
+        }
     }
 
     fn debug_var(
@@ -661,37 +814,49 @@ impl EditorApp {
         list: NodeId,
         var: &Var,
         path: &str,
+        depth: usize,
         held: &BTreeMap<String, Vec<Var>>,
     ) {
-        let text = format!("{} = {}", var.name, var.value);
-        if !var.has_children {
-            add(tree, list, Label::new(format!("   {text}")).with_ellipsis());
+        let tone = self.mark(path, &var.value);
+        let row = ListRow::variable(&var.name, &var.value)
+            .with_depth(depth)
+            .with_tone(tone);
+        // Only a variable itself can be asked what it holds.
+        if depth > 0 || !var.has_children {
+            add(tree, list, row);
             return;
         }
-        let mark = if self.debug.open.contains(path) {
-            "- "
-        } else {
-            "+ "
-        };
-        let action = DebugAction::Open(path.into());
-        self.debug_button(tree, list, &format!("{mark}{text}"), action, true);
+        let row = row.with_fold(self.debug.open.contains(path));
+        self.debug_row(tree, list, row, DebugAction::Open(path.into()));
         for child in held.get(path).into_iter().flatten() {
-            let name = format!("   {} = {}", child.name, child.value);
-            add(tree, list, Label::new(format!("   {name}")).with_ellipsis());
+            let path = format!("{path}.{}", child.name);
+            self.debug_var(tree, list, child, &path, depth + 1, held);
         }
     }
 
-    fn debug_button(
+    fn debug_row(
         &mut self,
         tree: &mut ember_scene::NodeTree,
         parent: NodeId,
-        text: &str,
+        row: ListRow,
         action: DebugAction,
-        flat: bool,
     ) {
-        let button = Button::new(text);
-        let button = if flat { button.flat() } else { button };
-        let id = add(tree, parent, button);
+        let id = add(tree, parent, row);
+        self.debug.actions.push((id, action));
+    }
+
+    fn debug_remove(
+        &mut self,
+        tree: &mut ember_scene::NodeTree,
+        parent: NodeId,
+        tip: &str,
+        action: DebugAction,
+        sheet: Option<IconSheet>,
+    ) {
+        let id = add(tree, parent, frame::icon_button("x", tip));
+        if let Some(sheet) = sheet {
+            frame::only_icon(tree, id, sheet.image(Icon::Close), 12.0);
+        }
         self.debug.actions.push((id, action));
     }
 }

@@ -7,8 +7,8 @@
 use ember_core::math::Rect;
 use ember_core::{ClassDB, MainLoop};
 use ember_editor::app::{
-    DockTab, EditorApp, EditorLayout, InlineEdit, NewKind, Outline, ProjectTab, UnsavedAlert,
-    build_app_tree, panel, preview_camera,
+    DockTab, EditorApp, EditorCommand, EditorLayout, InlineEdit, NewKind, Outline, ProjectTab,
+    UnsavedAlert, build_app_tree, panel, preview_camera,
 };
 use ember_editor::project::{NewGame, TEMPLATES, open_project};
 use ember_input::{Input, InputSink, Key};
@@ -927,10 +927,10 @@ fn import_settings_drops_and_wav_to_ogg_in_the_dock() {
     assert_eq!(doc.property_text(player, "stream").unwrap(), "sfx/coin.wav");
     assert_eq!(doc.property_text(player, "volume").unwrap(), "0.8");
     // The scene must be saved before files that use it are rewritten.
-    let save = panel::<ember_editor::app::Toolbar>(&e.tree).unwrap().save;
-    let pos = centre(&e, save);
-    step(&mut e, mouse(pos, true, true, false));
-    step(&mut e, mouse(pos, false, false, true));
+    let root = e.tree.root().unwrap();
+    let editor = e.tree.get_as_mut::<EditorApp>(root).unwrap();
+    editor.request(EditorCommand::Save);
+    idle(&mut e);
     idle(&mut e);
     assert!(!app(&e).doc.is_dirty(), "{}", app(&e).status);
 

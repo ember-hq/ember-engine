@@ -2,19 +2,19 @@
 //! the editor follows the window when it is resized.
 //!
 //! ```text
-//! ┌── top bar: brand, menus, file actions · Play · scene, docks ──┐
-//! │ left dock    ┃ viewport tabs (Scene / Game)     ┃ right dock   │
-//! │ (or a rail)  ┃ preview (the rest)               ┃ (or a rail)  │
-//! │              ┃ tile palette (while it shows)    ┃              │
-//! │              ┣━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┫              │
-//! │              ┃ bottom dock (or its strip)       ┃              │
+//! ┌── top bar: brand, menus · Play · undo, docks ─────────────────┐
+//! │rail│ left dock │ viewport tabs (the open files)  │ right dock │
+//! │    │           │ preview (the rest)              │            │
+//! │    │           │ tile palette (while it shows)   │            │
+//! │    │           ├─────────────────────────────────┤            │
+//! │    │           │ bottom dock                     │            │
 //! ├─────────────────────── status bar ────────────────────────────┤
 //! ```
 //!
 //! The docks take the sizes the user gave them ([`DockLayout`], v0.4
-//! D7.3); a hidden side dock leaves a [`RAIL_W`] rail, a hidden bottom
-//! dock a [`STRIP_H`] strip. The preview takes the rest, so a fitted
-//! scene view refits.
+//! D7.3) and stand [`GAP`] apart on the window's ground (v0.6.4); the
+//! rail ([`RAIL_W`]) always shows, a hidden dock leaves nothing. The
+//! preview takes the rest, so a fitted scene view refits.
 //!
 //! In a window too narrow for both side docks and [`MIN_PREVIEW_W`] of
 //! preview, the docks shrink by one ratio down to their minimums, then
@@ -23,7 +23,7 @@
 //! [`MIN_PREVIEW_H`], then shrinks down to its minimum.
 
 use super::docks::{
-    self, BOTTOM_MIN, DockLayout, LEFT_MAX, LEFT_MIN, RAIL_W, RIGHT_MAX, RIGHT_MIN, STRIP_H,
+    self, BOTTOM_MIN, DockLayout, GAP, LEFT_MAX, LEFT_MIN, RAIL_W, RIGHT_MAX, RIGHT_MIN,
 };
 use super::zoom::SceneView;
 use super::{PALETTE_H, WINDOW_H, WINDOW_W};
@@ -37,14 +37,14 @@ pub const MIN_PREVIEW_H: f32 = 160.0;
 /// The one top bar: the flame, the menus, the file actions, Play in
 /// the middle and the dock toggles (v0.4 D7.6; it was a menu bar of 26
 /// and a toolbar of 36).
-pub const TOP_H: f32 = 44.0;
+pub const TOP_H: f32 = 42.0;
 /// A menu title's height in the top bar: a control's, so the bar's
 /// padding is a step of the spacing scale.
 pub const MENU_H: f32 = super::style::CONTROL_H;
 /// The status bar at the bottom.
 pub const STATUS_H: f32 = 24.0;
 /// A tab strip (docks, viewport).
-pub const TAB_H: f32 = 30.0;
+pub const TAB_H: f32 = 36.0;
 
 /// The panel rects for one window size.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -101,16 +101,10 @@ impl EditorLayout {
         self.with_view(SceneView::fitted())
     }
 
-    /// The left and right areas' widths (a dock or a rail), fitted to
-    /// the window.
+    /// The left and right docks' widths (0 while hidden), fitted to the
+    /// window.
     fn side_widths(&self) -> (f32, f32) {
         let d = &self.docks;
-        let rails = [!d.left_shown, !d.right_shown]
-            .iter()
-            .filter(|h| **h)
-            .count() as f32
-            * RAIL_W;
-        let room = self.window.x - MIN_PREVIEW_W - rails;
         let (mut wants, mut mins) = (Vec::new(), Vec::new());
         if d.left_shown {
             wants.push(d.left_w);
@@ -120,40 +114,21 @@ impl EditorLayout {
             wants.push(d.right_w);
             mins.push(RIGHT_MIN);
         }
-        let fitted = docks::fit_widths(&wants, &mins, room);
-        let mut it = fitted.into_iter();
-        let left = if d.left_shown {
-            it.next().unwrap_or(0.0)
-        } else {
-            RAIL_W
-        };
-        let right = if d.right_shown {
-            it.next().unwrap_or(0.0)
-        } else {
-            RAIL_W
-        };
-        // Rails in a window narrower than both: never overlapping.
-        let left = left.min(self.window.x);
-        let right = right.min(self.window.x - left);
-        (left, right)
+        let gaps = GAP * (wants.len() + 1) as f32;
+        let room = self.window.x - MIN_PREVIEW_W - RAIL_W - gaps;
+        let mut it = docks::fit_widths(&wants, &mins, room).into_iter();
+        let mut width = |shown: bool| if shown { it.next().unwrap_or(0.0) } else { 0.0 };
+        (width(d.left_shown), width(d.right_shown))
     }
 
     /// The left dock's width (0 while hidden).
     pub fn outline_w(&self) -> f32 {
-        if self.docks.left_shown {
-            self.side_widths().0
-        } else {
-            0.0
-        }
+        self.side_widths().0
     }
 
     /// The right dock's width (0 while hidden).
     pub fn inspector_w(&self) -> f32 {
-        if self.docks.right_shown {
-            self.side_widths().1
-        } else {
-            0.0
-        }
+        self.side_widths().1
     }
 
     /// The top bar.
@@ -173,50 +148,48 @@ impl EditorLayout {
 
     /// The left dock (its tab strip included); empty while hidden.
     pub fn outline(&self) -> Rect {
-        Rect::new(0.0, TOP_H, self.outline_w(), self.body_h())
+        let w = self.outline_w();
+        Rect::new(RAIL_W.min(self.window.x), TOP_H, w, self.body_h())
     }
 
     /// The right dock (its tab strip included); empty while hidden.
     pub fn inspector(&self) -> Rect {
         let w = self.inspector_w();
-        Rect::new(self.window.x - w, TOP_H, w, self.body_h())
+        let x = (self.window.x - GAP - w).max(0.0);
+        Rect::new(x, TOP_H, w, self.body_h())
     }
 
-    /// The hidden left dock's rail of tab icons (empty while shown).
+    /// The rail at the left of the window: what the left dock can show,
+    /// whether or not it shows.
     pub fn left_rail(&self) -> Rect {
-        let w = if self.docks.left_shown {
-            0.0
-        } else {
-            self.side_widths().0
-        };
-        Rect::new(0.0, TOP_H, w, self.body_h())
+        Rect::new(0.0, TOP_H, RAIL_W.min(self.window.x), self.body_h())
     }
 
-    /// The hidden right dock's rail (empty while shown).
+    /// The right dock has no rail since 0.6.4: empty, at the right of the
+    /// view.
     pub fn right_rail(&self) -> Rect {
-        let w = if self.docks.right_shown {
-            0.0
-        } else {
-            self.side_widths().1
-        };
-        Rect::new(self.window.x - w, TOP_H, w, self.body_h())
+        let c = self.centre();
+        Rect::new(c.x + c.w, TOP_H, 0.0, self.body_h())
     }
 
-    /// The centre column, between the side docks (or rails): viewport
-    /// and bottom dock.
+    /// The centre column, between the side docks: viewport and bottom
+    /// dock.
     pub fn centre(&self) -> Rect {
         let (left, right) = self.side_widths();
-        docks::rect(left, TOP_H, self.window.x - left - right, self.body_h())
+        let gap = |w: f32| if w > 0.0 { w + GAP } else { 0.0 };
+        let x = (RAIL_W + gap(left)).min(self.window.x);
+        let end = self.window.x - GAP - gap(right);
+        docks::rect(x, TOP_H, end - x, self.body_h())
     }
 
-    /// The bottom area's height: the dock, or its strip while hidden.
+    /// The bottom dock's height; 0 while hidden.
     fn bottom_area_h(&self) -> f32 {
         let body = self.body_h();
         if !self.docks.bottom_shown {
-            return STRIP_H.min(body);
+            return 0.0;
         }
         let palette = if self.palette { PALETTE_H } else { 0.0 };
-        let room = body - TAB_H - palette - MIN_PREVIEW_H;
+        let room = body - GAP - TAB_H - palette - MIN_PREVIEW_H;
         self.docks
             .bottom_h
             .min(room.max(BOTTOM_MIN))
@@ -235,22 +208,20 @@ impl EditorLayout {
         Rect::new(c.x, c.y + c.h - h, c.w, h)
     }
 
-    /// The hidden bottom dock's strip of tab names (empty while shown).
+    /// The hidden bottom dock leaves nothing since 0.6.4: empty, at the
+    /// foot of the centre column.
     pub fn bottom_strip(&self) -> Rect {
         let c = self.centre();
-        let h = if self.docks.bottom_shown {
-            0.0
-        } else {
-            self.bottom_area_h()
-        };
-        Rect::new(c.x, c.y + c.h - h, c.w, h)
+        Rect::new(c.x, c.y + c.h, c.w, 0.0)
     }
 
     /// The centre column above the bottom dock: viewport tabs, then the
     /// preview.
     pub fn viewport(&self) -> Rect {
         let c = self.centre();
-        docks::rect(c.x, c.y, c.w, c.h - self.bottom_area_h())
+        let bottom = self.bottom_area_h();
+        let taken = if bottom > 0.0 { bottom + GAP } else { 0.0 };
+        docks::rect(c.x, c.y, c.w, c.h - taken)
     }
 
     /// The Scene / Game tab strip over the preview.
@@ -285,19 +256,19 @@ impl EditorLayout {
     pub fn left_splitter(&self) -> Rect {
         let g = ember_ui::widgets::SPLITTER_GRAB;
         let r = self.outline();
-        Rect::new(r.x + r.w - g / 2.0, r.y, g, r.h)
+        Rect::new(r.x + r.w + (GAP - g) / 2.0, r.y, g, r.h)
     }
 
     pub fn right_splitter(&self) -> Rect {
         let g = ember_ui::widgets::SPLITTER_GRAB;
         let r = self.inspector();
-        Rect::new(r.x - g / 2.0, r.y, g, r.h)
+        Rect::new(r.x - (GAP + g) / 2.0, r.y, g, r.h)
     }
 
     pub fn bottom_splitter(&self) -> Rect {
         let g = ember_ui::widgets::SPLITTER_GRAB;
         let r = self.bottom_dock();
-        Rect::new(r.x, r.y - g / 2.0, r.w, g)
+        Rect::new(r.x, r.y - (GAP + g) / 2.0, r.w, g)
     }
 
     /// Each splitter's (min, max) in this window: a side dock may grow
@@ -305,11 +276,15 @@ impl EditorLayout {
     /// it has its minimum height.
     pub fn splitter_limits(&self) -> [(f32, f32); 3] {
         let (left, right) = self.side_widths();
-        let room = |other: f32| (self.window.x - MIN_PREVIEW_W - other).max(0.0);
+        let gaps = |other: f32| if other > 0.0 { 3.0 * GAP } else { 2.0 * GAP };
+        let room = |other: f32| {
+            let taken = RAIL_W + gaps(other) + MIN_PREVIEW_W + other;
+            (self.window.x - taken).max(0.0)
+        };
         let left_max = room(right).min(LEFT_MAX).max(LEFT_MIN.min(left));
         let right_max = room(left).min(RIGHT_MAX).max(RIGHT_MIN.min(right));
         let palette = if self.palette { PALETTE_H } else { 0.0 };
-        let bottom_room = self.body_h() - TAB_H - palette - MIN_PREVIEW_H;
+        let bottom_room = self.body_h() - GAP - TAB_H - palette - MIN_PREVIEW_H;
         let bottom_max = bottom_room.clamp(BOTTOM_MIN, docks::BOTTOM_MAX);
         [
             (LEFT_MIN.min(left_max), left_max),
@@ -376,20 +351,15 @@ mod tests {
             l.status(),
             Rect::new(0.0, 700.0 - STATUS_H, 1100.0, STATUS_H)
         );
-        assert_eq!(l.outline(), Rect::new(0.0, TOP_H, 250.0, body));
-        assert_eq!(l.inspector(), Rect::new(800.0, TOP_H, 300.0, body));
-        // The bottom dock starts folded to its strip.
-        let view_h = body - STRIP_H;
-        assert_eq!(l.viewport(), Rect::new(250.0, TOP_H, 550.0, view_h));
-        assert_eq!(l.viewport_tabs(), Rect::new(250.0, TOP_H, 550.0, TAB_H));
-        assert_eq!(
-            l.preview(),
-            Rect::new(250.0, TOP_H + TAB_H, 550.0, view_h - TAB_H)
-        );
-        assert_eq!(
-            l.bottom_strip(),
-            Rect::new(250.0, TOP_H + view_h, 550.0, STRIP_H)
-        );
+        assert_eq!(l.left_rail(), Rect::new(0.0, TOP_H, RAIL_W, body));
+        assert_eq!(l.outline(), Rect::new(RAIL_W, TOP_H, 250.0, body));
+        assert_eq!(l.inspector(), Rect::new(794.0, TOP_H, 300.0, body));
+        // The bottom dock starts hidden and leaves nothing.
+        let (x, w) = (RAIL_W + 250.0 + GAP, 486.0);
+        assert_eq!(l.viewport(), Rect::new(x, TOP_H, w, body));
+        assert_eq!(l.viewport_tabs(), Rect::new(x, TOP_H, w, TAB_H));
+        assert_eq!(l.preview(), Rect::new(x, TOP_H + TAB_H, w, body - TAB_H));
+        assert_eq!(l.bottom_strip().h, 0.0);
         assert_eq!(l.bottom_dock().h, 0.0);
         check_no_overlap(&l);
     }
@@ -399,8 +369,8 @@ mod tests {
         let l = EditorLayout::new(Vec2::new(1600.0, 1000.0));
         let body = 1000.0 - TOP_H - STATUS_H;
         assert_eq!(l.outline_w(), 250.0);
-        assert_eq!(l.inspector(), Rect::new(1300.0, TOP_H, 300.0, body));
-        assert_eq!(l.viewport().w, 1050.0);
+        assert_eq!(l.inspector(), Rect::new(1294.0, TOP_H, 300.0, body));
+        assert_eq!(l.viewport().w, 986.0);
     }
 
     #[test]
@@ -411,24 +381,24 @@ mod tests {
         let (dock, view) = (l.bottom_dock(), l.viewport());
         assert_eq!(dock.h, BOTTOM_H);
         assert_eq!((dock.x, dock.w), (view.x, view.w));
-        assert_eq!(view.y + view.h, dock.y, "they touch");
+        assert_eq!(view.y + view.h + GAP, dock.y, "a gap apart");
         assert_eq!(dock.y + dock.h, l.status().y);
         assert_eq!(l.bottom_strip().h, 0.0);
-        assert_eq!(l.bottom_splitter().y + 3.0, dock.y);
+        assert_eq!(l.bottom_splitter().y + 6.0, dock.y, "over the gap");
         check_no_overlap(&l);
     }
 
     #[test]
-    fn hidden_side_docks_leave_rails_and_the_preview_grows() {
+    fn hidden_side_docks_leave_the_rail_and_the_preview_grows() {
         let mut d = DockLayout::default();
         d.toggle(DockSide::Left);
         d.toggle(DockSide::Right);
         let l = EditorLayout::default().with_docks(d);
         assert_eq!(l.outline().w, 0.0);
         assert_eq!(l.left_rail(), Rect::new(0.0, TOP_H, RAIL_W, l.body_h()));
-        assert_eq!(l.right_rail().x, 1100.0 - RAIL_W);
+        assert_eq!(l.right_rail().w, 0.0);
         assert_eq!(l.preview().x, RAIL_W);
-        assert_eq!(l.preview().w, 1100.0 - 2.0 * RAIL_W);
+        assert_eq!(l.preview().w, 1100.0 - RAIL_W - GAP);
         check_no_overlap(&l);
     }
 
@@ -440,18 +410,19 @@ mod tests {
         let l = EditorLayout::new(Vec2::new(1600.0, 900.0)).with_docks(d);
         assert_eq!(l.outline_w(), 400.0);
         assert_eq!(l.inspector_w(), RIGHT_MAX);
-        assert_eq!(l.left_splitter().x, 397.0);
-        assert_eq!(l.preview().x, 400.0);
+        assert_eq!(l.left_splitter().x, RAIL_W + 400.0);
+        assert_eq!(l.preview().x, RAIL_W + 400.0 + GAP);
     }
 
     #[test]
     fn a_narrow_window_shrinks_the_docks_and_keeps_the_preview() {
-        let l = EditorLayout::new(Vec2::new(680.0, 500.0));
+        let l = EditorLayout::new(Vec2::new(744.0, 500.0));
         let p = l.preview();
         assert!((p.w - MIN_PREVIEW_W).abs() < 0.01, "{p:?}");
         assert!(l.outline_w() < 250.0 && l.inspector_w() < 300.0);
         assert!(l.outline_w() >= LEFT_MIN && l.inspector_w() >= RIGHT_MIN);
-        assert!((l.outline_w() + p.w + l.inspector_w() - 680.0).abs() < 0.01);
+        let frame = RAIL_W + 3.0 * GAP;
+        assert!((frame + l.outline_w() + p.w + l.inspector_w() - 744.0).abs() < 0.01);
         check_no_overlap(&l);
         // Narrower than both minimums: the preview still keeps its own.
         let l = EditorLayout::new(Vec2::new(500.0, 400.0));
@@ -493,9 +464,10 @@ mod tests {
         let l = EditorLayout::default();
         let [(lmin, lmax), (rmin, rmax), (bmin, bmax)] = l.splitter_limits();
         assert_eq!((lmin, rmin, bmin), (LEFT_MIN, RIGHT_MIN, BOTTOM_MIN));
-        assert_eq!(lmax, 1100.0 - MIN_PREVIEW_W - 300.0);
-        assert_eq!(rmax, 1100.0 - MIN_PREVIEW_W - 250.0);
-        assert_eq!(bmax, l.body_h() - TAB_H - MIN_PREVIEW_H);
+        let room = 1100.0 - RAIL_W - 3.0 * GAP - MIN_PREVIEW_W;
+        assert_eq!(lmax, (room - 300.0).min(LEFT_MAX));
+        assert_eq!(rmax, (room - 250.0).min(RIGHT_MAX));
+        assert_eq!(bmax, l.body_h() - GAP - TAB_H - MIN_PREVIEW_H);
     }
 
     #[test]

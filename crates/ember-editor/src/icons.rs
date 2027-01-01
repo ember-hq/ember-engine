@@ -19,6 +19,7 @@
 #[path = "icons_table.rs"]
 mod table;
 
+pub(crate) use table::More;
 pub use table::{CELL, COLUMNS, Icon, ROWS};
 
 use ember_core::math::Rect;
@@ -100,11 +101,19 @@ impl IconSheet {
     pub fn image(&self, icon: Icon) -> IconImage {
         IconImage::new(self.texture, cell_rect(icon, self.scale))
     }
+
+    /// One of the icons [`Icon`] does not name.
+    pub(crate) fn more(&self, icon: More) -> IconImage {
+        IconImage::new(self.texture, rect_at(icon.cell(), self.scale))
+    }
 }
 
 /// `icon`'s cell in the sheet at `scale`, in its pixels.
 pub fn cell_rect(icon: Icon, scale: u32) -> Rect {
-    let (col, row) = icon.cell();
+    rect_at(icon.cell(), scale)
+}
+
+fn rect_at((col, row): (u32, u32), scale: u32) -> Rect {
     let side = (CELL * scale) as f32;
     Rect::new(col as f32 * side, row as f32 * side, side, side)
 }
