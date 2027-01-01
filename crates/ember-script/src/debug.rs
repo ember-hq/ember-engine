@@ -97,7 +97,7 @@ impl Stopped<'_> {
         let scope = self.scopes.get(frame).ok_or("no such frame")?;
         let value = self.inner.eval(self.lua, scope, source)?;
         let mut children = Vec::new();
-        if let Value::Table(table) = &value {
+        if let Some(table) = self.inner.entries(&value) {
             for (key, value) in table.pairs::<Value, Value>().take(CHILDREN).flatten() {
                 let key = match key {
                     Value::String(s) => s.to_string_lossy(),
@@ -118,11 +118,16 @@ type Handler = Box<dyn FnMut(&Stopped) -> Resume>;
 /// How a userdata (a node) reads.
 pub(crate) type Describe = Box<dyn Fn(&mlua::AnyUserData) -> Option<String>>;
 
+pub(crate) type Fields = Box<dyn Fn(&mlua::AnyUserData) -> Option<Table>>;
+
 /// The host's side of one VM's clock and wording.
 pub(crate) struct Host {
     pub deadline: Rc<Cell<Option<Instant>>>,
     pub overtime: Rc<Cell<bool>>,
+    pub halted: Rc<Cell<bool>>,
     pub describe: Describe,
+    /// What a script keeps on its `self`.
+    pub fields: Fields,
 }
 
 struct Loaded {
@@ -328,12 +333,23 @@ impl Inner {
         }
     }
 
+    /// What `value` holds: a table's entries, a `self`'s fields.
+    fn entries(&self, value: &Value) -> Option<Table> {
+        match value {
+            Value::Table(table) => Some(table.clone()),
+            Value::UserData(ud) => (self.host.borrow().as_ref()?.fields)(ud),
+            _ => None,
+        }
+    }
+
     fn var(&self, name: String, value: &Value) -> Var {
         Var {
             name,
             value: self.show(value),
             kind: value.type_name().to_string(),
-            has_children: matches!(value, Value::Table(t) if t.pairs::<Value, Value>().next().is_some()),
+            has_children: self
+                .entries(value)
+                .is_some_and(|t| t.pairs::<Value, Value>().next().is_some()),
         }
     }
 
@@ -449,6 +465,7 @@ impl Inner {
                 .set(host.deadline.get().map(|at| at + began.elapsed()));
             if resume == Resume::Stop {
                 host.overtime.set(true);
+                host.halted.set(true);
             }
         }
         if resume == Resume::Stop {

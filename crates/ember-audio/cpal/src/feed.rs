@@ -19,6 +19,8 @@ pub(crate) enum Told {
 }
 
 pub(crate) struct Feed {
+    /// On: silence, and every sound stays where it is.
+    pub held: std::sync::Arc<std::sync::atomic::AtomicBool>,
     pub mixer: Mixer,
     pub orders: Receiver<Told>,
     /// Where replaced buses go, for the game's thread to free.
@@ -28,6 +30,10 @@ pub(crate) struct Feed {
 impl Feed {
     /// Take the orders that came, then the next frames.
     pub fn fill(&mut self, out: &mut [[f32; 2]]) {
+        if self.held.load(std::sync::atomic::Ordering::Relaxed) {
+            out.fill([0.0; 2]);
+            return;
+        }
         while let Ok(told) = self.orders.try_recv() {
             match told {
                 Told::Order(order) => self.mixer.tell(order),

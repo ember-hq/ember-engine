@@ -164,6 +164,8 @@ pub(crate) struct Shared {
     /// The running entry was seen past its deadline: every turn of it
     /// is an error from then on, so `pcall` cannot go on.
     overtime: Rc<Cell<bool>>,
+    /// The debugger ended it, not the clock (ADR-163).
+    halted: Rc<Cell<bool>>,
 }
 
 /// The time limit's hook reads the clock once in this many turns (a
@@ -185,6 +187,7 @@ impl Shared {
         };
         self.deadline.set(Some(Instant::now() + limit));
         self.overtime.set(false);
+        self.halted.set(false);
         let result = f();
         self.deadline.set(None);
         self.overtime.set(false);
@@ -363,6 +366,7 @@ impl LuaHost {
             limit: Cell::new(None),
             deadline: Rc::default(),
             overtime: Rc::default(),
+            halted: Rc::default(),
             debugger: RefCell::default(),
         });
         crate::api::register(&shared.vm.borrow(), &shared)?;
@@ -426,12 +430,14 @@ impl LuaHost {
         let host = crate::debug::Host {
             deadline: self.shared.deadline.clone(),
             overtime: self.shared.overtime.clone(),
+            halted: self.shared.halted.clone(),
             describe: Box::new(move |ud| {
                 let described = shared
                     .upgrade()
                     .map(|s| crate::console::describe_node(&s, ud));
                 described.flatten()
             }),
+            fields: Box::new(crate::node::script_fields),
         };
         match debugger.attach(&self.shared.lua, host) {
             Ok(()) => {
@@ -461,6 +467,7 @@ impl LuaHost {
         self.shared.limit.set(Some(limit));
         let deadline = self.shared.deadline.clone();
         let overtime = self.shared.overtime.clone();
+        let halted = self.shared.halted.clone();
         let turns = Cell::new(0u32);
         self.shared.lua.set_interrupt(move |lua| {
             let turn = turns.get().wrapping_add(1);
@@ -470,6 +477,9 @@ impl LuaHost {
                 && deadline.get().is_some_and(|at| Instant::now() >= at)
             {
                 overtime.set(true);
+            }
+            if halted.get() {
+                return Err(located(lua, "stopped by the debugger".into()));
             }
             if overtime.get() {
                 return Err(located(

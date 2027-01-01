@@ -77,6 +77,14 @@ impl Listening {
         Self::new(Out::Muted(Box::new(MockAudio::new())))
     }
 
+    /// The switch that holds the sounds, when they are really played.
+    pub(crate) fn hold_switch(&self) -> Option<std::sync::Arc<std::sync::atomic::AtomicBool>> {
+        match &self.out {
+            Out::Mixed(mixed) => Some(mixed.hold_switch()),
+            Out::Muted(_) => None,
+        }
+    }
+
     /// Keep every sound, ended or not.
     pub fn keeping(mut self) -> Self {
         self.keep = true;

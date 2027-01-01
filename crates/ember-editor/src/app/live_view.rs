@@ -692,15 +692,15 @@ impl LiveView {
 impl EditorApp {
     /// Pick mode is on (ADR-106): clicks in the game view pick a node.
     pub fn picking(&self) -> bool {
-        self.live.picking && self.play.is_some()
+        self.live.picking && self.game_here()
     }
 
     /// Turn pick mode on or off (the Pick button over the game view).
     pub fn set_picking(&mut self, on: bool) {
-        self.live.picking = on && self.play.is_some();
+        self.live.picking = on && self.game_here();
         self.status = if self.live.picking {
             "Pick: click a node in the game to inspect it. Pick again to play with the mouse".into()
-        } else if self.play.is_some() {
+        } else if self.game_here() {
             "The mouse is the game's again (Cmd or Ctrl+click still picks)".into()
         } else {
             self.status.clone()
@@ -790,7 +790,7 @@ impl EditorApp {
 
     /// Show the running tree in the Scene tab, or the scene's again.
     pub fn live_tree(&mut self, on: bool) {
-        self.live.tree_on = on && self.play.is_some();
+        self.live.tree_on = on && self.game_here();
         self.live.dirty = true;
         self.status = if self.live.tree_on {
             "The running tree: click a node to see its values as it runs".into()
@@ -1015,7 +1015,7 @@ impl EditorApp {
             self.live.dirty = true;
             // Playing the open scene: the selection as it runs, ready
             // for the live inspector once it is asked for.
-            if running && self.play.is_some() {
+            if running && self.game_here() {
                 let path = self.selected.map(|id| self.node_path(id));
                 let found = path.and_then(|path| self.live_find(&path));
                 let maps = found
@@ -1029,7 +1029,7 @@ impl EditorApp {
                 }
             }
         }
-        let front = self.play.is_some();
+        let front = self.game_here();
         self.live.on = front;
         let want = (
             front && self.live.tree_on,

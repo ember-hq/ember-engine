@@ -232,6 +232,7 @@ impl EditorApp {
         recording: Recording,
         rendering: &mut dyn RenderingServer,
     ) -> Result<PlaySession, String> {
+        let debugging = self.debug.begin();
         let unsaved = self
             .scripts
             .iter()
@@ -251,9 +252,15 @@ impl EditorApp {
             None => None,
         };
         let doc = opened.as_ref().unwrap_or(&self.doc);
-        let mut play =
-            PlaySession::start_replay(doc, self.action_map.as_ref(), rendering, recording, unsaved)
-                .map_err(|e| e.to_string())?;
+        let mut play = PlaySession::start_replay_debugged(
+            doc,
+            self.action_map.as_ref(),
+            rendering,
+            recording,
+            unsaved,
+            Some(debugging.debugger()),
+        )
+        .map_err(|e| e.to_string())?;
         play.take_output();
         play.set_mouse_touch(self.mouse_touch);
         Ok(play)

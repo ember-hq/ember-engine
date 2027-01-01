@@ -115,7 +115,7 @@ impl EditorApp {
     /// scene view is not shown (the game, a script or a sheet is in
     /// front).
     pub fn nodes_on_screen(&self) -> Result<Vec<NodeSpot>, String> {
-        if self.play.is_some() || self.script_view || self.sprite_view || self.tile_view {
+        if self.game_here() || self.script_view || self.sprite_view || self.tile_view {
             return Err("the scene view is not shown (the Scene tab is not in front)".into());
         }
         let camera = super::preview::preview_camera(self.viewport, &self.layout);

@@ -14,6 +14,7 @@ mod app_bones;
 mod app_brush;
 mod app_commands;
 mod app_console;
+mod app_debug;
 mod app_help;
 mod app_inspector;
 mod app_inspector_rows;

@@ -209,6 +209,10 @@ pub struct TextEdit {
     /// Text that is not Luau (a note): drawn in one colour.
     pub plain: bool,
     marks: Vec<TextMark>,
+    /// Lines with a breakpoint, when the gutter takes them.
+    breakpoints: Option<Vec<usize>>,
+    stopped_line: Option<usize>,
+    gutter_click: Option<usize>,
     completions: Option<Completions>,
     /// A note by the text: where (the caret when `None`) and what.
     tip: Option<(Option<(usize, usize)>, String)>,
@@ -235,6 +239,9 @@ impl TextEdit {
             size: None,
             plain: false,
             marks: Vec::new(),
+            breakpoints: None,
+            stopped_line: None,
+            gutter_click: None,
             completions: None,
             tip: None,
             undo: Vec::new(),
@@ -303,6 +310,34 @@ impl TextEdit {
 
     pub fn tip(&self) -> Option<&str> {
         self.tip.as_ref().map(|(_, text)| text.as_str())
+    }
+
+    /// Lines (from 0) marked with a breakpoint. `Some` makes a click on
+    /// a line number ask for one ([`take_gutter_click`](Self::take_gutter_click)).
+    pub fn set_breakpoints(&mut self, lines: Option<Vec<usize>>) {
+        self.breakpoints = lines;
+    }
+
+    /// The line a script is stopped at, highlighted.
+    pub fn set_stopped_line(&mut self, line: Option<usize>) {
+        self.stopped_line = line;
+    }
+
+    pub fn stopped_line(&self) -> Option<usize> {
+        self.stopped_line
+    }
+
+    /// The line whose number was clicked since the last call.
+    pub fn take_gutter_click(&mut self) -> Option<usize> {
+        self.gutter_click.take()
+    }
+
+    /// Scroll so that `line` is in view, with the lines before it.
+    pub fn reveal_line(&mut self, line: usize) {
+        let shown = (*self.visible_lines.lock().unwrap_or_else(|e| e.into_inner())).max(1);
+        if line < self.scroll || line >= self.scroll + shown {
+            self.scroll = line.saturating_sub(shown / 3);
+        }
     }
 
     /// The `(line, column)` of the shown character under `pos`.
@@ -600,6 +635,8 @@ const STRING: Color = Color::new(0.60, 0.85, 0.50, 1.0);
 const NUMBER: Color = Color::new(0.95, 0.70, 0.40, 1.0);
 const COMMENT: Color = Color::new(0.50, 0.55, 0.60, 1.0);
 const WARNING: Color = Color::new(0.95, 0.72, 0.30, 1.0);
+/// Behind the line a script is stopped at.
+const STOPPED: Color = Color::new(0.95, 0.72, 0.2, 0.22);
 const ERROR: Color = Color::new(0.95, 0.35, 0.30, 1.0);
 
 impl Control for TextEdit {
@@ -733,6 +770,16 @@ impl Control for TextEdit {
             if l.line_h <= 0.0 {
                 return;
             }
+            let gutter = l.xs.first().and_then(|xs| xs.first());
+            if self.breakpoints.is_some()
+                && gutter.is_some_and(|&text_x| pos.x < text_x - TEXT_EDIT_PADDING)
+            {
+                let row = ((pos.y - l.text_y) / l.line_h).floor().max(0.0) as usize;
+                if l.top + row < self.lines.len() {
+                    self.gutter_click = Some(l.top + row);
+                }
+                return;
+            }
             let row = ((pos.y - l.text_y) / l.line_h).floor().max(0.0) as usize;
             let line = (l.top + row).min(self.lines.len() - 1);
             let col =
@@ -800,6 +847,19 @@ impl Control for TextEdit {
             } else {
                 theme.text_dim
             };
+            if self.stopped_line == Some(l) {
+                ui.draw_background(
+                    Rect::new(rect.x + 1.0, y, (rect.w - 2.0).max(0.0), line_h),
+                    STOPPED,
+                );
+            }
+            if self.breakpoints.as_ref().is_some_and(|b| b.contains(&l)) {
+                ui.render().draw_circle(
+                    Vec2::new(rect.x + TEXT_EDIT_PADDING * 0.75, y + line_h / 2.0),
+                    (line_h * 0.22).min(TEXT_EDIT_PADDING * 0.6),
+                    ERROR,
+                );
+            }
             ui.draw_text(
                 &num,
                 Vec2::new(rect.x + gutter - TEXT_EDIT_PADDING - w, baseline),

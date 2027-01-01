@@ -1125,7 +1125,7 @@ impl super::EditorApp {
     /// Escape in the console: the keys go back to the editor, or the game.
     pub(super) fn blur_console(&mut self, ctx: &mut NodeContext) {
         self.focus_console(ctx, false);
-        if self.play.is_some() {
+        if self.game_here() {
             self.status = "The keys are the game's again — F5 stops".into();
         }
     }
@@ -1160,7 +1160,7 @@ impl super::EditorApp {
         rendering: &mut dyn ember_servers::RenderingServer,
     ) -> ember_scene::ConsoleReply {
         let line = line.trim();
-        let playing = self.play.is_some();
+        let playing = self.game_here();
         let reply = match self.play.as_mut() {
             Some(play) => {
                 let reply = play.console(line, rendering, self.doc.classes());
