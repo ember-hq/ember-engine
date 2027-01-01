@@ -123,8 +123,7 @@ pub fn theme_file_text(theme: &EditorTheme, extends: &str) -> String {
 /// The preset a theme starts from: the light one if its window is
 /// light, else the dark one.
 pub fn closest_preset(theme: &EditorTheme) -> &'static str {
-    let w = theme.window;
-    if 0.2126 * w.r + 0.7152 * w.g + 0.0722 * w.b > 0.5 {
+    if style::luma(theme.window) > 0.5 {
         "ember-light"
     } else {
         "ember-dark"
@@ -179,16 +178,25 @@ fn key(c: Color) -> [u8; 4] {
     [b(c.r), b(c.g), b(c.b), b(c.a)]
 }
 
-/// Each colour token of `old` to the same token of `new` (when two
-/// tokens of `old` share a colour, the first in [`EditorTheme::TOKENS`]
-/// order speaks for both).
-fn colour_map(old: &EditorTheme, new: &EditorTheme) -> HashMap<[u8; 4], Color> {
+/// Whether `token` colours text and marks, not a surface under them.
+fn is_ink(token: &str) -> bool {
+    token.starts_with("text") || token.ends_with("_text") || token.starts_with("accent")
+}
+
+/// Each colour token of `old` to the same token of `new`. Tokens of
+/// `old` may share a colour: for `ink` (text, icons, dots) the text
+/// tokens speak first, for a surface the others do, then the first in
+/// [`EditorTheme::TOKENS`] order. In Ember Light white is both the
+/// buttons and the text on Stop.
+fn colour_map(old: &EditorTheme, new: &EditorTheme, ink: bool) -> HashMap<[u8; 4], Color> {
     let (o, n) = (
         serde_json::to_value(old).unwrap_or_default(),
         serde_json::to_value(new).unwrap_or_default(),
     );
     let mut map = HashMap::new();
-    for &token in EditorTheme::TOKENS {
+    let tokens = EditorTheme::TOKENS.iter().copied();
+    let first = tokens.clone().filter(|t| is_ink(t) == ink);
+    for token in first.chain(tokens.filter(|t| is_ink(t) != ink)) {
         let (Some(Value::String(a)), Some(Value::String(b))) = (o.get(token), n.get(token)) else {
             continue;
         };
@@ -202,10 +210,10 @@ fn colour_map(old: &EditorTheme, new: &EditorTheme) -> HashMap<[u8; 4], Color> {
 /// Move the widgets under `root` from `old`'s colours to `new`'s (see
 /// the [module docs](self)). Returns how many colours changed.
 pub fn restyle(tree: &mut NodeTree, root: NodeId, old: &EditorTheme, new: &EditorTheme) -> usize {
-    let map = colour_map(old, new);
+    let (surfaces, inks) = (colour_map(old, new, false), colour_map(old, new, true));
     let ui_theme = new.ui_theme();
     let mut changed = 0;
-    let mut swap = |c: &mut Color| {
+    let mut moved = |map: &HashMap<[u8; 4], Color>, c: &mut Color| {
         if let Some(n) = map.get(&key(*c))
             && key(*n) != key(*c)
         {
@@ -213,6 +221,9 @@ pub fn restyle(tree: &mut NodeTree, root: NodeId, old: &EditorTheme, new: &Edito
             changed += 1;
         }
     };
+    let moved = std::cell::RefCell::new(&mut moved);
+    let swap = |c: &mut Color| (moved.borrow_mut())(&surfaces, c);
+    let ink = |c: &mut Color| (moved.borrow_mut())(&inks, c);
     let mut stack = vec![root];
     while let Some(id) = stack.pop() {
         stack.extend(tree.children(id).iter().copied());
@@ -221,33 +232,34 @@ pub fn restyle(tree: &mut NodeTree, root: NodeId, old: &EditorTheme, new: &Edito
         };
         let any = node.as_any_mut();
         if let Some(p) = any.downcast_mut::<Panel>() {
-            p.background.iter_mut().for_each(&mut swap);
-            p.border_color.iter_mut().for_each(&mut swap);
+            p.background.iter_mut().for_each(&swap);
+            p.border_color.iter_mut().for_each(&swap);
         } else if let Some(l) = any.downcast_mut::<Label>() {
-            l.color.iter_mut().for_each(&mut swap);
+            l.color.iter_mut().for_each(&ink);
         } else if let Some(b) = any.downcast_mut::<Button>() {
-            b.tint.iter_mut().for_each(&mut swap);
-            b.text_color.iter_mut().for_each(&mut swap);
-            b.hint_badge.iter_mut().for_each(&mut swap);
+            b.tint.iter_mut().for_each(&swap);
+            b.text_color.iter_mut().for_each(&ink);
+            b.hint_badge.iter_mut().for_each(&swap);
             if let Some(icon) = &mut b.icon {
-                icon.tint.iter_mut().for_each(&mut swap);
+                icon.tint.iter_mut().for_each(&ink);
             }
         } else if let Some(t) = any.downcast_mut::<TextInput>() {
-            t.border_color.iter_mut().for_each(&mut swap);
+            t.border_color.iter_mut().for_each(&swap);
         } else if let Some(k) = any.downcast_mut::<Keycap>() {
-            k.fill.iter_mut().for_each(&mut swap);
-            k.border.iter_mut().for_each(&mut swap);
-            k.text_color.iter_mut().for_each(&mut swap);
-            k.dot.iter_mut().for_each(&mut swap);
+            k.fill.iter_mut().for_each(&swap);
+            k.border.iter_mut().for_each(&swap);
+            k.text_color.iter_mut().for_each(&ink);
+            k.dot.iter_mut().for_each(&ink);
         } else if let Some(i) = any.downcast_mut::<ember_ui::Icon>() {
-            swap(&mut i.tint);
+            ink(&mut i.tint);
         } else if let Some(b) = any.downcast_mut::<ProgressBar>() {
-            b.fill.iter_mut().for_each(&mut swap);
-            b.background.iter_mut().for_each(&mut swap);
+            b.fill.iter_mut().for_each(&swap);
+            b.background.iter_mut().for_each(&swap);
         } else if let Some(s) = any.downcast_mut::<Splitter>() {
-            s.line.iter_mut().for_each(&mut swap);
+            s.line.iter_mut().for_each(&swap);
         } else if let Some(r) = any.downcast_mut::<UiRoot>() {
             r.set_theme(ui_theme.clone());
+            r.set_tooltip_style(Some(style::tooltip_style(new)));
         }
     }
     changed
@@ -378,11 +390,27 @@ mod tests {
             tree.get_as::<UiRoot>(root).unwrap().theme().text,
             light.text
         );
+        // White is a surface and a text in Ember Light: each goes its way.
+        let fill = put(&mut tree, root, Panel::new().with_background(light.button));
+        let word = put(
+            &mut tree,
+            root,
+            Label::new("Stop").with_color(light.accent_text_alt),
+        );
+        assert_eq!(light.button, light.accent_text_alt);
         // And back.
         restyle(&mut tree, root, &light, &dark);
         assert_eq!(
             tree.get_as::<Panel>(panel).unwrap().background,
             Some(dark.dock)
+        );
+        assert_eq!(
+            tree.get_as::<Panel>(fill).unwrap().background,
+            Some(dark.raised)
+        );
+        assert_eq!(
+            tree.get_as::<Label>(word).unwrap().color,
+            Some(dark.accent_text_alt)
         );
     }
 }

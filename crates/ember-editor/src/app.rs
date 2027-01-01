@@ -38,6 +38,7 @@
 pub mod add_node;
 pub mod alert;
 pub mod atlas;
+pub mod atoms;
 pub mod autosave;
 mod bones;
 pub mod bridge_view;
@@ -7244,6 +7245,11 @@ pub fn attach_editor(tree: &mut NodeTree, app: EditorApp) -> NodeId {
         root,
         UiRoot::new(style::theme())
             .register::<AtlasView>()
+            .register::<atoms::Slider>()
+            .register::<atoms::Checkbox>()
+            .register::<atoms::Chip>()
+            .register::<atoms::LevelMeter>()
+            .register::<atoms::FileTab>()
             .register::<flame::FlameMark>()
             .register::<TerminalView>()
             .register::<ConsoleInput>()
@@ -7266,6 +7272,9 @@ pub fn attach_editor(tree: &mut NodeTree, app: EditorApp) -> NodeId {
             .register::<project_tab::NameLine>()
             .register::<procgen_view::NoiseThumbView>(),
     );
+    if let Some(r) = node_mut::<UiRoot>(tree, ui_root) {
+        r.set_tooltip_style(Some(style::tooltip_style(&style::palette())));
+    }
     // The editor picks the pointer itself (`show_cursor`): the UI's
     // shape (a splitter's arrows) and the scene view's.
     if let Some(r) = node_mut::<UiRoot>(tree, ui_root) {

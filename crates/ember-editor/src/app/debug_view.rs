@@ -574,7 +574,7 @@ impl EditorApp {
         let panel = add(
             tree,
             panels.ui_root,
-            Panel::new().with_background(p.dialog).floating(),
+            Panel::new().with_background(p.card).floating(),
         );
         place::<Panel>(
             tree,

@@ -448,7 +448,7 @@ impl Docks {
         );
         for t in BottomTab::ALL {
             let b = Button::new(t.title())
-                .flat()
+                .with_style(ButtonStyle::Tab)
                 .with_size(style::theme().font_size_small + 1.0)
                 .with_padding(Vec2::new(space::SM, space::XXS))
                 .with_min_size(Vec2::new(0.0, STRIP_H - 2.0 * space::XXS))

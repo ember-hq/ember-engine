@@ -9,7 +9,9 @@
 //! ```
 
 use super::atlas::editor_control;
+use super::atoms::{self, paint_letter, paint_meter, paint_slider, paint_switch};
 use super::shell_view::{StripTabs, dock_frame, head_button, head_icons};
+use super::style::Tone;
 use super::{BottomTab, EditorCommand, EditorLayout, node_mut, pin_panel, set_visible, style};
 use crate::icons::{Icon, IconSheet};
 use ember_core::math::Rect;
@@ -154,6 +156,8 @@ pub struct StripsAsked {
 }
 
 const ROW_H: f32 = 22.0;
+/// The level under a volume.
+const METER_H: f32 = 3.0;
 const NAME_W: f32 = 84.0;
 const BOX: f32 = 18.0;
 /// The strips' share of the width.
@@ -367,7 +371,7 @@ impl Strips {
         let (column, row, ..) = self.rows().into_iter().find(|r| r.2.trim() == label)?;
         let (_, value) = self.cell(column, row);
         Some(Vec2::new(
-            value.x + value.w * along.clamp(0.01, 0.99),
+            atoms::slider_x(value, along.clamp(0.01, 0.99)),
             value.y + value.h / 2.0,
         ))
     }
@@ -422,18 +426,11 @@ impl Strips {
             }
             _ => return None,
         };
-        Some(((x - bar.x) / bar.w).clamp(0.0, 1.0))
+        Some(atoms::slider_along(bar, x))
     }
 
     fn ask(&mut self, command: SoundCommand) {
         self.base.emit(move |view| StripsAsked { view, command });
-    }
-
-    fn draw_bar(ui: &mut UiDrawContext, bar: Rect, along: f32, color: ember_core::Color) {
-        let p = style::palette();
-        ui.draw_background(bar, p.field);
-        ui.draw_background(Rect::new(bar.x, bar.y, bar.w * along, bar.h), color);
-        ui.draw_border(bar, 1.0, p.field_border);
     }
 }
 
@@ -530,8 +527,7 @@ impl Control for Strips {
         let small = ui.theme().font_size_small;
         let left = self.left_w();
         let drag = self.held().drag.clone();
-        ui.draw_background(r, p.scene_view);
-        ui.draw_border(r, 1.0, p.line);
+        ui.draw_background(r, p.dock);
         ui.push_clip(r);
         ui.draw_background(Rect::new(r.x + left, r.y, 1.0, r.h), p.line);
         ui.push_clip(Rect::new(r.x, r.y, left, r.h));
@@ -539,32 +535,21 @@ impl Control for Strips {
             let [name, mute, solo, bar, try_] = self.strip_parts(i);
             let base = name.y + name.h - 4.0;
             if strip.name == self.show.detail.name {
-                ui.draw_background(
-                    Rect::new(r.x + 1.0, name.y - 1.0, left, ROW_H - 2.0),
-                    p.field,
-                );
+                let row = Rect::new(r.x + 2.0, name.y - 1.0, left - 4.0, ROW_H - 2.0);
+                ui.draw_background_rounded(row, 5.0, p.selection);
             }
             let indent = 10.0 * strip.depth as f32;
             ui.draw_text(&strip.name, Vec2::new(name.x + indent, base), small, p.text);
-            for (area, letter, on) in [(mute, "M", strip.muted), (solo, "S", strip.solo)] {
-                ui.draw_background(area, if on { p.accent } else { p.chrome });
-                ui.draw_border(area, 1.0, p.field_border);
-                let color = if on { p.scene_view } else { p.text_muted };
-                ui.draw_text(letter, Vec2::new(area.x + 5.0, base), small, color);
-            }
+            paint_letter(ui, mute, "M", strip.muted, Tone::Error);
+            paint_letter(ui, solo, "S", strip.solo, Tone::Held);
             let volume = match &drag {
                 Some((Spot::Volume(at), _, along)) if *at == i => *along,
                 _ => strip.volume,
             };
-            Self::draw_bar(ui, bar, volume, p.text_muted);
             // How loud it is now, under the volume.
-            let lit = Rect::new(
-                bar.x,
-                bar.y + bar.h - 3.0,
-                bar.w * strip.level.min(1.0),
-                3.0,
-            );
-            ui.draw_background(lit, p.accent);
+            let (low, high) = (bar.h - METER_H, METER_H);
+            paint_slider(ui, Rect::new(bar.x, bar.y, bar.w, low), volume, strip.muted);
+            paint_meter(ui, Rect::new(bar.x, bar.y + low, bar.w, high), strip.level);
             if strip.tries {
                 let (x, y) = (try_.x + 5.0, try_.y + 3.0);
                 ui.render().draw_triangle(
@@ -578,7 +563,7 @@ impl Control for Strips {
                 &strip.sounding,
                 Vec2::new(try_.x + try_.w + 8.0, base),
                 small,
-                p.accent,
+                p.playing_text,
             );
         }
         ui.pop_clip();
@@ -592,7 +577,7 @@ impl Control for Strips {
                         Some((Spot::Knob(k), _, along)) if *k == knob => (*along, knob.at(*along)),
                         _ => (knob.along(held), held),
                     };
-                    Self::draw_bar(ui, value, along, p.text_muted);
+                    paint_slider(ui, value, along, false);
                     let at = Vec2::new(value.x + value.w + 6.0, base);
                     ui.draw_text(&knob.text(shown), at, small, p.text);
                     if matches!(knob, Knob::LowPass | Knob::HighPass) {
@@ -602,12 +587,7 @@ impl Control for Strips {
                 }
                 Row::On(_) | Row::Off(_) => {
                     let on = matches!(what, Row::On(_));
-                    let button = Rect::new(value.x, value.y, 40.0, value.h);
-                    ui.draw_background(button, if on { p.accent } else { p.chrome });
-                    ui.draw_border(button, 1.0, p.field_border);
-                    let color = if on { p.scene_view } else { p.text_muted };
-                    let word = if on { "on" } else { "off" };
-                    ui.draw_text(word, Vec2::new(button.x + 11.0, base), small, color);
+                    paint_switch(ui, value, on);
                 }
                 Row::Under(group) => {
                     let text = format!("‹  {group}  ›");

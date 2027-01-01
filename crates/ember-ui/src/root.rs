@@ -309,6 +309,11 @@ impl UiRoot {
         self.focus_request = Some(id);
     }
 
+    /// Draw its tooltips in `style` (v0.6.4); `None`: from the theme.
+    pub fn set_tooltip_style(&mut self, style: Option<crate::TooltipStyle>) {
+        self.tooltip.style = style;
+    }
+
     /// The tooltip on screen, if one is.
     pub fn tooltip(&self) -> Option<&Tooltip> {
         self.tooltip.shown()
