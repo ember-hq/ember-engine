@@ -11,7 +11,7 @@
 //! └── UiRoot                every panel's Control subtree
 //! ```
 //!
-//! The look (compact dark theme, Noto Sans, row heights) is in
+//! The look (compact dark theme, Inter, row heights) is in
 //! [`style`]; where each area goes for a window size is in [`layout`].
 //!
 //! Each panel node builds its own `Control` subtree under the `UiRoot`

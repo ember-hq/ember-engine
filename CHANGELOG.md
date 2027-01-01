@@ -14,7 +14,8 @@ the starter kit.
   One colour has one meaning: orange is yours, green is running, amber is
   held or changed, violet is an AI's, red is broken, blue is a name. The
   Sound tab has real sliders, switches and level meters, and a tooltip
-  shows its shortcut as a key. A `theme.json` still works. Games look the
+  shows its shortcut as a key. Its text is in Inter, its values in
+  JetBrains Mono, now with Cyrillic and all of Latin. A `theme.json` still works. Games look the
   same: the changes are the editor's own.
 
 ### Added
