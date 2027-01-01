@@ -453,6 +453,19 @@ impl LuaHost {
         self
     }
 
+    /// Builder, after [`with_storage`](Self::with_storage): note in
+    /// `log` the value of each save the game touches, as it was before
+    /// (ADR-161).
+    pub fn with_save_log(self, log: ember_scene::replay::SaveLog) -> Self {
+        {
+            let mut saves = self.shared.saves.borrow_mut();
+            if let crate::storage::Saves::Store(store) = &*saves {
+                *saves = crate::storage::Saves::Noted(store.clone(), log);
+            }
+        }
+        self
+    }
+
     /// Builder: start `math.random` from `seed`, so two runs draw the
     /// same numbers (`ember-editor play`, D5). Without it Luau seeds
     /// from the clock and the VM's address.
