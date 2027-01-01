@@ -27,8 +27,8 @@ use glam::Vec2;
 /// A button's side, the strip's padding, and its distance from the
 /// view's edges.
 const BUTTON: f32 = CONTROL_H;
-const PAD: f32 = space::XS;
-const GAP: f32 = space::XXS;
+const PAD: f32 = style::FLOAT_PAD;
+const GAP: f32 = style::FLOAT_GAP;
 const INSET: f32 = space::PANEL_PAD;
 
 const MODES: [(Mode, Icon, &str); 3] = [
@@ -59,6 +59,7 @@ impl ToolStrip {
             tree,
             ui_root,
             style::popup()
+                .with_corner_radius(style::FLOAT_RADIUS)
                 .with_min_size(Self::size())
                 .blocking()
                 .hidden(),
@@ -127,7 +128,7 @@ impl ToolStrip {
         place::<Panel>(tree, self.panel, Vec2::new(r.x, r.y), s);
         for &(id, m) in &self.buttons {
             if let Some(b) = node_mut::<Button>(tree, id) {
-                b.set_selected(m == mode);
+                style::light_icon(b, m == mode);
             }
         }
     }

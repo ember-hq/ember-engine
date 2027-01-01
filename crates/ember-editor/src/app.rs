@@ -5256,6 +5256,7 @@ impl EditorApp {
         );
         if let Some(z) = node_mut::<ZoomBar>(tree, p.zoom).cloned() {
             z.sync(tree, scene_front, area, zoom, fitted);
+            z.show_grid(tree, self.show_grid);
         }
         // The gizmo's tools; a tile brush tool hides them, leaving the
         // whole view to paint in.

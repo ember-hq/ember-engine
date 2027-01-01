@@ -419,3 +419,19 @@ fn the_keys_are_a_text_fields_while_it_has_them() {
     keys(&mut e, &[], Key::F);
     assert_eq!(view(&e), before, "typed into the name field");
 }
+
+#[test]
+fn the_grid_button_shows_the_grid_and_is_lit_while_it_does() {
+    let mut e = editor();
+    let grid = bar(&e).grid(&e.tree).unwrap();
+    let lit = |e: &Editor| e.tree.get_as::<Button>(grid).unwrap().selected;
+    assert!(!lit(&e));
+    click_button(&mut e, grid);
+    idle(&mut e);
+    idle(&mut e);
+    assert!(app(&e).show_grid && lit(&e));
+    click_button(&mut e, grid);
+    idle(&mut e);
+    idle(&mut e);
+    assert!(!app(&e).show_grid && !lit(&e));
+}
