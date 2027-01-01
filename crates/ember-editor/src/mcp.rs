@@ -280,6 +280,36 @@ fn tools() -> Vec<Tool> {
             schema: no_args(),
         },
         Tool {
+            name: "start_task",
+            title: "Start a task",
+            op: "start_task",
+            read_only: false,
+            description: "Say what you are about to do, before your first change, editing \
+                files with your own tools included. The editor copies the game then, so the \
+                user can see what you changed and keep or reject it; without this the copy is \
+                made at your first change through the editor. Only the user ends a task: you \
+                hear the outcome in a later reply, as `review`."
+                .into(),
+            schema: json!({
+                "type": "object",
+                "properties": { "reason": { "type": "string", "description": "A short line, e.g. `make the jump higher`." } },
+                "required": ["reason"],
+                "additionalProperties": false
+            }),
+        },
+        Tool {
+            name: "review_changes",
+            title: "Changes to be reviewed",
+            op: "review",
+            read_only: true,
+            description: "What has changed in your task so far, as the user will see it: files \
+                (path, change, changed lines), the nodes of a changed scene, and whether the \
+                user saved a file too. task is null with no task. You cannot keep or reject: \
+                only the user does."
+                .into(),
+            schema: no_args(),
+        },
+        Tool {
             name: "pause_game",
             title: "Hold the game",
             op: "pause",

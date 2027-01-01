@@ -9,6 +9,9 @@ the starter kit.
 
 ### Added
 
+- **Keep or reject an AI's changes** (ADR-160): a chip in the top bar and
+  a window list what changed since its task began. MCP tools `start_task`
+  and `review_changes`, and `editor.changes()`.
 - **An AI can play the game** (ADR-159): the MCP tools `pause_game`,
   `play_frames` (exact steps with input) and `test_game`, and `held` on
   `play_game`.

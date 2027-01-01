@@ -120,7 +120,15 @@ impl EditorApp {
             }
         }
         for call in calls {
-            if let Some(reply) = self.bridge_call(&call, ctx) {
+            let began = match self.before_change(&call) {
+                Ok(began) => began,
+                Err(e) => {
+                    let _ = call.reply.send(Err(e));
+                    continue;
+                }
+            };
+            if let Some(mut reply) = self.bridge_call(&call, ctx) {
+                self.after_change(&call, began, &mut reply);
                 let _ = call.reply.send(reply);
             }
         }
@@ -266,6 +274,8 @@ impl EditorApp {
             }
             "console" => self.bridge_console(args, who, ctx),
             "pause" => self.bridge_pause(args, who),
+            "start_task" => self.bridge_start_task(args, who),
+            "review" => self.bridge_review(),
             "frames" => return self.bridge_frames(call),
             "test" => {
                 let Some((game, _)) = self.project.clone() else {

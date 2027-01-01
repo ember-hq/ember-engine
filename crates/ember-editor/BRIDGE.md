@@ -50,6 +50,7 @@ or the editor stops it too. A new session gets a new token.
 | `viewport_picture` | A PNG of the viewport: the edit view, or the game while it plays |
 | `read_output` | The last lines of Output |
 | `play_game`, `stop_game` | Play (the main scene, or the open one; `held` to start held) and Stop |
+| `start_task`, `review_changes` | Name the job, and see what it has changed (below) |
 | `pause_game` | Holds the game, or lets it go on |
 | `play_frames` | Plays exactly N steps of 1/60 s with the input sent, then holds |
 | `test_game` | Runs the game's tests (`docs/guides/testing-games.md`) |
@@ -81,6 +82,27 @@ random numbers.
 
 While frames play, your keys do not reach the game. **F7** takes it back,
 held; **F5** stops. The client is told which happened.
+
+## Keeping or rejecting what a client changed
+
+At a client's first change (or its `start_task`), the editor copies the
+game folder into its own config folder, with the open scene as it is on
+screen. A chip in the top bar then reads **claude: 3 changes**; it (or
+**Run > Review AI Changes**) opens the list: files added, changed and
+removed, changed lines, changed nodes.
+
+- **Keep** accepts them.
+- **Reject All**, or **Reject** on one file, puts the copy back. **Restore**
+  undoes that until the next task starts.
+- A file you saved during the task too is marked, and **Reject All** leaves
+  it. Only saves made in the editor are seen: a file you edit in another
+  program is put back with the rest.
+
+No tool keeps or rejects. A client reads its changes with
+`review_changes` (or `editor.changes()`), and hears your answer in a later
+reply. Files it writes with its own tools are compared too, if written
+after the task began, so it should call `start_task` first. The task does
+not outlive the editor: closing it keeps the changes.
 
 ## Safety
 

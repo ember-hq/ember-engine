@@ -321,6 +321,10 @@ fn text(e: EditorError) -> String {
 }
 
 impl SceneEditor for Workspace {
+    fn changes(&mut self) -> Option<Variant> {
+        crate::review::current_report()
+    }
+
     fn save_skin(&mut self, node: &str, name: &str) -> Result<usize, String> {
         let id = self.node(node)?;
         self.doc_mut()?.save_skin(id, name).map_err(text)
