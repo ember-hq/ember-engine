@@ -79,6 +79,7 @@ impl PlaySession {
             unsaved,
             recording.header.seed,
             Some(scratch),
+            None,
         )?;
         play.replaying = Some(Replaying {
             recording,

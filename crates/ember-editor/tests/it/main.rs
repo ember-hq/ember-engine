@@ -39,6 +39,7 @@ mod bottom_dock;
 mod bridge;
 mod check_games;
 mod commands;
+mod debug_play;
 mod docks;
 mod editor_config;
 mod editor_plugins;

@@ -46,24 +46,22 @@ use ember_servers::{LinearPhysics, MockAudio, RenderingServer};
 use std::cell::RefCell;
 use std::collections::HashMap;
 use std::path::PathBuf;
+use std::rc::Rc;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 
 thread_local! {
     /// Each running session's script host, by session.
-    static HOSTS: RefCell<HashMap<u64, ember_script::LuaHost>> = RefCell::new(HashMap::new());
+    static HOSTS: RefCell<HashMap<u64, Rc<ember_script::LuaHost>>> = RefCell::new(HashMap::new());
 }
 static NEXT_SESSION: AtomicU64 = AtomicU64::new(1);
 
 /// Run `f` with session `id`'s script host, if it has one.
 fn with_host<R>(id: Option<u64>, f: impl FnOnce(Option<&dyn ScriptHost>) -> R) -> R {
-    HOSTS.with(|hosts| {
-        let hosts = hosts.borrow();
-        let host = id
-            .and_then(|id| hosts.get(&id))
-            .map(|h| h as &dyn ScriptHost);
-        f(host)
-    })
+    // Not borrowed while `f` runs: a stopped script (ADR-163) is still
+    // inside it while another session starts or ends.
+    let host = HOSTS.with(|hosts| id.and_then(|id| hosts.borrow().get(&id).cloned()));
+    f(host.as_deref().map(|h| h as &dyn ScriptHost))
 }
 
 /// A line of the Output panel.
@@ -202,13 +200,27 @@ impl PlaySession {
         rendering: &mut dyn RenderingServer,
         unsaved: HashMap<String, String>,
     ) -> Result<Self, EditorError> {
+        Self::start_debugged(doc, action_map, rendering, unsaved, None)
+    }
+
+    /// [`start_with`](Self::start_with), stopping at `debugger`'s
+    /// breakpoints (ADR-163): run it, and every frame after, through
+    /// [`Debugging::run`](crate::debugging::Debugging::run).
+    pub fn start_debugged(
+        doc: &Document,
+        action_map: Option<&ActionMap>,
+        rendering: &mut dyn RenderingServer,
+        unsaved: HashMap<String, String>,
+        debugger: Option<&ember_script::debug::Debugger>,
+    ) -> Result<Self, EditorError> {
         // Another run, other numbers; a replay uses this one again.
         let seed = std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
             .map_or(1, |d| d.subsec_nanos() ^ d.as_secs() as u32);
-        Self::start_seeded(doc, action_map, rendering, unsaved, seed, None)
+        Self::start_seeded(doc, action_map, rendering, unsaved, seed, None, debugger)
     }
 
+    #[allow(clippy::too_many_arguments)]
     fn start_seeded(
         doc: &Document,
         action_map: Option<&ActionMap>,
@@ -216,6 +228,7 @@ impl PlaySession {
         unsaved: HashMap<String, String>,
         seed: u32,
         scratch: Option<replaying::Scratch>,
+        debugger: Option<&ember_script::debug::Debugger>,
     ) -> Result<Self, EditorError> {
         let scene_name = doc.path().map_or_else(String::new, |path| {
             doc.resource_assets()
@@ -301,8 +314,12 @@ impl PlaySession {
                                 out.push(OutputLine::Print(line.to_string()));
                             }
                         });
+                    let host = match debugger {
+                        Some(debugger) => host.with_debugger(debugger),
+                        None => host,
+                    };
                     let id = NEXT_SESSION.fetch_add(1, Ordering::Relaxed);
-                    HOSTS.with(|h| h.borrow_mut().insert(id, host));
+                    HOSTS.with(|h| h.borrow_mut().insert(id, Rc::new(host)));
                     Some(id)
                 }
                 Err(e) => {
