@@ -661,3 +661,66 @@ fn the_shell_fills_the_pane_at_its_padding() {
     }
     request(&mut e, EditorCommand::CloseShell(0));
 }
+
+#[test]
+fn the_output_folds_repeats_and_filters_without_losing_a_line() {
+    use ember_editor::app::output::LogRow;
+    let mut e = editor();
+    request(
+        &mut e,
+        EditorCommand::OpenDock(DockPlace::Bottom(BottomTab::Output)),
+    );
+    let root = e.tree.root().unwrap();
+    let lines = [
+        OutputLine::Print("crackle".into()),
+        OutputLine::Print("crackle".into()),
+        OutputLine::Print("crackle".into()),
+        OutputLine::Warning("Spark has no shape".into()),
+        OutputLine::Error("scripts/main.luau:12: attempt to index nil".into()),
+    ];
+    e.tree.get_as_mut::<EditorApp>(root).unwrap().output = lines.to_vec();
+    frames(&mut e, 3);
+    let o = panel::<OutputPanel>(&e.tree).unwrap().clone();
+    assert_eq!(o.labels.len(), 5, "every line is kept");
+    let shown = |e: &Editor| -> Vec<(String, usize)> {
+        let rows = o.labels.iter();
+        rows.filter(|&&r| e.tree.get(r).unwrap().visible())
+            .map(|&r| e.tree.get_as::<LogRow>(r).unwrap())
+            .map(|r| (r.text().to_string(), r.times()))
+            .collect()
+    };
+    assert_eq!(
+        shown(&e),
+        [
+            ("crackle".to_string(), 3),
+            ("Spark has no shape".into(), 1),
+            ("attempt to index nil".into(), 1),
+        ]
+    );
+    assert_eq!(o.links[0].1, "scripts/main.luau");
+    // Each segment of the filter, by a click.
+    let filter = o.filter(&e.tree).unwrap();
+    let pick = |e: &mut Editor, i: usize| {
+        let r = e.tree.get_as::<Segmented>(filter).unwrap().segment_rect(i);
+        let at = Vec2::new(r.x + r.w / 2.0, r.y + r.h / 2.0);
+        for (down, up) in [(true, false), (false, true)] {
+            let input = Input {
+                mouse_pos: at,
+                mouse_left_pressed: down,
+                mouse_left_down: down,
+                mouse_left_released: up,
+                ..Input::default()
+            };
+            step(e, input);
+        }
+        frames(e, 2);
+    };
+    pick(&mut e, 2);
+    assert_eq!(shown(&e), [("attempt to index nil".to_string(), 1)]);
+    pick(&mut e, 1);
+    assert_eq!(shown(&e), [("Spark has no shape".to_string(), 1)]);
+    let names = &e.tree.get_as::<Segmented>(filter).unwrap().options;
+    assert_eq!(names[..], ["All", "Warnings 1", "Errors 1"]);
+    pick(&mut e, 0);
+    assert_eq!(shown(&e).len(), 3);
+}

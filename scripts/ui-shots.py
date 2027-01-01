@@ -91,6 +91,10 @@ def states(args):
     if args.stop_at:
         yield ("debug-stopped", f"Debug, stopped at {args.stop_at}",
                {"EMBER_EDITOR_PLAY": "1", "EMBER_EDITOR_BREAKPOINT": args.stop_at}, ["window"])
+    for tab in ["output", "profiler"]:
+        yield (f"play-{tab}", f"Playing, bottom dock: {tab.title()}",
+               {"EMBER_EDITOR_PLAY": "1", "EMBER_EDITOR_BOTTOM": tab},
+               ["window", "bottom-dock"])
     yield ("play-menu", "The Play menu", {"EMBER_EDITOR_PLAY_MENU": "1"}, ["window"])
     if args.select:
         yield ("option-list", "Inspector: a dropdown's list (pause setting)",
