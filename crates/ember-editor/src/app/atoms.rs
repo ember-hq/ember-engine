@@ -537,15 +537,15 @@ ember_ui::control_node!(LevelMeter);
 
 // --- Letter toggle ---
 
-/// A one-letter toggle filling `rect`: a strip's M and S. Lit, it takes
-/// `tone`.
+/// A one-letter toggle filling `rect`: a strip's M and S. Lit, it is
+/// filled with `tone`.
 pub fn paint_letter(ui: &mut UiDrawContext, rect: Rect, letter: &str, on: bool, tone: Tone) {
     let p = style::palette();
-    let (fill, ink) = if on {
-        let c = p.tone(tone);
-        (c.tint, c.ink)
-    } else {
-        (p.button, p.text_muted)
+    let (fill, ink) = match (on, tone) {
+        (false, _) => (p.button, p.text_muted),
+        (true, Tone::Accent) => (p.accent, p.accent_text),
+        (true, Tone::Plain) => (p.text_strong, p.dock),
+        (true, _) => (p.tone(tone).ink, p.dock),
     };
     ui.draw_background_rounded(rect, 4.0, fill);
     let size = ui.theme().font_size_small;
