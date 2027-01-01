@@ -442,8 +442,8 @@ fn check_reads_what_a_tween_moves() {
                  `flip_h` is a bool; {kinds}"
             ),
             "scenes/main.escene:55: `Burnt` (Tween) moves `material_params/progres`: dissolve \
-             has no parameter `progres` (it has: progress, edge_color, edge_width, grain) (did \
-             you mean `progress`?)"
+             has no parameter `progres` (it has: progress, edge_color, edge_width, grain, pattern, toward, centre, \
+             inverse) (did you mean `progress`?)"
                 .to_string(),
             format!(
                 "scenes/main.escene:69: `Lost` (Tween): no node at `../Lamp`; {starts} (did you \

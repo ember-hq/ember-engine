@@ -228,7 +228,8 @@ fn addable_classes_come_from_the_class_db() {
                     "Light2D",
                     "Occluder2D",
                     "Mesh2D",
-                    "ScreenEffect"
+                    "ScreenEffect",
+                    "Dissolve2D"
                 ]
             ),
             (

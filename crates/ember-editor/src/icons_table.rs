@@ -670,6 +670,7 @@ impl Icon {
             "AnimationPlayer" => Icon::Tween,
             "AudioListener2D" => Icon::AudioPlayer,
             "Bone2D" => Icon::Path2D,
+            "Dissolve2D" => Icon::ScreenEffect,
             "Grains2D" => Icon::Particles2D,
             "Matter2D" => Icon::NoiseLayer,
             "Mesh2D" => Icon::Sprite,

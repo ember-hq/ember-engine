@@ -2031,7 +2031,16 @@ impl EditorApp {
         let mut defaults = std::collections::BTreeMap::new();
         let code = m.code();
         if let Some(code) = &code {
-            for p in &code.params {
+            // A dissolve sets these two itself (ADR-158).
+            let own: &[&str] = match node.as_any().is::<ember_scene::Dissolve2D>() {
+                true => &["progress", "inverse"],
+                false => &[],
+            };
+            for p in code
+                .params
+                .iter()
+                .filter(|p| !own.contains(&p.name.as_str()))
+            {
                 if let Some(r) = p.range {
                     ranges.insert(p.name.clone(), r);
                 }

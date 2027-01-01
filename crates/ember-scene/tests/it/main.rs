@@ -18,6 +18,7 @@ mod catch_up;
 mod chunked_tiles;
 mod class_db_nodes;
 mod derive_works;
+mod dissolve;
 mod draw_after_children;
 mod draw_list;
 mod export_enum;

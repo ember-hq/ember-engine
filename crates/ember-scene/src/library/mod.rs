@@ -33,6 +33,7 @@
 //! | [`Light2D`] | a lamp or a beam in that dark |
 //! | [`Occluder2D`] | a polygon that only stops light (v0.4 L3b) |
 //! | [`Particles2D`] | a pooled emitter: sparks, smoke ([`ParticlesFinished`]) |
+//! | [`Dissolve2D`] | one look turning into another (ADR-158) |
 //! | [`ScreenEffect`] | a shader over what is drawn before it: CRT (v0.4 L2) |
 //! | [`Matter2D`] | a world of live pixels: snow, water, fire (ADR-153) |
 //! | [`Decals2D`] | marks left in the world: footprints, drag lines, in chunks (v0.5 W1) |
@@ -54,6 +55,7 @@ mod canvas;
 mod canvas_layer;
 mod carvable;
 mod decals;
+mod dissolve;
 mod grains;
 mod label;
 mod light;
@@ -88,6 +90,7 @@ pub(crate) use canvas::tint;
 pub use canvas_layer::CanvasLayer;
 pub use carvable::{CarvableSprite, ConvexShapeSource, SpriteCarved, SpriteSplit, read_images};
 pub use decals::{Decals2D, MAX_DECAL_PICTURES, Stamp};
+pub use dissolve::Dissolve2D;
 pub use grains::Grains2D;
 pub use label::{Label2D, TextAlign};
 pub use light::{Darkness2D, Light2D, Occluder2D};

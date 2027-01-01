@@ -3,6 +3,10 @@ uniform float progress = 0.5; // [0, 1] How much has gone: 0 whole, 1 gone. Twee
 uniform vec4 edge_color = vec4(1.0, 0.55, 0.1, 1.0); // The colour of the burning edge
 uniform float edge_width = 0.08; // [0, 1] How wide the burning edge is. 0: no edge
 uniform float grain = 6.0; // How many holes across the picture. More makes them smaller
+uniform int pattern = 0; // [0, 2] What goes first: 0 noise, 1 a wipe, 2 a circle
+uniform vec2 toward = vec2(1.0, 0.0); // Where a wipe goes
+uniform vec2 centre = vec2(0.5, 0.5); // Where a circle opens, 0 to 1 across and down
+uniform bool inverse = false; // The other half: only what has gone, for a Dissolve2D
 
 float hash21(vec2 p) {
     p = fract(p * vec2(123.34, 456.21));
@@ -26,13 +30,22 @@ vec4 fragment() {
     // One value per pixel, so pixel art dissolves pixel by pixel.
     vec2 p = (floor(LOCAL * SIZE) + 0.5) / max(SIZE, vec2(1.0)) * grain;
     float n = 0.65 * noise(p) + 0.35 * noise(p * 2.7 + 7.1);
+    if (pattern == 1) {
+        vec2 way = toward / max(length(toward), 0.0001);
+        float span = abs(way.x) + abs(way.y);
+        n = dot(LOCAL - 0.5, way) / span + 0.5;
+    } else if (pattern == 2) {
+        vec2 far = max(centre, 1.0 - centre) * SIZE;
+        n = length((LOCAL - centre) * SIZE) / max(length(far), 1.0);
+    }
+    n = clamp(n, 0.0, 0.9999);
     float w = max(edge_width, 0.0);
     float t = clamp(progress, 0.0, 1.0) * (1.0 + w);
-    if (n < t - w) {
-        return vec4(c.rgb, 0.0);
-    }
-    if (n < t) {
+    if (n < t && n >= t - w) {
         return vec4(edge_color.rgb, c.a * edge_color.a);
+    }
+    if ((n < t - w) != inverse) {
+        return vec4(c.rgb, 0.0);
     }
     return c;
 }
