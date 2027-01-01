@@ -1188,3 +1188,49 @@ fn a_script_writes_and_reads_a_state_machine() {
         assert!(script(&mut ws, wrong).is_err(), "{wrong}");
     }
 }
+
+#[test]
+fn a_script_mixes_the_sound() {
+    let dir = game();
+    let mut ws = workspace(&dir);
+    let out = script(
+        &mut ws,
+        r#"
+        editor.set_group("cave", { parent = "effects", volume = 0.35, effects = {
+            { type = "Echo", seconds = 0.18, feedback = 0.35, mix = 0.3 },
+        } })
+        editor.set_group("cave", { reach = 300 })
+        editor.set_ducking("music", "voice", { to = 0.25 })
+        editor.set_clip("sounds/voice/", "voice")
+        local mix = editor.sound_mix()
+        local cave = mix.groups.cave
+        print(cave.volume, cave.parent, cave.reach, cave.effects[1].type, cave.effects[1].seconds)
+        print(mix.groups.music.volume, mix.ducking[1].to, mix.clips["sounds/voice/"])
+        editor.remove_clip("sounds/voice/")
+        editor.remove_ducking("music", "voice")
+        "#,
+    )
+    .unwrap();
+    assert_eq!(out, ["0.35\teffects\t300\tEcho\t0.18", "1\t0.25\tvoice"]);
+    let file = std::fs::read_to_string(dir.join("sound.emix")).unwrap();
+    let mix = ember_scene::sound_mix::read_mix(&file).unwrap();
+    assert_eq!(mix.group("cave").unwrap().effects.len(), 1);
+    assert!(mix.ducking().is_empty());
+    // A wrong change is refused and the file stays.
+    for (line, said) in [
+        (r#"editor.set_group("cave", { volume = 2 })"#, "0 to 1"),
+        (r#"editor.set_group("cave", { loud = 1 })"#, "no `loud`"),
+        (
+            r#"editor.set_clip("a.wav", "nowhere")"#,
+            "no group `nowhere`",
+        ),
+        (r#"editor.remove_group("gone")"#, "no group `gone`"),
+    ] {
+        let error = script(&mut ws, line).unwrap_err().to_string();
+        assert!(error.contains(said), "{line}: {error}");
+    }
+    assert_eq!(
+        std::fs::read_to_string(dir.join("sound.emix")).unwrap(),
+        file
+    );
+}

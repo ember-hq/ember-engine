@@ -374,6 +374,10 @@ impl SceneEditor for Workspace {
         crate::animations::run(&self.dir, op, args)
     }
 
+    fn sound(&mut self, op: &str, args: &crate::animations::Args) -> Result<Variant, String> {
+        crate::sounds::run(&self.dir, op, args)
+    }
+
     fn open(&mut self, scene: &str) -> Result<(), String> {
         if let Some(open) = self.unsaved() {
             return Err(format!(

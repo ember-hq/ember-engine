@@ -1831,6 +1831,7 @@ fn run_one(args: &PerfArgs, json: &Path, classes: ClassDB) -> i32 {
                 size: None,
                 seed: 1,
                 window: false,
+                sound: None,
                 backend: args.backend,
             };
             let (code, timed) =

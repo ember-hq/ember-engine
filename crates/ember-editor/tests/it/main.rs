@@ -63,6 +63,7 @@ mod plugin_git;
 mod plugins;
 mod read_only;
 mod sound_circles;
+mod sound_report;
 mod spacing;
 mod spine;
 mod start;

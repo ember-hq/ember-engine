@@ -228,6 +228,12 @@ impl Mixer {
         std::mem::replace(&mut self.buses, buses)
     }
 
+    /// The loudest sample each bus put out since this was last asked, by
+    /// bus. It takes memory: not for a device's thread.
+    pub fn take_peaks(&mut self) -> Vec<f32> {
+        self.buses.take_peaks()
+    }
+
     /// Draw `sound` on a bus.
     pub fn set_bus(&mut self, sound: SoundId, bus: usize) {
         for v in self.voices.iter_mut().filter(|v| v.sound == sound) {

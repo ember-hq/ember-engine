@@ -7,6 +7,7 @@
 //! callback never frees it.
 
 use std::collections::{HashMap, VecDeque};
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::mpsc::{Receiver, SyncSender, TrySendError, sync_channel};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
@@ -80,12 +81,17 @@ pub struct CpalAudio {
     spent: Receiver<Buses>,
     /// The rate to make buses for.
     rate: u32,
+    /// A bus for every group, to measure each.
+    metered: bool,
+    /// Frames a [`Tap`] has taken.
+    taken: Arc<AtomicU64>,
+    made: Instant,
 }
 
 struct Playing {
     clip: AudioClipId,
-    /// When one that is not looped is over.
-    ends: Option<Instant>,
+    /// When one that is not looped is over, on the server's clock.
+    ends: Option<Duration>,
     /// Its own volume, before its group's.
     volume: f32,
     group: String,
@@ -94,14 +100,14 @@ struct Playing {
 }
 
 impl Playing {
-    fn over(&self) -> bool {
-        self.ends.is_some_and(|end| Instant::now() >= end)
+    fn over(&self, now: Duration) -> bool {
+        self.ends.is_some_and(|end| now >= end)
     }
 }
 
 /// What a [`CpalAudio`] made by [`CpalAudio::to_buffer`] plays: asked
 /// for frames as a device would ask.
-pub struct Tap(Arc<Mutex<Feed>>);
+pub struct Tap(Arc<Mutex<Feed>>, Arc<AtomicU64>);
 
 impl Tap {
     /// The next `frames` frames, left and right, from -1 to 1.
@@ -110,7 +116,17 @@ impl Tap {
         if let Ok(mut feed) = self.0.lock() {
             feed.fill(&mut out);
         }
+        self.1.fetch_add(frames as u64, Ordering::Relaxed);
         out
+    }
+
+    /// The loudest sample of each group's bus since this was last asked,
+    /// in the mix's order. Only of a [`metered`](CpalAudio::metered)
+    /// server.
+    pub fn peaks(&self) -> Vec<f32> {
+        self.0
+            .lock()
+            .map_or_else(|_| Vec::new(), |mut feed| feed.mixer.take_peaks())
     }
 
     /// How many sounds are playing, those fading out included, as of
@@ -142,7 +158,7 @@ impl CpalAudio {
     /// tests, and for writing a game's sound to a file.
     pub fn to_buffer(rate: u32) -> (Self, Tap) {
         let audio = Self::with(rate, End::Buffer);
-        let tap = Tap(audio.feed.clone());
+        let tap = Tap(audio.feed.clone(), audio.taken.clone());
         (audio, tap)
     }
 
@@ -169,6 +185,28 @@ impl CpalAudio {
             graph: Graph::default(),
             spent,
             rate,
+            metered: false,
+            taken: Arc::default(),
+            made: Instant::now(),
+        }
+    }
+
+    /// Give every group a bus of its own, so [`Tap::peaks`] can say how
+    /// loud each is. It sounds the same.
+    pub fn metered(mut self) -> Self {
+        self.metered = true;
+        self.wire();
+        self
+    }
+
+    /// Time as the sounds see it: a buffer's is what was taken from it,
+    /// so what is written to a file does not depend on how fast.
+    fn now(&self) -> Duration {
+        match self.end {
+            End::Buffer => Duration::from_secs_f64(
+                self.taken.load(Ordering::Relaxed) as f64 / f64::from(self.rate),
+            ),
+            _ => self.made.elapsed(),
         }
     }
 
@@ -234,7 +272,11 @@ impl CpalAudio {
 
     /// Give the mixer the mix's buses, when they are not the ones it has.
     fn wire(&mut self) {
-        let graph = self.levels.mix().graph();
+        let graph = if self.metered {
+            self.levels.mix().full_graph()
+        } else {
+            self.levels.mix().graph()
+        };
         if graph == self.graph {
             return;
         }
@@ -256,10 +298,11 @@ impl CpalAudio {
 
     /// Tell the mixer the volume of every sound again: a group's moved.
     fn follow_levels(&mut self) {
+        let now = self.now();
         let volumes: Vec<(SoundId, f32)> = self
             .sounds
             .iter()
-            .filter(|(_, s)| !s.over())
+            .filter(|(_, s)| !s.over(now))
             .map(|(id, s)| (*id, s.volume * self.levels.gain(&s.group) * s.far))
             .collect();
         for (sound, volume) in volumes {
@@ -280,7 +323,7 @@ impl CpalAudio {
             } else {
                 1.0
             });
-            let ends = (!looped).then(|| Instant::now() + Duration::from_secs_f64(seconds / speed));
+            let ends = (!looped).then(|| self.now() + Duration::from_secs_f64(seconds / speed));
             let group = self
                 .levels
                 .mix()
@@ -384,7 +427,7 @@ impl AudioServer for CpalAudio {
     }
 
     fn is_playing(&self, sound: SoundId) -> bool {
-        self.sounds.get(&sound).is_some_and(|s| !s.over())
+        self.sounds.get(&sound).is_some_and(|s| !s.over(self.now()))
     }
 
     fn stop(&mut self, sound: SoundId) {
@@ -421,7 +464,8 @@ impl AudioServer for CpalAudio {
     fn flush(&mut self) {
         self.send_late();
         while self.spent.try_recv().is_ok() {}
-        self.sounds.retain(|_, s| !s.over());
+        let clock = self.now();
+        self.sounds.retain(|_, s| !s.over(clock));
         self.retired.retain(|clip| Arc::strong_count(clip) > 1);
         let now = Instant::now();
         if let End::Device(output) = &self.end

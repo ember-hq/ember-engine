@@ -417,6 +417,52 @@ fn tools() -> Vec<Tool> {
                 "additionalProperties": false,
             }),
         },
+        Tool {
+            name: "sound_read",
+            title: "Read the sound mix",
+            op: "sound_read",
+            read_only: true,
+            description: "The game's sound mix, sound.emix: volume groups (volume 0 to 1, parent, \
+                near and reach in pixels for sounds with a place, effects), ducking rules (lower \
+                a group while anything sounds under another) and clips (which group a file or \
+                folder plays in). To hear what a game does without ears: \
+                ember-editor play <game> --sound out.wav writes the sound and prints a report."
+                .into(),
+            schema: no_args(),
+        },
+        Tool {
+            name: "sound_change",
+            title: "Change the sound mix",
+            op: "sound_change",
+            read_only: false,
+            description: "Change sound.emix, checked and written at once; the Sound tab shows it \
+                and its Undo takes it back. set_group makes a group or changes what is given \
+                (effects is the whole list, of {type: Echo, seconds, feedback, mix}, {type: \
+                LowPass, hertz}, {type: HighPass, hertz}); set_ducking takes lower, under, to, \
+                attack, release; set_clip takes path (a folder ends in /) and group."
+                .into(),
+            schema: json!({
+                "type": "object",
+                "properties": {
+                    "op": { "type": "string", "enum": ["set_group", "remove_group", "set_ducking", "remove_ducking", "set_clip", "remove_clip"] },
+                    "name": { "type": "string", "description": "set_group, remove_group: the group." },
+                    "volume": { "type": "number" },
+                    "parent": { "type": "string", "description": "A group; empty is the master." },
+                    "near": { "type": "number" },
+                    "reach": { "type": "number" },
+                    "effects": { "type": "array" },
+                    "lower": { "type": "string" },
+                    "under": { "type": "string" },
+                    "to": { "type": "number" },
+                    "attack": { "type": "number" },
+                    "release": { "type": "number" },
+                    "path": { "type": "string" },
+                    "group": { "type": "string" },
+                },
+                "required": ["op"],
+                "additionalProperties": false,
+            }),
+        },
     ]
 }
 

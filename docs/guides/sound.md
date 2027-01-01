@@ -121,4 +121,22 @@ drip:set_position(vec2(80, 90))
 
 Without `reach`, the group's distances count.
 
+## Tools and AI
+
+An editor script, and an AI through the editor bridge, read and change the
+mix: `editor.sound_mix()`, `editor.set_group`, `editor.set_ducking`,
+`editor.set_clip` and their `remove_` calls; the MCP tools `sound_read` and
+`sound_change`. Every change is checked and written at once.
+
+## Hearing without ears
+
+```sh
+ember-editor play mygame --frames 300 --input hands.txt --sound out.wav
+```
+
+writes what a player would hear and says, for each sound, its file, group,
+when it played, its loudest volume and which side, then how loud each group
+was, second by second. It runs with no window and no sound card
+(`--backend headless` needs no GPU either).
+
 Play inside the editor makes no sound yet: listen with `ember-player <game>`.
