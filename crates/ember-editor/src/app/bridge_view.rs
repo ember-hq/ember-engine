@@ -328,8 +328,11 @@ impl EditorApp {
                 });
                 if self.play.is_some() && (shapes || look.is_some()) {
                     self.picture_once(shapes, look);
-                } else if look.is_some() {
-                    return Some(Err("`camera` needs a running game: play_game first".into()));
+                } else if shapes || look.is_some() {
+                    return Some(Err(
+                        "`shapes` and `camera` need a game running in the editor: play_game first"
+                            .into(),
+                    ));
                 }
                 let max_side = args["max_side"].as_u64().unwrap_or(1024).clamp(64, 4096) as u32;
                 let ask = PictureAsk {

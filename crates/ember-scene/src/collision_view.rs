@@ -91,6 +91,18 @@ fn meet(a: &[Vec2], b: &[Vec2]) -> bool {
     })
 }
 
+/// The box around a polygon, [`MARGIN`] bigger: two that are apart need
+/// no closer look.
+fn around(points: &[Vec2]) -> (Vec2, Vec2) {
+    let low = points.iter().fold(Vec2::MAX, |a, &b| a.min(b));
+    let high = points.iter().fold(Vec2::MIN, |a, &b| a.max(b));
+    (low - MARGIN, high + MARGIN)
+}
+
+fn near(a: (Vec2, Vec2), b: (Vec2, Vec2)) -> bool {
+    a.0.cmple(b.1).all() && b.0.cmple(a.1).all()
+}
+
 impl NodeTree {
     /// Every collision shape, colliding tile piece and joint, as the
     /// physics has them. For a tool's overlay: it walks the whole tree.
@@ -149,12 +161,15 @@ impl NodeTree {
                 }
             }
         }
+        let boxes: Vec<_> = shapes.iter().map(|o| around(&o.points)).collect();
+        let tiles: Vec<_> = rest.iter().map(|o| around(&o.points)).collect();
         for i in 0..shapes.len() {
             if shapes[i].kind == OutlineKind::Disabled {
                 continue;
             }
             for j in i + 1..shapes.len() {
-                if owners[i] != owners[j]
+                if near(boxes[i], boxes[j])
+                    && owners[i] != owners[j]
                     && shapes[j].kind != OutlineKind::Disabled
                     && meet(&shapes[i].points, &shapes[j].points)
                 {
@@ -162,8 +177,11 @@ impl NodeTree {
                     shapes[j].touching = true;
                 }
             }
-            for tile in rest.iter_mut().filter(|o| o.kind == OutlineKind::Tile) {
-                if meet(&shapes[i].points, &tile.points) {
+            for (tile, &at) in rest.iter_mut().zip(&tiles) {
+                if tile.kind == OutlineKind::Tile
+                    && near(boxes[i], at)
+                    && meet(&shapes[i].points, &tile.points)
+                {
                     shapes[i].touching = true;
                     tile.touching = true;
                 }

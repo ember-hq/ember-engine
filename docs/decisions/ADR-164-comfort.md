@@ -1,7 +1,8 @@
 # ADR-164: Comfort
 
-Status: proposed 2027-01-01. Round 6 of 0.6.4 ("AI and developer
-together"), the last one.
+Status: partly built. Collision shapes and the free camera are in (2027-01-02);
+find and replace, folding and several cursors are proposed. Round 6 of 0.6.4
+("AI and developer together"), the last one.
 
 ## Context
 
@@ -56,7 +57,7 @@ almost everywhere.
 
 ### Collision shapes while playing
 
-A **Shapes** button over the game view, also `view shapes` in the View menu,
+A **Shapes** button over the game view, also Collision Shapes in the View menu,
 draws the running game's collision shapes, areas, tiles' collision and
 joints over the picture, in the editor's colours: solid bodies, areas and
 disabled ones differ, and a shape touching another lights up.
@@ -70,7 +71,8 @@ The Game tab gets a **Free camera** button: the game keeps running (or holds,
 with Pause) while you pan and zoom away from what its camera shows. Clicking
 picks a node and the live inspector edits it, as today; a selected node can
 be dragged. Turn it off and the game's camera is back. The game itself cannot
-tell: its camera, scripts and replays are unchanged.
+tell: its camera and scripts are unchanged. Dragging a node ends the run's recording
+there, as any change by hand does.
 
 For the AI: `viewport_picture` takes `camera: { x, y, zoom }`.
 

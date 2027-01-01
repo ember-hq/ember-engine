@@ -323,14 +323,7 @@ impl EditorApp {
     pub(super) fn review_act(&mut self, action: ReviewAction, ctx: &mut NodeContext) {
         match action {
             ReviewAction::Open => {
-                if let Some(panels) = self.panels
-                    && let Some(mut bar) = node_mut::<MenuBar>(ctx.tree(), panels.menu).cloned()
-                {
-                    bar.close(ctx.tree());
-                    if let Some(slot) = node_mut::<MenuBar>(ctx.tree(), panels.menu) {
-                        slot.open = bar.open;
-                    }
-                }
+                self.close_menus(ctx.tree());
                 self.refresh_changes();
                 self.show_review(ctx.tree());
             }
@@ -481,6 +474,18 @@ impl EditorApp {
     fn after_files_moved(&mut self) {
         self.outline_stale = true;
         self.inspector_stale = true;
+    }
+
+    /// An entry of a menu was chosen.
+    pub(super) fn close_menus(&self, tree: &mut NodeTree) {
+        if let Some(panels) = self.panels
+            && let Some(mut bar) = node_mut::<MenuBar>(tree, panels.menu).cloned()
+        {
+            bar.close(tree);
+            if let Some(slot) = node_mut::<MenuBar>(tree, panels.menu) {
+                slot.open = bar.open;
+            }
+        }
     }
 
     fn close_review(&mut self, tree: &mut NodeTree) {

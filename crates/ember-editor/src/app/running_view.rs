@@ -4,7 +4,7 @@
 
 use super::live_view::LiveAsk;
 use super::preview::{self, game_camera};
-use super::{Edit, EditorApp, Request, game_canvas, style};
+use super::{Edit, EditorApp, MenuBar, Request, Toolbar, game_canvas, style};
 use ember_core::math::Rect;
 use ember_core::{Color, Variant};
 use ember_input::Input;
@@ -18,6 +18,8 @@ use std::cell::RefCell;
 const ZOOM: std::ops::RangeInclusive<f32> = 0.05..=20.0;
 /// The wheel points that double the zoom.
 const POINTS_PER_DOUBLING: f32 = 120.0;
+/// The first buttons are over the game, the others in the View menu.
+const OVER_GAME: usize = 2;
 /// How far the mouse goes before a press on a node moves it.
 const DRAG_AFTER: f32 = 3.0;
 
@@ -65,22 +67,16 @@ pub(super) struct RunningView {
     /// The mouse last frame while panning.
     pan: Option<Vec2>,
     drag: Option<Drag>,
-    /// The toolbar's buttons.
-    buttons: Option<(NodeId, NodeId)>,
+    /// The buttons over the game and the View menu's entries.
+    buttons: Vec<(NodeId, LookAction)>,
     /// What a one-off picture replaced, to put back once it is taken.
     once: Option<(bool, Option<Camera2d>)>,
 }
 
 impl RunningView {
     pub(super) fn action(&self, button: NodeId) -> Option<LookAction> {
-        let (shapes, free) = self.buttons?;
-        if button == shapes {
-            Some(LookAction::Shapes)
-        } else if button == free {
-            Some(LookAction::Free)
-        } else {
-            None
-        }
+        let (_, action) = self.buttons.iter().find(|(b, _)| *b == button)?;
+        Some(*action)
     }
 
     pub(super) fn free(&self) -> bool {
@@ -189,40 +185,73 @@ impl EditorApp {
         self.aim();
         let Some(panels) = self.panels else { return };
         let tree = ctx.tree();
-        if self.running_view.buttons.is_none() {
-            let Some(row) = super::panel_of::<super::toolbar::Toolbar>(tree, panels.toolbar)
-                .and_then(|t| tree.parent(t.pick))
-            else {
-                return;
-            };
-            let mut button = |text: &str, tip: &str| {
-                let b = Button::new(text)
-                    .flat()
-                    .with_align(Alignment::Center)
-                    .with_tooltip(tip)
-                    .with_min_size(Vec2::new(64.0, 0.0));
-                super::add(tree, row, b)
-            };
-            let shapes = button("Shapes", "Draw collision shapes over the running game");
-            let free = button("Free camera", "Pan and zoom away from the game's camera");
-            self.running_view.buttons = Some((shapes, free));
+        if self.running_view.buttons.is_empty() {
+            self.add_look_buttons(tree, panels);
         }
         let shown = self.game_here() && !self.play_script;
-        let Some((shapes, free)) = self.running_view.buttons else {
-            return;
-        };
-        for (id, on) in [
-            (shapes, self.running_view.shapes),
-            (free, self.running_view.free()),
-        ] {
-            if let Some(b) = super::node_mut::<Button>(ctx.tree(), id) {
-                b.base_mut().visible = shown;
+        for (i, &(id, action)) in self.running_view.buttons.iter().enumerate() {
+            let on = match action {
+                LookAction::Shapes => self.running_view.shapes,
+                LookAction::Free => self.running_view.free(),
+            };
+            if let Some(b) = super::node_mut::<Button>(tree, id) {
                 b.set_selected(on);
+                // The menu's entries always show.
+                if i < OVER_GAME {
+                    b.base_mut().visible = shown;
+                } else if action == LookAction::Free && b.is_disabled() == shown {
+                    b.set_disabled(!shown);
+                }
             }
         }
     }
 
-    pub(super) fn look_action(&mut self, action: LookAction) {
+    /// Before Pick, and in the View menu.
+    fn add_look_buttons(&mut self, tree: &mut NodeTree, panels: super::Panels) {
+        let Some(pick) = super::node_mut::<Toolbar>(tree, panels.toolbar).map(|t| t.pick) else {
+            return;
+        };
+        let Some(row) = tree.parent(pick) else { return };
+        let at = tree.children(row).iter().position(|&c| c == pick);
+        for (i, (text, tip, action)) in [
+            (
+                "Shapes",
+                "Draw collision shapes over the running game",
+                LookAction::Shapes,
+            ),
+            (
+                "Free camera",
+                "Pan and zoom away from the game's camera",
+                LookAction::Free,
+            ),
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            let b = Button::new(text)
+                .flat()
+                .with_align(Alignment::Center)
+                .with_padding(Vec2::new(style::space::SM, 0.0))
+                .with_tooltip(tip);
+            let id = tree.insert(b);
+            let _ = tree.attach_at(id, row, at.unwrap_or(0) + i);
+            self.running_view.buttons.push((id, action));
+        }
+        let Some(bar) = super::node_mut::<MenuBar>(tree, panels.menu).cloned() else {
+            return;
+        };
+        for (text, action) in [
+            ("Collision Shapes", LookAction::Shapes),
+            ("Free Camera", LookAction::Free),
+        ] {
+            if let Some(entry) = bar.add_entry(tree, "View", text, "") {
+                self.running_view.buttons.push((entry, action));
+            }
+        }
+    }
+
+    pub(super) fn look_action(&mut self, action: LookAction, tree: &mut NodeTree) {
+        self.close_menus(tree);
         match action {
             LookAction::Shapes => self.set_show_shapes(!self.shows_shapes()),
             LookAction::Free => self.set_free_camera(!self.running_view.free()),

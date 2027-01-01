@@ -699,10 +699,22 @@ fn play_the_console_and_stop_through_the_bridge() {
             .contains("running game")
     );
 
+    // One picture from elsewhere, with the shapes: then as it was.
+    let look = json!({ "shapes": true, "camera": { "x": 500, "y": 40, "zoom": 2 } });
+    let picture = tool(&mut e, &sessions, "viewport_picture", look.clone());
+    assert_eq!(picture["content"][0]["type"], "image", "{picture}");
+    for _ in 0..2 {
+        e.process(1.0 / 60.0);
+        e.draw();
+    }
+    assert!(app(&e).free_camera().is_none() && !app(&e).shows_shapes());
+
     let status = text(&tool(&mut e, &sessions, "stop_game", json!({})));
     assert_eq!(status["playing"], false);
     assert!(!app(&e).is_playing());
     assert!(matches!(app(&e).output.last(), Some(OutputLine::Info(t)) if t.contains("Stop")));
+    let no = tool(&mut e, &sessions, "viewport_picture", look);
+    assert_eq!(no["isError"], true, "nothing plays");
 }
 
 #[test]

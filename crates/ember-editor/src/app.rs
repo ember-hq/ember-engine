@@ -789,9 +789,9 @@ pub struct EditorApp {
     pub script_view: bool,
     /// The Script tab is shown while playing (U2): the game holds, the
     /// keys are the editor's, and saving reloads the script into it.
+    play_script: bool,
     /// Shapes and the free camera over the running game (ADR-164).
     running_view: running_view::RunningView,
-    play_script: bool,
     /// The shown script's first compile error, and the text it was
     /// found in.
     pub script_error: String,
@@ -4688,7 +4688,7 @@ impl EditorApp {
             Request::Play(entry) => self.play_entry(entry, ctx.tree()),
             Request::Review(action) => self.review_act(action, ctx),
             Request::Debug(action) => self.debug_action(action, ctx),
-            Request::Look(action) => self.look_action(action),
+            Request::Look(action) => self.look_action(action, ctx.tree()),
             Request::Replay(action) => {
                 let (tree, render) = ctx.tree_and_render();
                 self.replay_act(action, tree, render);

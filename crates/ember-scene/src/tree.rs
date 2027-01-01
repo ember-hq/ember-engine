@@ -1308,9 +1308,6 @@ impl NodeTree {
         }
     }
 
-    /// The world view `draw` applies: what the current `Camera2D` set
-    /// (ADR-069). `None` draws the world through the renderer's camera
-    /// as it is.
     /// Draw the world through `camera` instead of the game's own view
     /// (`None`: the game's again), for a tool looking around a running
     /// game (ADR-164). The game cannot tell: [`view`](Self::view) and
@@ -1319,6 +1316,7 @@ impl NodeTree {
         self.seen_from = camera;
     }
 
+    /// The camera [`set_seen_from`](Self::set_seen_from) set.
     pub fn seen_from(&self) -> Option<ember_servers::Camera2d> {
         self.seen_from
     }
@@ -1329,6 +1327,9 @@ impl NodeTree {
         self.seen_from.or_else(|| Some(self.view?.camera(size)))
     }
 
+    /// The world view `draw` applies: what the current `Camera2D` set
+    /// (ADR-069). `None` draws the world through the renderer's camera
+    /// as it is.
     pub fn view(&self) -> Option<WorldView> {
         self.view
     }

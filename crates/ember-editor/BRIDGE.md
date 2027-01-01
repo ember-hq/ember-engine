@@ -47,7 +47,7 @@ or the editor stops it too. A new session gets a new token.
 | `inspect_node` | One node: properties, script values, groups, connections, children |
 | `get_selection`, `select_nodes` | What you have selected; select nodes to show them |
 | `run_luau` | Luau with the `editor` table on the open scene: **one undo step per call** |
-| `viewport_picture` | A PNG of the viewport: the edit view, or the game while it plays |
+| `viewport_picture` | A PNG of the viewport: the edit view, or the game while it plays; then `shapes` draws its collision shapes and `camera` (`x`, `y`, `zoom`) looks from elsewhere, for that picture only |
 | `read_output` | The last lines of Output |
 | `play_game`, `stop_game` | Play (the main scene, or the open one; `held` to start held) and Stop |
 | `start_task`, `review_changes` | Name the job, and see what it has changed (below) |
