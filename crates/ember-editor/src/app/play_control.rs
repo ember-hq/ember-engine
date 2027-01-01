@@ -274,12 +274,17 @@ impl EditorApp {
             Some(n) if (1..=FRAMES_MAX).contains(&n) => n as u32,
             _ => return Err(format!("`frames` is a number from 1 to {FRAMES_MAX}")),
         };
-        let Some(play) = &self.play else {
+        if self.play.is_none() {
             return Err(if self.backstage.is_some() {
                 "the user is on the Scene tab: the game's picture is not in front".into()
             } else {
                 "the game is not playing in the editor: call play_game first".to_string()
             });
+        }
+        // The AI's input takes the game over from a replay.
+        self.leave_replay();
+        let Some(play) = &self.play else {
+            return Err("the game is not playing in the editor".into());
         };
         let text = args["input"].as_str().unwrap_or("");
         let script = InputScript::parse(text)?;

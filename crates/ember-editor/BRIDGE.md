@@ -51,6 +51,7 @@ or the editor stops it too. A new session gets a new token.
 | `read_output` | The last lines of Output |
 | `play_game`, `stop_game` | Play (the main scene, or the open one; `held` to start held) and Stop |
 | `start_task`, `review_changes` | Name the job, and see what it has changed (below) |
+| `save_replay`, `open_replay`, `seek` | Keep a run, replay it, go to a step (below) |
 | `pause_game` | Holds the game, or lets it go on |
 | `play_frames` | Plays exactly N steps of 1/60 s with the input sent, then holds |
 | `test_game` | Runs the game's tests (`docs/guides/testing-games.md`) |
@@ -82,6 +83,20 @@ random numbers.
 
 While frames play, your keys do not reach the game. **F7** takes it back,
 held; **F5** stops. The client is told which happened.
+
+## Replays
+
+Play records every run from its start (up to an hour): its input, random
+seed and saves. `save_replay` writes it to the game's `replays/` folder,
+`open_replay` runs one again on the game as it is now, and `seek` holds
+it at a physics step, back or forward. `differs_at_seconds` says when a
+replay first went another way than recorded, so "is the bug fixed?" is
+one call. Typed text is not recorded.
+
+The same in the editor: hold the game (F7), drag the time bar, **Play
+From Here**, **Run > Save Replay** and **Open Replay…**. A replay is exact
+on the same machine and engine version; a script that reads the
+computer's clock or depends on the order of `pairs` can differ.
 
 ## Keeping or rejecting what a client changed
 

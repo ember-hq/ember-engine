@@ -64,6 +64,7 @@ mod play;
 mod plugin_git;
 mod plugins;
 mod read_only;
+mod replay;
 mod sound_circles;
 mod sound_report;
 mod spacing;

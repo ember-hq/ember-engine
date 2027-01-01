@@ -11,6 +11,7 @@ pub mod dev_console;
 // The profiler (v0.4 D3).
 pub mod error;
 pub mod profiler;
+pub mod replay;
 // Engine-typed juice drawn through a RenderingServer (ADR-046, ADR-065).
 pub mod fx;
 // The built-in 2D node library (ADR-069).

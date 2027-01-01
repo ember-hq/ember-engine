@@ -310,6 +310,53 @@ fn tools() -> Vec<Tool> {
             schema: no_args(),
         },
         Tool {
+            name: "save_replay",
+            title: "Save the run",
+            op: "save_replay",
+            read_only: false,
+            description: "Save the run being played (its input, seed and saves) as a replay \
+                in the game's replays folder, to look at again or to make a test of \
+                (test.replay). Returns its path."
+                .into(),
+            schema: json!({
+                "type": "object",
+                "properties": { "name": { "type": "string" } },
+                "additionalProperties": false
+            }),
+        },
+        Tool {
+            name: "open_replay",
+            title: "Open a replay",
+            op: "open_replay",
+            read_only: false,
+            description: "Replay a saved run on the game as it is now, held at its start; \
+                without a name, list the replays. Use seek to move in it, then \
+                game_console to look. differs_at_seconds says when it first went another \
+                way than recorded."
+                .into(),
+            schema: json!({
+                "type": "object",
+                "properties": { "name": { "type": "string" } },
+                "additionalProperties": false
+            }),
+        },
+        Tool {
+            name: "seek",
+            title: "Go to a step",
+            op: "seek",
+            read_only: false,
+            description: "Hold the running game or replay at a physics step (60 a second, \
+                from 0), back or forward. Going back runs the game again from its start, so \
+                it takes a while in a long run."
+                .into(),
+            schema: json!({
+                "type": "object",
+                "properties": { "step": { "type": "integer", "minimum": 0 } },
+                "required": ["step"],
+                "additionalProperties": false
+            }),
+        },
+        Tool {
             name: "pause_game",
             title: "Hold the game",
             op: "pause",

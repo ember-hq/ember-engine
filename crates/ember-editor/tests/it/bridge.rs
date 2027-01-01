@@ -273,6 +273,9 @@ fn the_tools_are_described_and_none_reaches_a_shell_or_a_file() {
             "stop_game",
             "start_task",
             "review_changes",
+            "save_replay",
+            "open_replay",
+            "seek",
             "pause_game",
             "play_frames",
             "test_game",
@@ -1183,4 +1186,101 @@ fn an_unsaved_change_is_rejected_on_screen_and_the_users_own_unsaved_work_stays(
     assert!(app(&e).doc.find("Theirs").is_none());
     assert!(app(&e).doc.find("Mine").is_some());
     assert!(app(&e).doc.is_dirty(), "still not saved");
+}
+
+#[test]
+fn a_held_game_is_rewound_replayed_saved_and_opened_again() {
+    let sessions = temp("replay-sessions");
+    let mut e = editor(&sessions);
+    bridge_on(&mut e);
+    tool(&mut e, &sessions, "play_game", json!({}));
+    for _ in 0..90 {
+        step(&mut e);
+    }
+    tool(&mut e, &sessions, "pause_game", json!({}));
+    let player = |e: &Editor| {
+        let play = app(e).play_session().unwrap();
+        ember_scene::replay::fingerprint(play.tree())
+    };
+    let run = app(&e).play_session().unwrap().recorded_frames();
+    let end = player(&e);
+    // Save, then drag the bar back to its start and to its end.
+    click(&mut e, "Save");
+    assert!(
+        app(&e).status.starts_with("Saved replays/replay-1"),
+        "{}",
+        app(&e).status
+    );
+    let bar = time_bar(&e);
+    drag(&mut e, bar.x + 1.0, bar);
+    let play = app(&e).play_session().unwrap();
+    assert!(play.replay_position().unwrap().0 < 3, "rewound");
+    drag(&mut e, bar.x + bar.w - 0.1, bar);
+    // A slow machine takes several editor frames to get there.
+    for _ in 0..500 {
+        let at = app(&e).play_session().and_then(|p| p.replay_position());
+        if at == Some((run, run)) {
+            break;
+        }
+        step(&mut e);
+    }
+    let play = app(&e).play_session().unwrap();
+    assert_eq!(play.replay_position(), Some((run, run)));
+    assert_eq!(play.replay_differs(), None);
+    assert_eq!(player(&e), end, "the same places again");
+    // A client saves, seeks in it and opens it again.
+    let saved = answer(&mut e, &sessions, "save_replay", json!({ "name": "mine" }));
+    assert_eq!(saved["saved"], "replays/mine.ereplay", "{saved}");
+    let half = answer(&mut e, &sessions, "seek", json!({ "step": 40 }));
+    assert_eq!(half["step"], 40, "{half}");
+    let listed = answer(&mut e, &sessions, "open_replay", json!({}));
+    assert_eq!(listed["replays"][0], "mine.ereplay", "{listed}");
+    let opened = answer(&mut e, &sessions, "open_replay", json!({ "name": "mine" }));
+    assert_eq!(opened["frame"], 0, "{opened}");
+    let there = answer(&mut e, &sessions, "seek", json!({ "step": 100000 }));
+    assert_eq!(there["frame"], run, "{there}");
+    assert_eq!(player(&e), end);
+    click(&mut e, "Play From Here");
+    let play = app(&e).play_session().unwrap();
+    assert_eq!(play.replay_position(), None);
+    assert!(!app(&e).paused);
+}
+
+fn time_bar(e: &Editor) -> Rect {
+    let mut all = vec![e.tree.root().unwrap()];
+    while let Some(id) = all.pop() {
+        all.extend(e.tree.children(id));
+        let node = e.tree.get(id).unwrap().as_any();
+        if let Some(bar) = node.downcast_ref::<ember_ui::ProgressBar>() {
+            use ember_ui::prelude::Control as _;
+            if bar.rect().w > 100.0 {
+                return bar.rect();
+            }
+        }
+    }
+    panic!("no time bar");
+}
+
+/// Press on the bar at `x`, let the editor catch up, and let go.
+fn drag(e: &mut Editor, x: f32, bar: Rect) {
+    let pos = glam::Vec2::new(x, bar.y + bar.h * 0.5);
+    for (pressed, down) in [(true, true), (false, true), (false, false)] {
+        e.set_input(Input {
+            mouse_pos: pos,
+            mouse_left_pressed: pressed,
+            mouse_left_down: down,
+            mouse_left_released: !down,
+            ..Input::default()
+        });
+        e.process(1.0 / 60.0);
+        e.draw();
+    }
+    settle(e);
+}
+
+/// A tool's answer, as the JSON it wrote.
+fn answer(e: &mut Editor, sessions: &Path, name: &str, args: Value) -> Value {
+    let reply = tool(e, sessions, name, args);
+    let text = reply["content"][0]["text"].as_str().unwrap_or_default();
+    serde_json::from_str(text).unwrap_or_else(|_| panic!("{reply}"))
 }
