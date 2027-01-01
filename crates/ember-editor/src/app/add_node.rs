@@ -300,6 +300,11 @@ pub fn class_info(class: &str) -> ClassInfo {
             "A polygon that casts Light2D shadows without colliding or being drawn.",
             None,
         ),
+        "Dissolve2D" => (
+            "One look of a place turning into another",
+            "Dissolves its first child and all under it into its second as progress goes from 0 to 1. Key progress on the timeline or tween it.",
+            None,
+        ),
         "ScreenEffect" => (
             "A shader over what is drawn before it",
             "Runs a shader over everything drawn before it: a CRT look, a colour grade, a wobble.",

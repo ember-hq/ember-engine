@@ -1684,7 +1684,7 @@ impl NodeTree {
                 Affine2::IDENTITY,
                 0.0,
                 (0, false, false),
-                (None, None),
+                Blocks::default(),
                 &walk,
                 &mut items,
             );
@@ -1700,6 +1700,9 @@ impl NodeTree {
                 .cmp(&b.layer)
                 .then(a.band_z().total_cmp(&b.band_z()))
                 .then(a.band_seq().cmp(&b.band_seq()))
+                .then(a.look_key().0.total_cmp(&b.look_key().0))
+                .then(a.look_key().1.cmp(&b.look_key().1))
+                .then(a.look_side().cmp(&b.look_side()))
                 .then(a.group_key().0.total_cmp(&b.group_key().0))
                 .then(a.group_key().1.cmp(&b.group_key().1))
                 .then(a.z.total_cmp(&b.z))
@@ -1718,6 +1721,11 @@ impl NodeTree {
         // open (A6).
         let mut band: Option<NodeId> = None;
         let mut fogged: Option<Band> = None;
+        // The dissolve's look being drawn, whether it is on a layer, and
+        // the look not to draw where there are no layers (ADR-158).
+        let mut look: Option<(NodeId, usize)> = None;
+        let mut laid: Option<Look> = None;
+        let mut left_out: Option<(NodeId, usize)> = None;
         let pass = ctx.pass();
         let drawn = |item: &DrawItem| {
             self.get(item.id).is_some_and(|node| {
@@ -1767,6 +1775,14 @@ impl NodeTree {
                     }
                 };
             let item_band = item.band.map(|b| b.id);
+            let item_look = item.look.map(|l| (l.id, l.side));
+            // A look's layer closes before the fog's around it does.
+            if item_look != look || item_band != band {
+                if let Some(open) = laid.take() {
+                    self.end_look(ctx, open);
+                }
+                look = None;
+            }
             if item_band != band {
                 if let Some(open) = fogged.take() {
                     end_fog(ctx, &open);
@@ -1781,6 +1797,25 @@ impl NodeTree {
                     fogged = Some(b);
                 }
                 band = item_band;
+            }
+            if item_look != look {
+                left_out = None;
+                if let Some(open) = item.look {
+                    let mut buf = [[0.0; 4]; ember_servers::shader::MAX_PARAMS];
+                    let can = self.look_values(open, ctx.time(), &mut buf).is_some();
+                    if can && ctx.render().begin_layer(shown) {
+                        laid = Some(open);
+                    } else if let Some(d) = self.get_as::<crate::Dissolve2D>(open.id) {
+                        left_out = (open.side != d.nearer()).then_some((open.id, open.side));
+                    }
+                }
+                look = item_look;
+            }
+            if item_look.is_some() && item_look == left_out {
+                continue;
+            }
+            if laid.is_some() && ctx.render().blend() != ember_servers::BlendMode::Alpha {
+                ctx.render().set_blend(ember_servers::BlendMode::Alpha);
             }
             keep_out_lights(ctx, &mut pushed, in_screen);
             if item.screen != in_screen {
@@ -1837,6 +1872,9 @@ impl NodeTree {
                 self.profiler.add_ui_draw(end - start);
             }
         }
+        if let Some(open) = laid.take() {
+            self.end_look(ctx, open);
+        }
         if let Some(open) = fogged.take() {
             end_fog(ctx, &open);
         }
@@ -1859,6 +1897,42 @@ impl NodeTree {
         }
         if let Ok(mut kept) = self.draw_items.lock() {
             *kept = items;
+        }
+    }
+
+    /// The shader's values for one look of the dissolve `look`, in
+    /// `buf`, and how many; `None` when it cannot draw (no material, a
+    /// shader that is no dissolve).
+    fn look_values<'a>(
+        &self,
+        look: Look,
+        time: f64,
+        buf: &'a mut [[f32; 4]; ember_servers::shader::MAX_PARAMS],
+    ) -> Option<ember_servers::Material<'a>> {
+        let node = self.get_as::<crate::Dissolve2D>(look.id)?;
+        let m = crate::Node::material(node)?;
+        let code = m.code()?;
+        let at = |name| code.params.iter().position(|p| p.name == name);
+        let (progress, inverse) = (at("progress")?, at("inverse")?);
+        let resolved = m.resolve(time, buf)?;
+        let (shader, time, n) = (resolved.shader, resolved.time, resolved.values.len());
+        buf[progress] = [node.progress, 0.0, 0.0, 0.0];
+        buf[inverse] = [look.side as f32, 0.0, 0.0, 0.0];
+        Some(ember_servers::Material {
+            shader,
+            values: &buf[..n],
+            time,
+        })
+    }
+
+    /// Lay a look's layer through its dissolve's shader.
+    fn end_look(&self, ctx: &mut DrawContext, look: Look) {
+        let mut buf = [[0.0; 4]; ember_servers::shader::MAX_PARAMS];
+        if ctx.render().blend() != ember_servers::BlendMode::Alpha {
+            ctx.render().set_blend(ember_servers::BlendMode::Alpha);
+        }
+        if let Some(material) = self.look_values(look, ctx.time(), &mut buf) {
+            ctx.render().end_layer(&material);
         }
     }
 
@@ -2457,7 +2531,7 @@ impl NodeTree {
         space: Affine2,
         base_z: f32,
         canvas: (i32, bool, bool),
-        (band, group): (Option<Band>, Option<(f32, usize)>),
+        blocks: Blocks,
         walk: &Walk,
         out: &mut Vec<DrawItem>,
     ) {
@@ -2474,6 +2548,9 @@ impl NodeTree {
             None => (space, base_z, canvas),
         };
         let z = base_z + node.z();
+        let Blocks { band, group, look } = blocks;
+        // A canvas layer under a dissolve is not part of its looks.
+        let look = look.filter(|_| node.canvas_layer().is_none());
         // A group starts here, unless this is inside one already. A
         // canvas layer under a group is its own again.
         let group = match node.canvas_layer() {
@@ -2492,6 +2569,7 @@ impl NodeTree {
             unlit,
             seq: 0,
             group,
+            look,
         };
         if node.draws_with_children() {
             out.push(item(space, DrawKind::Subtree, band));
@@ -2531,19 +2609,42 @@ impl NodeTree {
             _ => ((0, 0), (0, 0)),
         };
         let repeat = parallax.map_or(Vec2::ZERO, |p| p.repeat);
+        // A dissolve's first two children are its looks (ADR-158): one
+        // of them alone at either end, both in between.
+        let dissolve = node.as_any().downcast_ref::<crate::Dissolve2D>().map(|d| {
+            let only = match d.progress {
+                p if p <= 0.0 => Some(0),
+                p if p >= 1.0 => Some(1),
+                // Inside another's look: no blend, the nearer one.
+                _ => look.is_some().then(|| d.nearer()),
+            };
+            // In a group, its looks stay with the group.
+            let (z, seq) = group.unwrap_or((z, out.len()));
+            (only, z, seq)
+        });
         for ky in y0..=y1 {
             for kx in x0..=x1 {
                 let copy = match (kx, ky) {
                     (0, 0) => own,
                     _ => own * Affine2::from_translation(Vec2::new(kx as f32, ky as f32) * repeat),
                 };
-                for child in self.children(id) {
+                for (index, child) in self.children(id).iter().enumerate() {
+                    let look = match dissolve {
+                        Some((Some(only), ..)) if index < 2 && index != only => continue,
+                        Some((None, z, seq)) if index < 2 => Some(Look {
+                            id,
+                            side: index,
+                            z,
+                            seq,
+                        }),
+                        _ => look,
+                    };
                     self.collect_draws(
                         *child,
                         copy,
                         z,
                         (layer, screen, unlit),
-                        (band, group),
+                        Blocks { band, group, look },
                         walk,
                         out,
                     );
@@ -2644,19 +2745,52 @@ struct DrawItem {
     /// The group it is drawn in, if any: the `z` and the place in tree
     /// order of the outermost node that draws as a group.
     group: Option<(f32, usize)>,
+    /// The dissolve's look it is drawn in, if any (ADR-158).
+    look: Option<Look>,
+}
+
+/// What the nodes above a node make it part of, as the draws are
+/// collected.
+#[derive(Debug, Clone, Copy, Default)]
+struct Blocks {
+    band: Option<Band>,
+    group: Option<(f32, usize)>,
+    look: Option<Look>,
+}
+
+/// One of a `Dissolve2D`'s two looks: its subtree is drawn as one block.
+#[derive(Debug, Clone, Copy)]
+struct Look {
+    id: NodeId,
+    /// 0 the look that leaves, 1 the one that comes.
+    side: usize,
+    /// Where the dissolve sorts.
+    z: f32,
+    seq: usize,
 }
 
 impl DrawItem {
     /// The `z` it sorts by first: its parallax layer's, its group's, or
     /// its own.
     fn band_z(&self) -> f32 {
-        self.band.map_or(self.group_key().0, |b| b.z)
+        self.band.map_or(self.look_key().0, |b| b.z)
     }
 
     /// What keeps a parallax layer's or a group's draws together: its
     /// place in tree order, or the item's own.
     fn band_seq(&self) -> usize {
-        self.band.map_or(self.group_key().1, |b| b.seq)
+        self.band.map_or(self.look_key().1, |b| b.seq)
+    }
+
+    /// What keeps a dissolve's draws together: its `z` and place, else
+    /// the item's group's.
+    fn look_key(&self) -> (f32, usize) {
+        self.look.map_or(self.group_key(), |l| (l.z, l.seq))
+    }
+
+    /// The leaving look before the coming one.
+    fn look_side(&self) -> usize {
+        self.look.map_or(0, |l| l.side)
     }
 
     /// The `z` and place its group sorts by, or its own.

@@ -404,7 +404,19 @@ fn a_material_is_picked_and_its_parameters_edited() {
     );
     let m = inspector(&e).shown.material.clone().unwrap();
     let keys: Vec<_> = m.params.iter().map(|(k, ..)| k.as_str()).collect();
-    assert_eq!(keys, ["progress", "edge_color", "edge_width", "grain"]);
+    assert_eq!(
+        keys,
+        [
+            "progress",
+            "edge_color",
+            "edge_width",
+            "grain",
+            "pattern",
+            "toward",
+            "centre",
+            "inverse"
+        ]
+    );
     assert_eq!(m.params[0].1, Variant::Float(0.5));
     assert!(!m.params[0].2, "at its default");
 

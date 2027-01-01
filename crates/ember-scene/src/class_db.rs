@@ -216,6 +216,7 @@ pub const BUILTIN_GROUPS: &[(&str, NodeGroup)] = &[
     ("Occluder2D", NodeGroup::CanvasItem),
     ("Mesh2D", NodeGroup::CanvasItem),
     ("ScreenEffect", NodeGroup::CanvasItem),
+    ("Dissolve2D", NodeGroup::CanvasItem),
     ("CollisionShape2D", NodeGroup::Physics),
     ("Area2D", NodeGroup::Physics),
     ("StaticBody2D", NodeGroup::Physics),
@@ -269,6 +270,7 @@ pub const BUILTIN_CLASSES: &[&str] = &[
     "Occluder2D",
     "Mesh2D",
     "ScreenEffect",
+    "Dissolve2D",
     "CollisionShape2D",
     "Area2D",
     "StaticBody2D",
@@ -335,6 +337,7 @@ pub fn register_builtin(classes: &mut ClassDB) {
     add::<crate::Light2D>(classes);
     add::<crate::Occluder2D>(classes);
     add::<crate::ScreenEffect>(classes);
+    add::<crate::Dissolve2D>(classes);
     add::<crate::CollisionShape2D>(classes);
     add::<crate::Area2D>(classes);
     add::<crate::StaticBody2D>(classes);

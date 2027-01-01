@@ -788,6 +788,16 @@ What `h.name` reads and writes on each built-in class, with its kind, its defaul
 | `visible` | bool | `true` | Off hides the node and its children. They still run. |
 | `z` | number | `1` | Draw order: higher draws on top. It adds to the parent's z; nodes with the same z draw in tree order. |
 
+### Dissolve2D
+
+| Property | Kind | Default | What it does |
+|---|---|---|---|
+| `progress` | number | `0` | How far along: 0 the first child alone, 1 the second alone. |
+| `material` | string | `"dissolve"` | The shader between the two: dissolve (built in) or a project .eshader file with the uniforms progress and inverse. |
+| `material_params` | table | `{}` | The shader's other values, by name. |
+| `visible` | bool | `true` | Off hides the node and its children. They still run. |
+| `z` | number | `0` | Where both looks sort among the other nodes, as one block. |
+
 ### Grains2D
 
 | Property | Kind | Default | What it does |

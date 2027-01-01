@@ -9,6 +9,10 @@ the starter kit.
 
 ### Added
 
+- **A dissolve between two looks** (`Dissolve2D`, ADR-158). Its first child
+  turns into its second as `progress` goes from 0 to 1, keyed on the
+  timeline or tweened. The `dissolve` shader gains a wipe and a circle
+  (`pattern`).
 - **The Sound tab, and sound in the editor's Play.** A strip for each volume
   group with volume, mute, solo, a play button, effects and ducking, written
   to `sound.emix` with undo. Play in the editor is no longer silent, and
