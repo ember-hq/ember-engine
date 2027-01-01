@@ -9,6 +9,10 @@ the starter kit.
 
 ### Added
 
+- **The Sound tab, and sound in the editor's Play.** A strip for each volume
+  group with volume, mute, solo, a play button, effects and ducking, written
+  to `sound.emix` with undo. Play in the editor is no longer silent, and
+  `volume_group` is a list in the inspector.
 - **The mix for scripts and AI, and a sound report.** `editor.sound_mix`,
   `editor.set_group` and their like, the MCP tools `sound_read` and
   `sound_change`, and `ember-editor play --sound out.wav`, which writes

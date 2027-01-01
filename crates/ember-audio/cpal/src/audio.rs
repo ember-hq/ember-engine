@@ -78,7 +78,9 @@ pub struct CpalAudio {
     /// The effects and ducking the mixer was last given.
     graph: Graph,
     /// Buses the mixer let go of.
-    spent: Receiver<Buses>,
+    /// In a `Mutex` only so the server can be shared: it is reached
+    /// through `&mut self`.
+    spent: Mutex<Receiver<Buses>>,
     /// The rate to make buses for.
     rate: u32,
     /// A bus for every group, to measure each.
@@ -183,7 +185,7 @@ impl CpalAudio {
             sounds: HashMap::new(),
             levels: Levels::default(),
             graph: Graph::default(),
-            spent,
+            spent: Mutex::new(spent),
             rate,
             metered: false,
             taken: Arc::default(),
@@ -463,7 +465,9 @@ impl AudioServer for CpalAudio {
     /// lost.
     fn flush(&mut self) {
         self.send_late();
-        while self.spent.try_recv().is_ok() {}
+        if let Ok(spent) = self.spent.get_mut() {
+            while spent.try_recv().is_ok() {}
+        }
         let clock = self.now();
         self.sounds.retain(|_, s| !s.over(clock));
         self.retired.retain(|clip| Arc::strong_count(clip) > 1);
@@ -690,7 +694,7 @@ mod tests {
         audio.set_mix(&Mix::default());
         assert!(near(last(&tap.render(FADE)), 0.5));
         audio.flush();
-        assert!(audio.spent.try_recv().is_err(), "taken");
+        assert!(audio.spent.get_mut().unwrap().try_recv().is_err(), "taken");
     }
 
     #[test]

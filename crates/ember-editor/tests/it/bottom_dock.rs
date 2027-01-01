@@ -14,7 +14,7 @@ use ember_editor::app::docks::{BOTTOM_MIN, DockSide};
 use ember_editor::app::shell_view::{ClipBox, dock_head_widths};
 use ember_editor::app::{
     BottomTab, ConsolePanel, DockPlace, EditorApp, EditorCommand, EditorPage, EditorSettingsPanel,
-    OutputPanel, ProfilerPanel, ShellPanel, TimelinePanel, build_app_tree, panel,
+    OutputPanel, ProfilerPanel, ShellPanel, SoundPanel, TimelinePanel, build_app_tree, panel,
 };
 use ember_editor::play::OutputLine;
 use ember_input::{Input, InputSink, Key};
@@ -182,6 +182,7 @@ fn dock_panel(e: &Editor, tab: BottomTab) -> NodeId {
         BottomTab::Shell => panel::<ShellPanel>(&e.tree).unwrap().panel,
         BottomTab::Profiler => panel::<ProfilerPanel>(&e.tree).unwrap().panel,
         BottomTab::Timeline => panel::<TimelinePanel>(&e.tree).unwrap().panel,
+        BottomTab::Sound => panel::<SoundPanel>(&e.tree).unwrap().panel,
     }
 }
 
@@ -192,6 +193,7 @@ fn hide_button(e: &Editor, tab: BottomTab) -> NodeId {
         BottomTab::Shell => panel::<ShellPanel>(&e.tree).unwrap().hide,
         BottomTab::Profiler => panel::<ProfilerPanel>(&e.tree).unwrap().hide,
         BottomTab::Timeline => panel::<TimelinePanel>(&e.tree).unwrap().hide,
+        BottomTab::Sound => panel::<SoundPanel>(&e.tree).unwrap().hide,
     }
 }
 

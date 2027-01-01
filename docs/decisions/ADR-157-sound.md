@@ -153,6 +153,10 @@ field: its group and place come from the mix file and its player.
 2. Sound from a place, the listener, the circles in the view.
 3. Ducking, echo and filters.
 4. The Sound tab, the editor API, MCP tools, the sound report, the guide.
+   Built: Play in the editor is heard too. Mute and solo act on each sound's
+   volume in the editor, so the game's own volumes stay as they are; a held
+   game is silenced, not paused. The report's group levels are the peaks of
+   each group's bus, which the buffer mixer measures.
 
 Each round ends with something to listen to.
 
