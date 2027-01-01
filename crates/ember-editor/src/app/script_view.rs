@@ -223,6 +223,7 @@ impl ScriptPanel {
             Label::new("")
                 .with_size(theme.font_size_small + 1.0)
                 .with_color(style::palette().error)
+                .with_ellipsis()
                 .with_min_size(Vec2::new(0.0, ROW_H)),
         );
         set_visible(tree, panel, false);

@@ -61,6 +61,12 @@ pub struct Completion {
 /// A checker and the files it has been given.
 pub struct Checker(*mut Raw);
 
+// SAFETY: a Frontend owns all it holds and keeps nothing on the thread
+// that made it; every method that reaches it takes `&mut self`, so a
+// shared `&Checker` reaches nothing.
+unsafe impl Send for Checker {}
+unsafe impl Sync for Checker {}
+
 impl Checker {
     /// A checker that knows `definitions`, a `.d.luau` file's text.
     pub fn new(definitions: &str) -> Result<Self, String> {

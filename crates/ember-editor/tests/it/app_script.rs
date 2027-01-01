@@ -376,3 +376,60 @@ fn an_open_script_follows_its_rename() {
     assert!(!dir.join("scripts").exists(), "the old file is not back");
     let _ = std::fs::remove_dir_all(dir);
 }
+
+#[test]
+fn typing_offers_names_and_underlines_mistakes() {
+    let (mut e, _dir) = editor();
+    command(
+        &mut e,
+        EditorCommand::OpenScriptFile("scripts/util.luau".into()),
+    );
+    let id = view(&e).editor;
+    {
+        let edit = e.tree.get_as_mut::<TextEdit>(id).unwrap();
+        edit.set_text("");
+    }
+    let pos = {
+        let r = code(&e).rect();
+        Vec2::new(r.x + r.w / 2.0, r.y + r.h / 2.0)
+    };
+    for (pressed, down, released) in [(true, true, false), (false, false, true)] {
+        step(
+            &mut e,
+            Input {
+                mouse_pos: pos,
+                mouse_left_pressed: pressed,
+                mouse_left_down: down,
+                mouse_left_released: released,
+                ..Input::default()
+            },
+        );
+    }
+    settle(&mut e);
+    for ch in "input.ax".chars() {
+        type_text(&mut e, &ch.to_string());
+    }
+    let offered: Vec<&str> = code(&e)
+        .completions()
+        .iter()
+        .map(|c| c.label.as_str())
+        .collect();
+    assert_eq!(offered, ["axis"]);
+    assert!(code(&e).completions()[0].detail.starts_with("input.axis("));
+    keys(&mut e, &[], &[Key::Tab]);
+    assert_eq!(code(&e).text(), "input.axis");
+    type_text(&mut e, "(");
+    assert!(
+        code(&e).tip().is_some_and(|t| t.contains("negative")),
+        "{:?}",
+        code(&e).tip()
+    );
+    type_text(&mut e, "1)");
+    for _ in 0..60 {
+        idle(&mut e);
+    }
+    assert!(
+        code(&e).marks().iter().any(|m| m.error),
+        "a number for a name"
+    );
+}

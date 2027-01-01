@@ -160,6 +160,24 @@ Weight weigh(const Luau::TypeError& e)
     return Weight::Warning;
 }
 
+// The source at a location of one line.
+std::string written(const std::string& source, const Luau::Location& at)
+{
+    if (at.begin.line != at.end.line || at.end.column <= at.begin.column)
+        return {};
+    size_t start = 0;
+    for (unsigned line = 0; line < at.begin.line; ++line)
+    {
+        start = source.find('\n', start);
+        if (start == std::string::npos)
+            return {};
+        ++start;
+    }
+    if (start + at.end.column > source.size())
+        return {};
+    return source.substr(start + at.begin.column, at.end.column - at.begin.column);
+}
+
 template<typename F>
 const char* guarded(Checker* c, F f)
 {
@@ -277,7 +295,17 @@ const char* ela_check(Checker* c, const char* name)
                 if (const auto* syntax = Luau::get_if<Luau::SyntaxError>(&e.data))
                     problem(c->out, e.moduleName, e.location, severity, "SyntaxError", syntax->message);
                 else
-                    problem(c->out, e.moduleName, e.location, severity, "TypeError", Luau::toString(e, Luau::TypeErrorToStringOptions{&c->files}));
+                {
+                    std::string message = Luau::toString(e, Luau::TypeErrorToStringOptions{&c->files});
+                    // Not the whole of `input`, to say what it lacks.
+                    if (Luau::get_if<Luau::UnknownProperty>(&e.data))
+                    {
+                        std::string there = written(c->files.files[e.moduleName], e.location);
+                        if (!there.empty())
+                            message = "`" + there + "` does not exist";
+                    }
+                    problem(c->out, e.moduleName, e.location, severity, "TypeError", message);
+                }
             }
             for (const Luau::LintWarning& w : result.lintResult.errors)
                 problem(c->out, name, w.location, "error", Luau::LintWarning::getName(w.code), w.text);

@@ -134,6 +134,37 @@ struct Snapshot {
     caret: (usize, usize),
 }
 
+/// A stretch of a line to underline: columns in characters.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct TextMark {
+    pub line: usize,
+    pub start: usize,
+    pub end: usize,
+    /// An error (red); else a warning (amber).
+    pub error: bool,
+}
+
+/// A name offered at the caret.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct CompletionItem {
+    pub label: String,
+    /// Shown beside it: its signature or type.
+    pub detail: String,
+    /// Shown under the list while it is picked.
+    pub doc: String,
+}
+
+/// The list under the caret.
+struct Completions {
+    items: Vec<CompletionItem>,
+    picked: usize,
+    /// Characters before the caret that a pick replaces.
+    prefix: usize,
+}
+
+/// Rows of the list shown at once.
+const ROWS: usize = 8;
+
 /// What draw measured, for clicks: the first line shown, the line
 /// height, the text's left edge, and each shown line's character x
 /// positions.
@@ -143,6 +174,22 @@ struct Layout {
     line_h: f32,
     text_y: f32,
     xs: Vec<Vec<f32>>,
+}
+
+impl Layout {
+    /// The shown character under `pos`, none past a line's end.
+    fn under(&self, pos: Vec2) -> Option<(usize, usize)> {
+        if self.line_h <= 0.0 || pos.y < self.text_y {
+            return None;
+        }
+        let row = ((pos.y - self.text_y) / self.line_h).floor() as usize;
+        let col = self
+            .xs
+            .get(row)?
+            .windows(2)
+            .position(|w| pos.x >= w[0] && pos.x < w[1])?;
+        Some((self.top + row, col))
+    }
 }
 
 pub struct TextEdit {
@@ -161,6 +208,10 @@ pub struct TextEdit {
     pub size: Option<f32>,
     /// Text that is not Luau (a note): drawn in one colour.
     pub plain: bool,
+    marks: Vec<TextMark>,
+    completions: Option<Completions>,
+    /// A note by the text: where (the caret when `None`) and what.
+    tip: Option<(Option<(usize, usize)>, String)>,
     undo: Vec<Snapshot>,
     redo: Vec<Snapshot>,
     /// The last edit was typing on this line: keep adding to its undo
@@ -183,6 +234,9 @@ impl TextEdit {
             errors: Vec::new(),
             size: None,
             plain: false,
+            marks: Vec::new(),
+            completions: None,
+            tip: None,
             undo: Vec::new(),
             redo: Vec::new(),
             typing: None,
@@ -213,6 +267,90 @@ impl TextEdit {
         self.undo.clear();
         self.redo.clear();
         self.typing = None;
+        self.marks.clear();
+        self.completions = None;
+        self.tip = None;
+    }
+
+    /// Underline these.
+    pub fn set_marks(&mut self, marks: Vec<TextMark>) {
+        self.marks = marks;
+    }
+
+    pub fn marks(&self) -> &[TextMark] {
+        &self.marks
+    }
+
+    /// Offer `items` at the caret, each replacing the `prefix`
+    /// characters before it; none closes the list.
+    pub fn set_completions(&mut self, items: Vec<CompletionItem>, prefix: usize) {
+        self.completions = (!items.is_empty()).then_some(Completions {
+            items,
+            picked: 0,
+            prefix,
+        });
+    }
+
+    /// The names offered, none while the list is closed.
+    pub fn completions(&self) -> &[CompletionItem] {
+        self.completions.as_ref().map_or(&[], |c| &c.items)
+    }
+
+    /// A note of one or more lines by `(line, column)`, or by the caret.
+    pub fn set_tip(&mut self, tip: Option<(Option<(usize, usize)>, String)>) {
+        self.tip = tip;
+    }
+
+    pub fn tip(&self) -> Option<&str> {
+        self.tip.as_ref().map(|(_, text)| text.as_str())
+    }
+
+    /// The `(line, column)` of the shown character under `pos`.
+    pub fn position_at(&self, pos: Vec2) -> Option<(usize, usize)> {
+        if !self.rect().contains(pos) {
+            return None;
+        }
+        self.layout
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .under(pos)
+    }
+
+    /// Put the picked name in place of what was typed of it.
+    fn accept(&mut self) {
+        let Some(c) = self.completions.take() else {
+            return;
+        };
+        let Some(item) = c.items.get(c.picked) else {
+            return;
+        };
+        self.before_edit(false);
+        let (l, col) = self.caret;
+        let from = col.saturating_sub(c.prefix);
+        let range = byte_at(&self.lines[l], from)..byte_at(&self.lines[l], col);
+        self.lines[l].replace_range(range, &item.label);
+        self.caret.1 = from + item.label.chars().count();
+        self.show_caret();
+        self.changed();
+    }
+
+    /// The keys an open list takes; `true` when it took this one.
+    fn list_key(&mut self, key: Key) -> bool {
+        let Some(c) = &mut self.completions else {
+            return false;
+        };
+        let last = c.items.len() - 1;
+        match key {
+            Key::Up => c.picked = c.picked.checked_sub(1).unwrap_or(last),
+            Key::Down => c.picked = if c.picked == last { 0 } else { c.picked + 1 },
+            Key::Tab | Key::Enter => self.accept(),
+            Key::Escape => self.completions = None,
+            _ => {
+                self.completions = None;
+                return false;
+            }
+        }
+        true
     }
 
     pub fn lines(&self) -> &[String] {
@@ -461,6 +599,7 @@ const KEYWORD: Color = Color::new(0.80, 0.55, 0.95, 1.0);
 const STRING: Color = Color::new(0.60, 0.85, 0.50, 1.0);
 const NUMBER: Color = Color::new(0.95, 0.70, 0.40, 1.0);
 const COMMENT: Color = Color::new(0.50, 0.55, 0.60, 1.0);
+const WARNING: Color = Color::new(0.95, 0.72, 0.30, 1.0);
 const ERROR: Color = Color::new(0.95, 0.35, 0.30, 1.0);
 
 impl Control for TextEdit {
@@ -488,6 +627,7 @@ impl Control for TextEdit {
     }
 
     fn on_text_input(&mut self, ch: char) {
+        self.completions = None;
         self.before_edit(true);
         self.insert(&ch.to_string());
         self.show_caret();
@@ -523,12 +663,18 @@ impl Control for TextEdit {
     }
 
     fn on_activate(&mut self) {
+        if self.completions.is_some() {
+            return self.accept();
+        }
         self.newline();
         self.show_caret();
     }
 
     fn on_key_press(&mut self, key: Key) {
         let page = (*self.visible_lines.lock().unwrap_or_else(|e| e.into_inner())).max(1) as isize;
+        if self.list_key(key) {
+            return;
+        }
         match key {
             Key::Left => self.move_caret(0, -1),
             Key::Right => self.move_caret(0, 1),
@@ -573,12 +719,15 @@ impl Control for TextEdit {
         let last = self.lines.len().saturating_sub(1);
         let to = self.scroll as f32 - lines;
         self.scroll = (to.max(0.0) as usize).min(last);
+        self.completions = None;
+        self.tip = None;
     }
 
     fn on_mouse_down(&mut self, button: MouseButton, pos: Vec2) {
         if button != MouseButton::Left {
             return;
         }
+        self.completions = None;
         let (line, col) = {
             let l = self.layout.lock().unwrap_or_else(|e| e.into_inner());
             if l.line_h <= 0.0 {
@@ -643,7 +792,8 @@ impl Control for TextEdit {
             let num = (l + 1).to_string();
             let w = ui.render().measure_text(&num, size).width;
             let error = self.errors.iter().any(|(e, _)| *e == l);
-            let colour = if error {
+            let marked = self.marks.iter().any(|m| m.line == l && m.error);
+            let colour = if error || marked {
                 ERROR
             } else if l == self.caret.0 {
                 theme.text
@@ -711,6 +861,14 @@ impl Control for TextEdit {
                     i += piece.chars().count();
                 }
             }
+            for mark in self.marks.iter().filter(|m| m.line == l) {
+                let at = |col: usize| xs.get(col).or(xs.last()).copied().unwrap_or(text_x);
+                let from = at(mark.start);
+                ui.draw_background(
+                    Rect::new(from, y + line_h - 2.0, (at(mark.end) - from).max(8.0), 1.5),
+                    if mark.error { ERROR } else { WARNING },
+                );
+            }
             if error {
                 let end = *xs.last().unwrap_or(&text_x);
                 ui.draw_background(
@@ -724,13 +882,151 @@ impl Control for TextEdit {
             }
             xs_all.push(xs);
         }
-        *self.layout.lock().unwrap_or_else(|e| e.into_inner()) = Layout {
+        let layout = Layout {
             top: self.scroll,
             line_h,
             text_y,
             xs: xs_all,
         };
+        self.draw_over(ui, &layout, size, text_x, focused);
+        *self.layout.lock().unwrap_or_else(|e| e.into_inner()) = layout;
     }
+}
+
+impl TextEdit {
+    /// The list or the note, over the text, inside the box.
+    fn draw_over(
+        &self,
+        ui: &mut UiDrawContext,
+        layout: &Layout,
+        size: f32,
+        text_x: f32,
+        focused: bool,
+    ) {
+        // `(x, top of the line)` of a character, if it is shown.
+        let at = |line: usize, col: usize| {
+            let row = line.checked_sub(layout.top)?;
+            let xs = layout.xs.get(row)?;
+            let x = xs.get(col).or(xs.last()).copied().unwrap_or(text_x);
+            Some((x, layout.text_y + row as f32 * layout.line_h))
+        };
+        let caret = at(self.caret.0, self.caret.1);
+        if let (Some(c), Some((x, y)), true) = (&self.completions, caret, focused) {
+            let first = c.picked.saturating_sub(ROWS - 1);
+            let mut rows: Vec<(String, String, bool)> = c
+                .items
+                .iter()
+                .enumerate()
+                .skip(first)
+                .take(ROWS)
+                .map(|(i, item)| (item.label.clone(), item.detail.clone(), i == c.picked))
+                .collect();
+            if let Some(item) = c.items.get(c.picked)
+                && !item.doc.is_empty()
+            {
+                let words = wrap(&item.doc, 64);
+                rows.extend(words.into_iter().map(|w| (String::new(), w, false)));
+            }
+            self.draw_box(ui, size, (x, y, layout.line_h), &rows);
+        } else if let Some((place, text)) = &self.tip {
+            let spot = match place {
+                Some((line, col)) => at(*line, *col),
+                None => caret.filter(|_| focused),
+            };
+            if let Some((x, y)) = spot {
+                let rows: Vec<(String, String, bool)> = text
+                    .lines()
+                    .flat_map(|line| wrap(line, 80))
+                    .map(|line| (line, String::new(), false))
+                    .collect();
+                self.draw_box(ui, size, (x, y, layout.line_h), &rows);
+            }
+        }
+    }
+
+    /// Rows of `(text, dimmed text, picked)` in a box by a line: below it,
+    /// or above when there is more room there.
+    fn draw_box(
+        &self,
+        ui: &mut UiDrawContext,
+        size: f32,
+        (x, y, line_h): (f32, f32, f32),
+        rows: &[(String, String, bool)],
+    ) {
+        let theme = ui.theme().clone();
+        let rect = self.rect();
+        let pad = TEXT_EDIT_PADDING;
+        let gap = 3.0 * pad;
+        let mut width = |s: &str| ui.render().measure_text(s, size).width;
+        let column = rows
+            .iter()
+            .filter(|(a, b, _)| !a.is_empty() && !b.is_empty())
+            .fold(0.0f32, |w, (a, ..)| w.max(width(a) + gap));
+        let w = rows
+            .iter()
+            .fold(0.0f32, |w, (a, b, _)| {
+                let left = if a.is_empty() || b.is_empty() {
+                    width(a)
+                } else {
+                    column
+                };
+                w.max(left + width(b))
+            })
+            .min(rect.w - 4.0 * pad)
+            + 2.0 * pad;
+        let h = rows.len() as f32 * line_h + pad;
+        let below = y + line_h;
+        let top = if below + h <= rect.y + rect.h || y - h < rect.y {
+            below
+        } else {
+            y - h
+        };
+        let left = x.min(rect.x + rect.w - w - pad).max(rect.x + pad);
+        let area = Rect::new(left, top, w, h);
+        // Opaque: the code under it must not show through.
+        for ground in [theme.field_bg, theme.panel_bg] {
+            let solid = Color::new(ground.r, ground.g, ground.b, 1.0);
+            ui.draw_background_rounded(area, theme.corner_radius, solid);
+        }
+        ui.draw_border_rounded(area, theme.corner_radius, 1.0, theme.field_border);
+        ui.push_clip(area);
+        for (i, (a, b, picked)) in rows.iter().enumerate() {
+            let row_y = top + pad / 2.0 + i as f32 * line_h;
+            if *picked {
+                ui.draw_background(
+                    Rect::new(left + 1.0, row_y, w - 2.0, line_h),
+                    Color::new(1.0, 1.0, 1.0, 0.10),
+                );
+            }
+            let m = ui.render().measure_text("Mg", size);
+            let baseline = row_y + (line_h - m.height) / 2.0 + m.offset_y;
+            if !a.is_empty() {
+                ui.draw_text(a, Vec2::new(left + pad, baseline), size, theme.text);
+            }
+            if !b.is_empty() {
+                let bx = left + pad + if a.is_empty() { 0.0 } else { column };
+                ui.draw_text(b, Vec2::new(bx, baseline), size, theme.text_dim);
+            }
+        }
+        ui.pop_clip();
+    }
+}
+
+/// `text` in lines of at most `width` characters, broken at spaces.
+fn wrap(text: &str, width: usize) -> Vec<String> {
+    let mut lines = vec![String::new()];
+    for word in text.split(' ') {
+        let line = lines.last_mut().expect("one line at least");
+        if !line.is_empty() && line.chars().count() + 1 + word.chars().count() > width {
+            lines.push(word.to_string());
+        } else {
+            if !line.is_empty() {
+                line.push(' ');
+            }
+            line.push_str(word);
+        }
+    }
+    lines
 }
 
 crate::control_node!(TextEdit);
@@ -828,6 +1124,25 @@ mod tests {
         assert!(e.find_next("speed"));
         assert_eq!(e.caret(), (0, 5), "wrapped");
         assert!(!e.find_next("nope"));
+    }
+
+    #[test]
+    fn a_picked_name_replaces_what_was_typed_of_it() {
+        let mut e = TextEdit::new().with_text("input.ax");
+        e.set_caret(0, 8);
+        let item = |label: &str| CompletionItem {
+            label: label.into(),
+            ..CompletionItem::default()
+        };
+        e.set_completions(vec![item("axes"), item("axis")], 2);
+        e.on_key_press(Key::Down);
+        e.on_key_press(Key::Enter);
+        assert_eq!(e.text(), "input.axis");
+        assert!(e.completions().is_empty());
+        e.set_completions(vec![item("other")], 0);
+        e.on_key_press(Key::Escape);
+        assert!(e.completions().is_empty());
+        assert_eq!(e.text(), "input.axis");
     }
 
     #[test]
