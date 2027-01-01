@@ -52,6 +52,11 @@ pub trait SceneEditor {
     fn changes(&mut self) -> Option<Variant> {
         None
     }
+    /// What the type checker finds in the game's scripts, or in `path`
+    /// (ADR-162), as a list.
+    fn check(&mut self, _path: Option<&str>) -> Result<Variant, String> {
+        Err("this editor cannot check scripts".into())
+    }
     /// The open scene, if any.
     fn scene(&self) -> Option<String>;
     /// Every scene of the project, sorted.
@@ -170,6 +175,11 @@ pub const ENTRIES: &[(&str, &str, &str)] = &[
         "changes",
         "editor.changes() -> table?",
         "What the AI's task under way has changed: `{ by, reason, files = { { path, change, you_saved, unsaved, lines, nodes } } }`; `nil` with no task. Keeping and rejecting are the user's, in the editor window.",
+    ),
+    (
+        "check",
+        "editor.check(path?) -> { problems }",
+        "Type checks the game's saved scripts, or the one at `path`: `{ file, line, column, severity, message }` each.",
     ),
     (
         "scene",
@@ -498,6 +508,14 @@ pub(crate) fn api<'scope, 'env, 'a: 'env, 'b: 'env>(
                 Some(report) => crate::bridge::to_lua(lua, &report),
                 None => Ok(mlua::Value::Nil),
             }
+        })?,
+    )?;
+    t.set(
+        "check",
+        scope.create_function(move |lua, path: Option<String>| {
+            let report = ed.borrow_mut().check(path.as_deref());
+            let report = report.map_err(|m| located(lua, m))?;
+            crate::bridge::to_lua(lua, &report)
         })?,
     )?;
     t.set(

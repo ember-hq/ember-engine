@@ -30,6 +30,7 @@ mod api;
 pub mod bridge;
 mod complete;
 pub mod console;
+pub mod definitions;
 /// The `demo` table: a script that plays the editor's UI (v0.4).
 #[cfg(not(target_arch = "wasm32"))]
 pub mod demo;

@@ -70,6 +70,7 @@ pub mod project_tab;
 pub mod prop_row;
 mod replay_view;
 mod review_view;
+mod script_assist;
 pub mod script_view;
 pub mod setting_row;
 pub mod settings_panel;
@@ -786,6 +787,8 @@ pub struct EditorApp {
     /// found in.
     pub script_error: String,
     script_checked: Option<(String, String)>,
+    /// The checker behind the script view (ADR-162).
+    assist: script_assist::Assist,
     /// A heading of the rendered note to scroll to once laid out.
     note_anchor: Option<String>,
     /// A shader file was saved: the edit view reads it again (L2).
@@ -955,6 +958,7 @@ impl EditorApp {
             script_error: String::new(),
             note_anchor: None,
             script_checked: None,
+            assist: Default::default(),
             shaders_saved: false,
             ase_watch_in: 0.0,
             script_poll: 1.0,
@@ -3784,6 +3788,27 @@ impl EditorApp {
         }
     }
 
+    /// Underlines, completion and signatures in the shown script.
+    fn assist_script(&mut self, tree: &mut NodeTree, pointer: Vec2, dt: f32) {
+        let root = self.files_root();
+        let (Some(root), Some(p), Some(s)) =
+            (root, self.panels, self.scripts.get(self.script_current))
+        else {
+            return;
+        };
+        if s.view() != script_view::DocView::Code || !s.path.ends_with(".luau") {
+            self.assist.listed.clear();
+            return;
+        }
+        let Some(editor) = panel_of::<ScriptPanel>(tree, p.script).map(|v| v.editor) else {
+            return;
+        };
+        if let Some(e) = node_mut::<TextEdit>(tree, editor) {
+            let classes = self.doc.classes();
+            self.assist.frame(e, &root, classes, &s.path, pointer, dt);
+        }
+    }
+
     /// Save the shown script. `false` when it could not be written.
     fn save_script(&mut self, tree: &mut NodeTree) -> bool {
         self.store_script_text(tree);
@@ -3799,6 +3824,7 @@ impl EditorApp {
                 s.saved = s.text.clone();
                 s.stamp = std::fs::metadata(&file).and_then(|m| m.modified()).ok();
                 let path = s.path.clone();
+                self.assist.forget();
                 self.shaders_saved |= path.ends_with(".eshader");
                 self.script_infos.remove(&path);
                 self.inspector_stale = true;
@@ -3852,6 +3878,7 @@ impl EditorApp {
                 continue;
             }
             self.script_infos.remove(&s.path);
+            self.assist.forget();
             if s.is_dirty() {
                 self.status = format!(
                     "{} changed outside: Reload takes it, Save keeps yours",
@@ -5227,12 +5254,22 @@ impl EditorApp {
             && !self.tile_view
             && (self.play.is_none() || self.play_script)
             && !self.scripts.is_empty();
-        let error = self.script_error.clone();
+        // What does not compile, else what the checker finds.
+        let error = if self.script_error.is_empty() {
+            self.assist.listed.first().cloned().unwrap_or_default()
+        } else {
+            self.script_error.clone()
+        };
         let view = self
             .scripts
             .get(self.script_current)
             .map(OpenScript::view)
             .unwrap_or_default();
+        if let Some(first) = panel_of::<ScriptPanel>(ctx.tree(), p.script).map(|v| v.error) {
+            let listing =
+                shown && view == script_view::DocView::Code && self.script_error.is_empty();
+            self.assist.list_rest(ctx.tree(), first, listing);
+        }
         let pointer = self.pointer;
         let zoom = if view == script_view::DocView::Picture {
             self.dev_picture_zoom.take()
@@ -6518,6 +6555,7 @@ impl Node for EditorApp {
         if scripting {
             self.store_script_text(tree);
             self.check_script(tree);
+            self.assist_script(tree, input.mouse_pos, dt);
         }
         self.poll_scripts(dt, tree);
         self.poll_plugins(dt);

@@ -9,6 +9,8 @@
 //! - every script compiles (its top level runs in the sandbox, as the
 //!   inspector reads its exports); editor scripts, in `tools/`, and
 //!   test files (`*.test.luau`) are compiled only;
+//! - every script type checks (ADR-162): a function the engine does
+//!   not have and an argument of the wrong type are errors;
 //! - no two scenes share a `uid` (a file copied outside the editor
 //!   keeps it, and the two then cannot be placed in each other);
 //! - every scene parses; each node's class is known, its parent comes
@@ -169,6 +171,7 @@ pub fn check(dir: &Path, mut classes: ClassDB) -> Result<Report, String> {
             c.script(s);
         }
     }
+    c.types(&scripts);
     for s in &scenes {
         c.scene(s);
     }
@@ -378,6 +381,8 @@ impl Checker {
                     if !skipped_dir(prefix, &name) {
                         walk(&path, &rel, scenes, scripts, roots);
                     }
+                } else if name.ends_with(".d.luau") {
+                    // Declarations, not a script (ADR-162).
                 } else if name.ends_with(".escene") {
                     scenes.push(rel);
                 } else if [".luau", ".eshader", ".etileset"]
@@ -589,6 +594,30 @@ impl Checker {
             // `path:line: message` already, from the VM.
             let (line, message) = split_located(path, &e);
             self.problem(path, line, message);
+        }
+    }
+
+    /// The type errors (ADR-162) of the scripts that compile.
+    fn types(&mut self, scripts: &[String]) {
+        let broken: BTreeSet<String> = self
+            .report
+            .problems
+            .iter()
+            .map(|p| p.file.clone())
+            .collect();
+        let mut types = match crate::typecheck::Types::new(&self.dir, &self.classes) {
+            Ok(types) => types,
+            Err(e) => return self.report.notes.push(e),
+        };
+        for path in scripts {
+            if !path.ends_with(".luau") || broken.contains(path) {
+                continue;
+            }
+            for p in types.check(path) {
+                if p.error {
+                    self.problem(path, p.line as usize + 1, p.message);
+                }
+            }
         }
     }
 
@@ -1402,7 +1431,7 @@ pub fn names_a_file(s: &str) -> bool {
 /// A folder `check` does not read: build output, and those at the top
 /// of the game that no export ships: `export/` and `dist/` hold copies
 /// of its scenes (File > Export, `export -o`).
-fn skipped_dir(prefix: &str, name: &str) -> bool {
+pub(crate) fn skipped_dir(prefix: &str, name: &str) -> bool {
     name == "target" || (prefix.is_empty() && matches!(name, "export" | "dist" | "node_modules"))
 }
 

@@ -6,6 +6,7 @@
 //! ember-editor classes [--json]              every node class: properties, signals, methods;
 //!                                             the built-in shaders and their parameters
 //! ember-editor check [<project>]             find what is wrong in a project's files
+//! ember-editor types [<project>]             write ember.d.luau, for other editors
 //! ember-editor render <project> [<scene>]     a picture of a scene (D5, ADR-100)
 //! ember-editor play <project> [<scene>]       play frames, with pictures and logs
 //! ember-editor mcp                            the MCP server of the editor bridge (D6, ADR-103)
@@ -43,6 +44,11 @@ pub enum Command {
         json: bool,
     },
     Check {
+        project: String,
+    },
+    /// `types`: write the engine's and the game's declarations for a
+    /// Luau type checker (ADR-162).
+    Types {
         project: String,
     },
     /// `render` or `play` (D5, ADR-100).
@@ -83,6 +89,7 @@ usage: ember-editor run <game folder> <script.luau>
        ember-editor import-spine <game folder> <skeleton.json> [<folder in the game>]
        ember-editor classes [--json]
        ember-editor check [<game folder>]
+       ember-editor types [<game folder>]
        ember-editor render <game folder> [<scene>] [-o shot.png] [--size WxH] [--frames N]
        ember-editor play <game folder> [<scene>] [--frames N] [--snap A,B,…]
                          [--input file] [-o folder] [--size WxH] [--seed N] [--sound out.wav]
@@ -209,6 +216,7 @@ pub const NAMES: &[&str] = &[
     "import-spine",
     "classes",
     "check",
+    "types",
     "render",
     "play",
     "mcp",
@@ -358,10 +366,13 @@ impl Command {
                     return bad(format!("unknown option {f}"));
                 }
                 if words.len() > 1 {
-                    return bad("check takes one game folder".into());
+                    return bad(format!("{first} takes one game folder"));
                 }
-                Self::Check {
-                    project: words.first().map_or_else(|| ".".into(), |w| w.to_string()),
+                let project = words.first().map_or_else(|| ".".into(), |w| w.to_string());
+                if first == "types" {
+                    Self::Types { project }
+                } else {
+                    Self::Check { project }
                 }
             }
         }))
@@ -399,6 +410,23 @@ impl Command {
                 0
             }
             Self::Check { project } => crate::check::run(Path::new(&project), classes),
+            Self::Types { project } => {
+                let classes = with_library(classes);
+                let dir = crate::project::project_dir(Path::new(&project));
+                let written = dir
+                    .ok_or_else(|| format!("{project}: not a game folder"))
+                    .and_then(|dir| crate::typecheck::write_definitions(&dir, &classes));
+                match written {
+                    Ok(()) => {
+                        println!("{} written", crate::typecheck::DEFINITIONS_FILE);
+                        0
+                    }
+                    Err(e) => {
+                        eprintln!("ember-editor: {e}");
+                        1
+                    }
+                }
+            }
             Self::Pictures(shoot) => crate::pictures::run(shoot, classes),
             Self::Perf(args) => crate::perf::run(args, classes),
             Self::Test(args) => crate::game_test::run(args, classes),

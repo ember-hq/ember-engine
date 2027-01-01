@@ -642,6 +642,7 @@ dependencies = [
  "ember-core",
  "ember-host-winit",
  "ember-input",
+ "ember-luau-analysis",
  "ember-macros",
  "ember-render-wgpu",
  "ember-scene",
@@ -711,6 +712,14 @@ dependencies = [
  "glam",
  "ron",
  "serde",
+]
+
+[[package]]
+name = "ember-luau-analysis"
+version = "0.6.3"
+dependencies = [
+ "cc",
+ "mlua-sys",
 ]
 
 [[package]]

@@ -602,6 +602,8 @@ pub fn shipped_files(root: &Path) -> Result<Vec<String>, AssetError> {
             !NOT_SHIPPED.iter().any(|dir| f.starts_with(dir))
                 // Recorded runs (ADR-161) are for the developer.
                 && !f.ends_with(".ereplay")
+                // So are declarations for a type checker (ADR-162).
+                && !f.ends_with(".d.luau")
                 && !game.export.leaves_out(f)
                 && plugins.takes(f)
         })

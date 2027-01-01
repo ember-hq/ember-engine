@@ -1,0 +1,16 @@
+[package]
+name = "ember-luau-analysis"
+version.workspace = true
+edition.workspace = true
+description = "Luau's type checker and completion for the Ember editor (ADR-162)."
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[dependencies]
+# The parser, configuration, compiler and VM the checker stands on: the
+# same build of Luau the games run on.
+mlua-sys = { version = "0.14", features = ["luau"] }
+
+[build-dependencies]
+cc = "1"

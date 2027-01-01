@@ -51,6 +51,7 @@ or the editor stops it too. A new session gets a new token.
 | `read_output` | The last lines of Output |
 | `play_game`, `stop_game` | Play (the main scene, or the open one; `held` to start held) and Stop |
 | `start_task`, `review_changes` | Name the job, and see what it has changed (below) |
+| `check_scripts` | Type check the scripts: file, line, column, severity, message |
 | `save_replay`, `open_replay`, `seek` | Keep a run, replay it, go to a step (below) |
 | `pause_game` | Holds the game, or lets it go on |
 | `play_frames` | Plays exactly N steps of 1/60 s with the input sent, then holds |

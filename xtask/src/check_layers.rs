@@ -29,6 +29,8 @@ const ALLOWED: &[(&str, &[&str])] = &[
             "ember-script",
         ],
     ),
+    // Luau's type checker, on nothing of the engine (ADR-162).
+    ("ember-luau-analysis", &[]),
     // L4 tool: plays any project folder through the facade (ADR-067).
     ("ember-player", &["ember"]),
     // L4 tool: everything below it, like the facade.
@@ -49,6 +51,8 @@ const ALLOWED: &[(&str, &[&str])] = &[
             "ember-macros",
             // Reads scripts' exports and signals; runs them in Play (v0.3 E4).
             "ember-script",
+            // Type checks and completes them (ADR-162).
+            "ember-luau-analysis",
             // Its tests write Aseprite files with the builder (v0.5 A1).
             "ember-aseprite",
         ],

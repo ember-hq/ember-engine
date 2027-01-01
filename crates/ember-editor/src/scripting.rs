@@ -325,6 +325,10 @@ impl SceneEditor for Workspace {
         crate::review::current_report()
     }
 
+    fn check(&mut self, path: Option<&str>) -> Result<Variant, String> {
+        crate::typecheck::report(&self.dir, &self.classes, path).map(Variant::Array)
+    }
+
     fn save_skin(&mut self, node: &str, name: &str) -> Result<usize, String> {
         let id = self.node(node)?;
         self.doc_mut()?.save_skin(id, name).map_err(text)
