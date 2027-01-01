@@ -397,7 +397,7 @@ impl Strips {
                 return Some(Spot::Toggle(kind));
             }
             let (_, value) = self.cell(column, row);
-            value.contains(pos).then(|| match what {
+            value.contains(pos).then_some(match what {
                 Row::Knob(k, _) => Spot::Knob(k),
                 Row::On(kind) | Row::Off(kind) => Spot::Toggle(kind),
                 Row::Under(_) => Spot::Under(if pos.x < value.x + value.w / 2.0 {
