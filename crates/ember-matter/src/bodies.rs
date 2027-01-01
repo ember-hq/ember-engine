@@ -1368,7 +1368,7 @@ impl World {
                     n += 1;
                 }
             }
-            (n > 0).then(|| sum / n as f32)
+            (n > 0).then_some(sum / n as f32)
         };
         match (side(-1), side(1)) {
             (None, None) => None,

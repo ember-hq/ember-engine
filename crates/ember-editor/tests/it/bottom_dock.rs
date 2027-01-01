@@ -573,7 +573,9 @@ fn many_shell_tabs_scroll_sideways_under_the_wheel() {
     let last = last.unwrap();
     let box_rect = rect_of(&e, clip);
     let scroll = |e: &Editor| e.tree.get_as::<ClipBox>(clip).unwrap().scroll();
-    assert_eq!(scroll(&e), 0.0);
+    // Not always 0: where the open shell's chip does not fit beside the
+    // tabs (a longer name, as on Windows), the row has shown it already.
+    let start = scroll(&e);
     assert!(
         rect_of(&e, last).x > box_rect.x + box_rect.w,
         "cut off at first"
@@ -582,7 +584,7 @@ fn many_shell_tabs_scroll_sideways_under_the_wheel() {
     // A plain wheel turned down goes right…
     wheel(&mut e, at, Vec2::new(0.0, -120.0), false);
     let moved = scroll(&e);
-    assert!(moved > 0.0, "the wheel scrolls the chips");
+    assert!(moved > start, "the wheel scrolls the chips");
     // …and as far as the last shell, never past it.
     for _ in 0..200 {
         wheel(&mut e, at, Vec2::new(0.0, -120.0), false);
