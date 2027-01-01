@@ -688,11 +688,9 @@ pub(crate) enum More {
     Ai,
     Bug,
     Help,
-    States,
     StepInto,
     StepOut,
     StepOver,
-    Swap,
 }
 
 impl More {
@@ -702,11 +700,9 @@ impl More {
             More::Ai => (1, 8),
             More::Bug => (2, 8),
             More::Help => (3, 8),
-            More::States => (4, 8),
-            More::StepInto => (5, 8),
-            More::StepOut => (6, 8),
-            More::StepOver => (7, 8),
-            More::Swap => (8, 8),
+            More::StepInto => (4, 8),
+            More::StepOut => (5, 8),
+            More::StepOver => (6, 8),
         }
     }
 }
