@@ -234,6 +234,11 @@ impl EditorApp {
         };
         Some(match call.op.as_str() {
             "status" => Ok(self.bridge_status()),
+            "set_breakpoints" | "debug_state" | "debug_step" | "debug_eval" => {
+                let canvas = game_canvas(self.viewport, &self.layout);
+                let mut rendering = ember_servers::Canvas::new(ctx.render(), canvas);
+                self.bridge_debug(&call.op, args, who, &mut rendering)
+            }
             "tree" => self.bridge_tree(args),
             "inspect" => self.bridge_inspect(args),
             "selection" => Ok(json!({ "selection": self.selection_paths() })),
@@ -505,7 +510,12 @@ impl EditorApp {
     }
 
     pub(super) fn bridge_status(&self) -> Value {
+        let stopped = self.debug_stop().map(|stop| {
+            let top = stop.frames.first();
+            json!({ "path": top.map(|f| &f.path), "line": top.map(|f| f.line) })
+        });
         json!({
+            "stopped_at": stopped,
             "game": self.project.as_ref().map(|(_, n)| n.clone()),
             "scene": self.scene_name(),
             "unsaved": self.doc.is_dirty(),

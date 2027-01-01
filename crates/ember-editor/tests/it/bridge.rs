@@ -274,6 +274,10 @@ fn the_tools_are_described_and_none_reaches_a_shell_or_a_file() {
             "start_task",
             "review_changes",
             "check_scripts",
+            "set_breakpoints",
+            "debug_state",
+            "debug_step",
+            "debug_eval",
             "save_replay",
             "open_replay",
             "seek",
@@ -1280,6 +1284,77 @@ fn drag(e: &mut Editor, x: f32, bar: Rect) {
 }
 
 /// A tool's answer, as the JSON it wrote.
+/// ADR-163: a wrong value found with the tools alone, no `print` added.
+#[test]
+fn a_client_stops_the_game_and_reads_what_is_wrong() {
+    let sessions = temp("sessions");
+    let mut e = editor(&sessions);
+    bridge_on(&mut e);
+    let root = app(&e).files_root().unwrap();
+    std::fs::write(
+        root.join("scripts/main.luau"),
+        "function ready(self)\n  self.hp = 10\nend\nfunction process(self, dt)\n  local hit = self.hp * 2\n  self.hp -= hit\nend\n",
+    )
+    .unwrap();
+
+    let set = answer(
+        &mut e,
+        &sessions,
+        "set_breakpoints",
+        json!({ "path": "scripts/main.luau", "breakpoints": [6] }),
+    );
+    assert_eq!(
+        set["breakpoints"]["scripts/main.luau"][0]["line"], 6,
+        "{set}"
+    );
+    tool(&mut e, &sessions, "play_game", json!({}));
+    for _ in 0..3 {
+        step(&mut e);
+    }
+    let state = answer(&mut e, &sessions, "debug_state", json!({}));
+    assert_eq!(state["stopped"], true, "{state}");
+    assert_eq!(state["stack"][0]["line"], 6);
+    assert_eq!(state["stack"][0]["function"], "process");
+    let hit = state["stack"][0]["locals"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|v| v["name"] == "hit")
+        .unwrap();
+    assert_eq!(hit["value"], "20", "{state}");
+    assert_eq!(state["self"][0]["name"], "hp", "{state}");
+    let asked = answer(
+        &mut e,
+        &sessions,
+        "debug_eval",
+        json!({ "expression": "self.hp - hit" }),
+    );
+    assert_eq!(asked["value"], "-10");
+    let console = answer(
+        &mut e,
+        &sessions,
+        "game_console",
+        json!({ "code": "self.hp" }),
+    );
+    assert_eq!(console["value"], "10", "{console}");
+    let status = answer(&mut e, &sessions, "editor_status", json!({}));
+    assert_eq!(status["stopped_at"]["line"], 6, "{status}");
+    let refused = tool(&mut e, &sessions, "play_frames", json!({ "frames": 2 }));
+    assert_eq!(refused["isError"], true, "{refused}");
+
+    let next = answer(&mut e, &sessions, "debug_step", json!({ "action": "over" }));
+    assert_eq!(next["stack"][0]["line"], 7, "{next}");
+    let ended = answer(&mut e, &sessions, "debug_step", json!({ "action": "stop" }));
+    assert_eq!(ended["playing"], false, "{ended}");
+
+    // An editor script sets them too.
+    app_mut(&mut e).run_console(
+        "editor.breakpoints(\"scripts/main.luau\", { 5, 6 })",
+        &mut MockRenderer::new(),
+    );
+    assert_eq!(app(&e).breakpoints()["scripts/main.luau"].len(), 2);
+}
+
 fn answer(e: &mut Editor, sessions: &Path, name: &str, args: Value) -> Value {
     let reply = tool(e, sessions, name, args);
     let text = reply["content"][0]["text"].as_str().unwrap_or_default();

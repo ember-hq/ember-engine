@@ -19,6 +19,31 @@ use std::rc::Rc;
 /// The game's stack: a deep script inside a physics step inside a frame.
 const STACK: usize = 8 << 20;
 
+/// Breakpoints asked for by an editor script: path and lines.
+pub(crate) type Asked = Vec<(String, Vec<u32>)>;
+
+thread_local! {
+    static ASKED: RefCell<Option<Asked>> = const { RefCell::new(None) };
+}
+
+/// Run `work`, and take the breakpoints its editor scripts set.
+pub(crate) fn asking<T>(work: impl FnOnce() -> T) -> (T, Asked) {
+    let before = ASKED.replace(Some(Vec::new()));
+    let done = work();
+    (done, ASKED.replace(before).unwrap_or_default())
+}
+
+/// `editor.breakpoints`, where someone listens.
+pub(crate) fn ask(path: &str, lines: &[u32]) -> Result<(), String> {
+    ASKED.with_borrow_mut(|asked| {
+        let asked = asked
+            .as_mut()
+            .ok_or("breakpoints are set in the editor window")?;
+        asked.push((path.into(), lines.to_vec()));
+        Ok(())
+    })
+}
+
 /// Where the game is stopped.
 #[derive(Clone, Debug)]
 pub struct Stop {

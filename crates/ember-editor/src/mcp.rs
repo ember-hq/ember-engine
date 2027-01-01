@@ -326,6 +326,75 @@ fn tools() -> Vec<Tool> {
             }),
         },
         Tool {
+            name: "set_breakpoints",
+            title: "Set breakpoints",
+            op: "set_breakpoints",
+            read_only: false,
+            description: "Stop the game where a script reaches a line. Gives the breakpoints \
+                of `path`, in place of those it had (an empty list removes them), and turns \
+                stop_on_error on or off. Then play_game or play_frames, and debug_state."
+                .into(),
+            schema: json!({
+                "type": "object",
+                "properties": {
+                    "path": { "type": "string", "description": "e.g. `scripts/player.luau`." },
+                    "breakpoints": {
+                        "type": "array",
+                        "description": "Line numbers from 1, or { line, condition }.",
+                        "items": { "oneOf": [
+                            { "type": "integer" },
+                            { "type": "object",
+                              "properties": { "line": { "type": "integer" }, "condition": { "type": "string" } },
+                              "required": ["line"] }
+                        ] }
+                    },
+                    "stop_on_error": { "type": "boolean" }
+                },
+                "additionalProperties": false
+            }),
+        },
+        Tool {
+            name: "debug_state",
+            title: "Where the game is stopped",
+            op: "debug_state",
+            read_only: true,
+            description: "Whether the game is stopped in a script, and if so why, the call \
+                stack with each frame's locals and upvalues, and what the script keeps on \
+                self. Also the breakpoints."
+                .into(),
+            schema: no_args(),
+        },
+        Tool {
+            name: "debug_step",
+            title: "Go on",
+            op: "debug_step",
+            read_only: false,
+            description: "Go on from a stop: continue, over (the next line), into (a \
+                function), out (to the caller), or stop (end the game). Returns debug_state."
+                .into(),
+            schema: json!({
+                "type": "object",
+                "properties": { "action": { "type": "string", "enum": ["continue", "over", "into", "out", "stop"] } },
+                "additionalProperties": false
+            }),
+        },
+        Tool {
+            name: "debug_eval",
+            title: "Ask the stopped script",
+            op: "debug_eval",
+            read_only: false,
+            description: "Run a Luau expression or statement as a stopped stack frame would \
+                see it (frame 0 is where it stopped). A table or self comes with its \
+                entries. Locals are copies: assigning one changes nothing."
+                .into(),
+            schema: json!({
+                "type": "object",
+                "properties": { "expression": { "type": "string" }, "frame": { "type": "integer" } },
+                "required": ["expression"],
+                "additionalProperties": false
+            }),
+        },
+        Tool {
             name: "save_replay",
             title: "Save the run",
             op: "save_replay",

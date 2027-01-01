@@ -52,6 +52,12 @@ pub trait SceneEditor {
     fn changes(&mut self) -> Option<Variant> {
         None
     }
+    /// The breakpoints of the script `path` (ADR-163), lines from 1, in
+    /// place of those it had; where there is no window to debug in, an
+    /// error.
+    fn breakpoints(&mut self, _path: &str, _lines: &[u32]) -> Result<(), String> {
+        Err("breakpoints are set in the editor window".into())
+    }
     /// What the type checker finds in the game's scripts, or in `path`
     /// (ADR-162), as a list.
     fn check(&mut self, _path: Option<&str>) -> Result<Variant, String> {
@@ -180,6 +186,11 @@ pub const ENTRIES: &[(&str, &str, &str)] = &[
         "check",
         "editor.check(path?) -> { problems }",
         "Type checks the game's saved scripts, or the one at `path`: `{ file, line, column, severity, message }` each.",
+    ),
+    (
+        "breakpoints",
+        "editor.breakpoints(path, lines)",
+        "Stop Play where the script at `path` reaches one of `lines` (from 1), in place of the breakpoints it had; `{}` removes them. Only in the editor window.",
     ),
     (
         "scene",
@@ -516,6 +527,13 @@ pub(crate) fn api<'scope, 'env, 'a: 'env, 'b: 'env>(
             let report = ed.borrow_mut().check(path.as_deref());
             let report = report.map_err(|m| located(lua, m))?;
             crate::bridge::to_lua(lua, &report)
+        })?,
+    )?;
+    t.set(
+        "breakpoints",
+        scope.create_function(move |lua, (path, lines): (String, Vec<u32>)| {
+            let r = ed.borrow_mut().breakpoints(&path, &lines);
+            r.map_err(|m| located(lua, m))
         })?,
     )?;
     t.set(

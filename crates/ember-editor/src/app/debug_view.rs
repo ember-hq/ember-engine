@@ -15,6 +15,7 @@ use ember_servers::{Canvas, RenderingServer};
 use ember_ui::prelude::*;
 use ember_ui::widgets::TextInput;
 use glam::Vec2;
+use serde_json::{Value, json};
 use std::cell::RefCell;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::sync::Arc;
@@ -176,6 +177,11 @@ fn reason(stop: &Stop) -> String {
 }
 
 impl EditorApp {
+    /// The stack frame the panel shows.
+    pub(super) fn debug_level(&self) -> usize {
+        self.debug.level
+    }
+
     /// A game plays in this window, stopped at a breakpoint or not.
     pub(super) fn game_here(&self) -> bool {
         self.play.is_some() || self.debug.paused()
@@ -596,4 +602,144 @@ impl EditorApp {
         let id = add(tree, parent, button);
         self.debug.actions.push((id, action));
     }
+}
+
+/// A variable as a tool reads it.
+fn var_json(var: &Var) -> Value {
+    json!({
+        "name": var.name,
+        "value": var.value,
+        "type": var.kind,
+        "has_children": var.has_children,
+    })
+}
+
+impl EditorApp {
+    /// The breakpoints and the stop, as `debug_state` gives them.
+    pub(super) fn debug_report(&mut self, rendering: &mut dyn RenderingServer) -> Value {
+        let breakpoints: serde_json::Map<String, Value> = self
+            .debug
+            .breakpoints
+            .iter()
+            .map(|(path, list)| {
+                let list: Vec<Value> = list
+                    .iter()
+                    .map(|b| json!({ "line": b.line, "condition": b.condition }))
+                    .collect();
+                (path.clone(), Value::Array(list))
+            })
+            .collect();
+        let mut report = json!({
+            "playing": self.game_here(),
+            "stopped": self.debug.paused(),
+            "stop_on_error": self.debug.stop_on_error,
+            "breakpoints": breakpoints,
+        });
+        let Some(stop) = self.debug_stop() else {
+            return report;
+        };
+        let stack: Vec<Value> = stop
+            .frames
+            .iter()
+            .map(|f| {
+                json!({
+                    "path": f.path,
+                    "line": f.line,
+                    "function": f.function,
+                    "locals": f.locals.iter().map(var_json).collect::<Vec<_>>(),
+                    "upvalues": f.upvalues.iter().map(var_json).collect::<Vec<_>>(),
+                })
+            })
+            .collect();
+        report["reason"] = json!(reason(&stop));
+        report["stack"] = Value::Array(stack);
+        // What the script keeps on `self`, which is what is mostly asked.
+        if let Ok(this) = self.debug_eval(0, "self", rendering) {
+            report["self"] = this.children.iter().map(var_json).collect();
+        }
+        report
+    }
+
+    /// `set_breakpoints`, `debug_state`, `debug_step`, `debug_eval`.
+    pub(super) fn bridge_debug(
+        &mut self,
+        op: &str,
+        args: &Value,
+        who: &str,
+        rendering: &mut dyn RenderingServer,
+    ) -> Result<Value, String> {
+        match op {
+            "set_breakpoints" => {
+                if let Some(path) = args["path"].as_str() {
+                    let root = self.files_root().ok_or("no game is open")?;
+                    if !path.ends_with(".luau") || !root.join(path).is_file() {
+                        return Err(format!("`{path}` is not a script of the game"));
+                    }
+                    let list = breakpoints_of(&args["breakpoints"])?;
+                    self.output.push(OutputLine::Info(format!(
+                        "Bridge · {who}: {} breakpoint(s) in {path}",
+                        list.len()
+                    )));
+                    self.set_breakpoints(path, list);
+                }
+                if let Some(on) = args["stop_on_error"].as_bool() {
+                    self.set_stop_on_error(on);
+                }
+                let mut report = self.debug_report(rendering);
+                if let Some(map) = report.as_object_mut() {
+                    map.retain(|k, _| matches!(k.as_str(), "breakpoints" | "stop_on_error"));
+                }
+                Ok(report)
+            }
+            "debug_state" => Ok(self.debug_report(rendering)),
+            "debug_step" => {
+                let resume = match args["action"].as_str().unwrap_or("continue") {
+                    "continue" => Resume::Continue,
+                    "over" => Resume::Over,
+                    "into" => Resume::Into,
+                    "out" => Resume::Out,
+                    "stop" => Resume::Stop,
+                    other => {
+                        return Err(format!(
+                            "`action` is continue, over, into, out or stop, not {other}"
+                        ));
+                    }
+                };
+                if !self.debug.paused() {
+                    return Err("the game is not stopped in a script".into());
+                }
+                self.debug_go(resume, rendering);
+                Ok(self.debug_report(rendering))
+            }
+            _ => {
+                let source = args["expression"]
+                    .as_str()
+                    .ok_or("`expression` is missing")?;
+                let level = args["frame"].as_u64().unwrap_or(0) as usize;
+                let answer = self.debug_eval(level, source, rendering)?;
+                Ok(json!({
+                    "value": answer.value.value,
+                    "type": answer.value.kind,
+                    "children": answer.children.iter().map(var_json).collect::<Vec<_>>(),
+                }))
+            }
+        }
+    }
+}
+
+/// `[4, { "line": 9, "condition": "hp < 0" }]`.
+fn breakpoints_of(list: &Value) -> Result<Vec<Breakpoint>, String> {
+    let wrong = || "`breakpoints` is a list of line numbers, or { line, condition }".to_string();
+    list.as_array()
+        .ok_or_else(wrong)?
+        .iter()
+        .map(|entry| {
+            let line = entry.as_u64().or_else(|| entry["line"].as_u64());
+            let line = line.filter(|&l| l > 0).ok_or_else(wrong)?;
+            Ok(Breakpoint {
+                line: u32::try_from(line).map_err(|_| wrong())?,
+                condition: entry["condition"].as_str().map(str::to_string),
+            })
+        })
+        .collect()
 }
