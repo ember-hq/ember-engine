@@ -12,7 +12,10 @@ frame: **4.2 ms**.
   and 4.4 ms (blizzard, 1280x720, Node with SIMD).
 - The scene with everything stirred does not fit at any size. It is a limit
   and not a yard: 40% of all pixels move each tick.
-- **No phone has been measured.** `web/dist/index.html` is the page for it.
+- On an iPhone (in the Claude app, one 70 second run, SIMD build) the normal
+  scenes fit at 640x360 and 780x360. 1024x512 is borderline: the blizzard
+  averages 4.08 ms. At 1280x720 the blizzard does not fit (5.25 ms).
+  Long play, when the phone heats up, is not measured.
 
 Pixels of the stirred scene that fit in 4.2 ms, from the 1024x512 runs:
 
@@ -22,7 +25,7 @@ Pixels of the stirred scene that fit in 4.2 ms, from the 1024x512 runs:
 | Node, SIMD wasm | 132,000 | 125,000 |
 | Node, plain wasm | 134,000 | 129,000 |
 | Browser pane, SIMD wasm, upload calls included | 133,000 | 124,000 |
-| Phone | not measured | not measured |
+| iPhone, upload calls included (scaled from 640x360) | 128,000 | not known: its clock steps 1 ms |
 
 These are pixels in a world where everything is awake. A yard is mostly asleep,
 so its size can be several times larger.
@@ -58,6 +61,22 @@ The browser column also has the texture upload calls: 0.10 to 0.47 ms mean when
 stirred, 0.12 ms or less in the other scenes. Those calls return before the
 graphics card is done. Sending and drawing the whole 1024x512 texture and
 waiting for one pixel back took 3.84 / 5.00 / 5.10 ms.
+
+### iPhone
+
+Means only: the phone's clock steps 1 ms, so its p95 and worst are coarse.
+Upload calls are included. Screen 375 x 812 at 3x, 2026-12-29.
+
+| scene | 640x360 | 780x360 | 1024x512 | 1280x720 |
+|---|---|---|---|---|
+| settled yard | 0.37 | 0.63 | 0.61 | 0.75 |
+| yard with a fire | 1.55 | 2.55 | 1.98 | 3.11 |
+| blizzard | 2.89 | 3.55 | 4.08 | 5.25 |
+| thaw | 1.71 | 2.15 | 2.01 | 2.56 |
+| everything stirred | 7.57 | 9.79 | 19.79 | 38.75 |
+
+Upload is about half of a blizzard tick (1.80 of 3.55 ms at 780x360). A whole
+1024x512 texture, waiting for the graphics card: 5.53 ms mean, 6 ms worst.
 
 ## The parts, native, 640x360
 
