@@ -118,7 +118,7 @@ pub fn report(dir: &Path, classes: &ClassDB, only: Option<&str>) -> Result<Vec<V
 
 /// The game's `.luau` files, sorted: not build output or exports, and
 /// not declaration files.
-fn scripts(dir: &Path) -> Vec<String> {
+pub(crate) fn scripts(dir: &Path) -> Vec<String> {
     let mut found = Vec::new();
     let mut folders: Vec<(PathBuf, String)> = vec![(dir.to_path_buf(), String::new())];
     while let Some((folder, prefix)) = folders.pop() {
