@@ -5,7 +5,8 @@ Stop a game at a line of its scripts and look.
 ## In the editor
 
 - Click a line's number in the Script view: a red dot is a breakpoint.
-- Play. When the game gets there it stops, the line is lit, and a panel says
+- Play. When the game gets there it stops, the script comes to the front with
+  the line lit, and a panel says
   why, with the call stack, the variables and your watches.
 - **F5** goes on, **F10** steps over, **F11** into, **⇧F11** out. **⇧F5** or
   Stop ends the game.
