@@ -54,11 +54,18 @@ const LEGEND_W: f32 = 160.0;
 /// The head's chip counting slow frames, found again by its name.
 const SLOW: &str = "SlowFrames";
 /// The page's narrowest: a narrower dock scrolls it sideways.
-pub const PAGE_MIN_W: f32 = 456.0;
+pub const PAGE_MIN_W: f32 = 400.0;
+/// Under this width the count of nodes gives its place to the times.
+const ALL_CHIPS_W: f32 = 480.0;
+/// Its place in [`CHIPS`].
+const NODES: usize = 3;
 /// The tables' columns: a part's name, a time, a count.
 const NAME_W: f32 = 52.0;
 const MS_W: f32 = 56.0;
 const CALLS_W: f32 = 44.0;
+/// A time beside the graph: fixed, so that a slow frame's longer number
+/// does not move the graph's bars.
+const PART_MS_W: f32 = 44.0;
 /// A part's row and its square of colour.
 const PART_H: f32 = 22.0;
 const SWATCH: f32 = 9.0;
@@ -584,6 +591,7 @@ impl ProfilerPanel {
             tree,
             left,
             HBox::new()
+                .collapsing_hidden()
                 .with_spacing(space::XS)
                 .with_min_size(Vec2::new(0.0, space::XL)),
         );
@@ -609,7 +617,7 @@ impl ProfilerPanel {
         let total = add(
             tree,
             row,
-            number(0.0)
+            number(PART_MS_W)
                 .with_color(p.text_strong)
                 .with_tooltip(CHIPS[0].1),
         );
@@ -648,7 +656,7 @@ impl ProfilerPanel {
                     .with_min_size(Vec2::new(24.0, PART_H))
                     .expanding(),
             ));
-            values.push(add(tree, row, number(0.0).with_color(p.text_strong)));
+            values.push(add(tree, row, number(PART_MS_W).with_color(p.text_strong)));
         }
         // The slowest scripts: path, time, calls.
         let scripts_box = add(tree, sheet, VBox::new().with_spacing(0.0).expanding());
@@ -748,6 +756,7 @@ impl ProfilerPanel {
         if input.mouse_left_pressed && self.hovered.is_some() {
             self.clicked = self.hovered;
         }
+        self.fit_chips(ctx.tree());
         self.sync_pause(ctx.tree(), !history.is_empty(), history.paused);
         self.fill_graph(ctx.tree(), history);
         if history.is_empty() {
@@ -808,6 +817,14 @@ impl ProfilerPanel {
         if let Some(sheet) = self.sheet {
             let icon = if paused { Icon::Play } else { Icon::Pause };
             head_icons(tree, sheet, &[(self.pause, icon)]);
+        }
+    }
+
+    fn fit_chips(&self, tree: &mut NodeTree) {
+        let wide = super::prop_row::rect_of(tree, self.page).is_none_or(|r| r.w >= ALL_CHIPS_W);
+        let line = self.chips.get(NODES).and_then(|&v| tree.parent(v));
+        if let Some(chip) = line.and_then(|l| tree.parent(l)) {
+            set_visible(tree, chip, wide);
         }
     }
 
