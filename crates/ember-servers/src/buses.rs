@@ -49,10 +49,18 @@ impl Graph {
 impl Mix {
     /// The buses this mix needs.
     pub fn graph(&self) -> Graph {
-        let groups = self.groups();
-        if self.ducking().is_empty() && groups.iter().all(|g| g.effects.is_empty()) {
-            return Graph::default();
+        let plain = self.ducking().is_empty() && self.groups().iter().all(|g| g.effects.is_empty());
+        if plain {
+            Graph::default()
+        } else {
+            self.full_graph()
         }
+    }
+
+    /// A bus for every group, whether or not the mix needs them: what
+    /// measuring each group takes.
+    pub fn full_graph(&self) -> Graph {
+        let groups = self.groups();
         let at = |name: &str| groups.iter().position(|g| g.name == name);
         Graph {
             buses: groups
@@ -192,6 +200,8 @@ pub struct Buses {
     ducked: Vec<f32>,
     /// Up to which frame of this block something sounds under each rule.
     until: Vec<usize>,
+    /// The loudest sample each bus put out since they were last taken.
+    peaks: Vec<f32>,
 }
 
 impl Buses {
@@ -219,6 +229,7 @@ impl Buses {
             order,
             ducked: vec![0.0; graph.ducks.len()],
             until: vec![0; graph.ducks.len()],
+            peaks: vec![0.0; graph.buses.len()],
             graph,
         }
     }
@@ -238,6 +249,13 @@ impl Buses {
             *self = Self::new(std::mem::take(&mut self.graph), rate);
             self.ducked = ducked;
         }
+    }
+
+    /// The loudest sample of each bus since this was last asked.
+    pub(crate) fn take_peaks(&mut self) -> Vec<f32> {
+        let peaks = self.peaks.clone();
+        self.peaks.fill(0.0);
+        peaks
     }
 
     /// Ready for a block of `frames`.
@@ -288,10 +306,14 @@ impl Buses {
                 Some(parent) => &mut self.states[parent].frames[..n],
                 None => &mut *out,
             };
+            let mut peak = self.peaks[b];
             for ((into, frame), left) in into.iter_mut().zip(&frames[..n]).zip(&left) {
-                into[0] += frame[0] * left;
-                into[1] += frame[1] * left;
+                let (l, r) = (frame[0] * left, frame[1] * left);
+                into[0] += l;
+                into[1] += r;
+                peak = peak.max(l.abs()).max(r.abs());
             }
+            self.peaks[b] = peak;
             self.states[b].frames = frames;
             self.states[b].left = left;
         }

@@ -55,6 +55,8 @@ or the editor stops it too. A new session gets a new token.
 | `undo`, `redo` | As Cmd+Z and Shift+Cmd+Z |
 | `animation_read` | The animations of one `.eanim` file |
 | `animation_change` | Makes or removes an animation; adds, moves and removes its keys. Written at once |
+| `sound_read` | The sound mix: groups, effects, ducking, clips |
+| `sound_change` | Changes `sound.emix`. Written at once |
 
 Nothing is saved unless the client calls `editor.save()` in Luau, or you
 save. Selecting is noted in Output but is not an undo step. While the game

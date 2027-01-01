@@ -195,6 +195,24 @@ impl EditorApp {
         Ok(json_of(&out))
     }
 
+    fn bridge_sound(&mut self, args: &Value, op: &str, who: &str) -> Reply {
+        let Some(root) = self.files_root() else {
+            return Err("no game is open".into());
+        };
+        let Value::Object(given) = args else {
+            return Err("the arguments are an object".into());
+        };
+        let args: crate::animations::Args = given
+            .iter()
+            .map(|(k, v)| (k.clone(), variant_of(v)))
+            .collect();
+        let out = crate::sounds::run(&root, op, &args)?;
+        if op != "read" {
+            self.status = format!("{who} changed the sound mix");
+        }
+        Ok(json_of(&out))
+    }
+
     /// One call, on the editor's thread. `None`: answered later (a
     /// picture, after the next draw).
     fn bridge_call(&mut self, call: &Call, ctx: &mut NodeContext) -> Option<Reply> {
@@ -226,6 +244,19 @@ impl EditorApp {
                     _ => Err("`op` is set, remove, set_key, remove_key, move_key, \
                          set_machine or remove_machine"
                         .into()),
+                }
+            }
+            "sound_read" => self.bridge_sound(args, "read", who),
+            "sound_change" => {
+                let op = args["op"].as_str().unwrap_or_default();
+                match op {
+                    "set_group" | "remove_group" | "set_ducking" | "remove_ducking"
+                    | "set_clip" | "remove_clip" => self.bridge_sound(args, op, who),
+                    _ => Err(
+                        "`op` is set_group, remove_group, set_ducking, remove_ducking, \
+                         set_clip or remove_clip"
+                            .into(),
+                    ),
                 }
             }
             "console" => self.bridge_console(args, who, ctx),

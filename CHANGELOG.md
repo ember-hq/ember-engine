@@ -9,6 +9,10 @@ the starter kit.
 
 ### Added
 
+- **The mix for scripts and AI, and a sound report.** `editor.sound_mix`,
+  `editor.set_group` and their like, the MCP tools `sound_read` and
+  `sound_change`, and `ember-editor play --sound out.wav`, which writes
+  what a player would hear and reports every sound.
 - **Echo, filters and ducking.** A group in `sound.emix` can have `Echo`,
   `LowPass` and `HighPass` effects, and `ducking` rules turn one group
   down while another sounds.

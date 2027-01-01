@@ -85,7 +85,7 @@ usage: ember-editor run <game folder> <script.luau>
        ember-editor check [<game folder>]
        ember-editor render <game folder> [<scene>] [-o shot.png] [--size WxH] [--frames N]
        ember-editor play <game folder> [<scene>] [--frames N] [--snap A,B,…]
-                         [--input file] [-o folder] [--size WxH] [--seed N]
+                         [--input file] [-o folder] [--size WxH] [--seed N] [--sound out.wav]
        ember-editor play <game folder> [<scene>] --window [--backend wgpu]
        ember-editor mcp
        ember-editor export [<game folder>] --desktop|--web [-o folder]
@@ -116,6 +116,9 @@ play options:
                    headless (the game runs, nothing is drawn, no GPU
                    needed, no pictures);
                    else the EMBER_BACKEND variable
+  --sound out.wav  play only: write what a player would hear, and report
+                   each sound (file, group, when, volume, side) and how
+                   loud each group is, second by second
   --window         play only: the game in a real window, for you to play,
                    until you close it, with its sound and your saves of
                    it. No pictures, no input file. With --backend wgpu

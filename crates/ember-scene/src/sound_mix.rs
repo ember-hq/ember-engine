@@ -20,7 +20,7 @@
 
 use ember_assets::AssetServer;
 use ember_servers::{Ducking, Mix, SoundEffect, SoundGroup};
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 
 /// The mix file, at the project's root.
@@ -29,29 +29,100 @@ pub const MIX_FILE: &str = "sound.emix";
 /// The format this build reads.
 const MIX_FORMAT: u32 = 1;
 
-#[derive(Deserialize)]
+/// `sound.emix` as it is written: what tools read, change and write.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
-struct File {
-    format: u32,
-    #[serde(default)]
-    groups: BTreeMap<String, Group>,
-    #[serde(default)]
-    clips: BTreeMap<String, String>,
-    #[serde(default)]
-    ducking: Vec<Rule>,
+pub struct MixFile {
+    pub format: u32,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub groups: BTreeMap<String, MixGroup>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub ducking: Vec<MixDucking>,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub clips: BTreeMap<String, String>,
 }
 
-#[derive(Deserialize)]
+/// One group of a [`MixFile`].
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
-struct Rule {
-    lower: String,
-    under: String,
+pub struct MixGroup {
+    #[serde(default = "full", skip_serializing_if = "is_full")]
+    pub volume: f32,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub parent: String,
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub near: f32,
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub reach: f32,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub effects: Vec<MixEffect>,
+}
+
+impl Default for MixGroup {
+    fn default() -> Self {
+        Self {
+            volume: 1.0,
+            parent: String::new(),
+            near: 0.0,
+            reach: 0.0,
+            effects: Vec::new(),
+        }
+    }
+}
+
+/// One ducking rule of a [`MixFile`].
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct MixDucking {
+    pub lower: String,
+    pub under: String,
     #[serde(default = "ducked")]
-    to: f32,
+    pub to: f32,
     #[serde(default = "attack")]
-    attack: f32,
+    pub attack: f32,
     #[serde(default = "release")]
-    release: f32,
+    pub release: f32,
+}
+
+impl MixDucking {
+    pub fn new(lower: impl Into<String>, under: impl Into<String>) -> Self {
+        Self {
+            lower: lower.into(),
+            under: under.into(),
+            to: ducked(),
+            attack: attack(),
+            release: release(),
+        }
+    }
+}
+
+/// One effect of a group of a [`MixFile`].
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub enum MixEffect {
+    Echo {
+        seconds: f32,
+        feedback: f32,
+        mix: f32,
+    },
+    LowPass {
+        hertz: f32,
+    },
+    HighPass {
+        hertz: f32,
+    },
+}
+
+fn full() -> f32 {
+    1.0
+}
+
+fn is_full(v: &f32) -> bool {
+    *v == 1.0
+}
+
+fn is_zero(v: &f32) -> bool {
+    *v == 0.0
 }
 
 fn ducked() -> f32 {
@@ -66,92 +137,90 @@ fn release() -> f32 {
     0.5
 }
 
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
-enum Effect {
-    Echo {
-        seconds: f32,
-        feedback: f32,
-        mix: f32,
-    },
-    LowPass {
-        hertz: f32,
-    },
-    HighPass {
-        hertz: f32,
-    },
+impl Default for MixFile {
+    /// A file that changes nothing.
+    fn default() -> Self {
+        Self {
+            format: MIX_FORMAT,
+            groups: BTreeMap::new(),
+            ducking: Vec::new(),
+            clips: BTreeMap::new(),
+        }
+    }
 }
 
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
-struct Group {
-    #[serde(default = "full")]
-    volume: f32,
-    #[serde(default)]
-    parent: String,
-    #[serde(default)]
-    near: f32,
-    #[serde(default)]
-    reach: f32,
-    #[serde(default)]
-    effects: Vec<Effect>,
-}
+impl MixFile {
+    /// The file `text` writes out, its values not yet checked
+    /// ([`to_mix`](Self::to_mix) does that).
+    pub fn from_ron(text: &str) -> Result<Self, String> {
+        let file: Self = ron::from_str(text).map_err(|e| e.to_string())?;
+        if file.format != MIX_FORMAT {
+            return Err(format!(
+                "format {} is not the one this engine reads ({MIX_FORMAT})",
+                file.format
+            ));
+        }
+        Ok(file)
+    }
 
-fn full() -> f32 {
-    1.0
+    pub fn to_ron(&self) -> Result<String, String> {
+        ron::ser::to_string_pretty(self, ron::ser::PrettyConfig::default())
+            .map_err(|e| e.to_string())
+    }
+
+    /// The mix the file describes, or what is wrong with it.
+    pub fn to_mix(&self) -> Result<Mix, String> {
+        let mut groups = Vec::new();
+        for (name, group) in &self.groups {
+            if !(0.0..=1.0).contains(&group.volume) {
+                return Err(format!("group `{name}`: `volume` is 0 to 1"));
+            }
+            if !(group.near >= 0.0 && group.reach >= 0.0 && group.reach.is_finite())
+                || (group.reach > 0.0 && group.near >= group.reach)
+            {
+                return Err(format!(
+                    "group `{name}`: `near` and `reach` are pixels, `near` under `reach`"
+                ));
+            }
+            let mut made = SoundGroup::new(name.clone())
+                .volume(group.volume)
+                .heard(group.near, group.reach);
+            for &effect in &group.effects {
+                made = made.effect(match effect {
+                    MixEffect::Echo {
+                        seconds,
+                        feedback,
+                        mix,
+                    } => SoundEffect::Echo {
+                        seconds,
+                        feedback,
+                        mix,
+                    },
+                    MixEffect::LowPass { hertz } => SoundEffect::LowPass { hertz },
+                    MixEffect::HighPass { hertz } => SoundEffect::HighPass { hertz },
+                });
+            }
+            groups.push(if group.parent.is_empty() {
+                made
+            } else {
+                made.parent(group.parent.clone())
+            });
+        }
+        let ducking = self
+            .ducking
+            .iter()
+            .map(|r| {
+                Ducking::new(r.lower.clone(), r.under.clone(), r.to).times(r.attack, r.release)
+            })
+            .collect();
+        let clips = self.clips.clone().into_iter().collect();
+        Mix::new(groups, clips)?.ducked(ducking)
+    }
 }
 
 /// The mix `text` describes, or what is wrong with it.
 pub fn read_mix(text: &str) -> Result<Mix, String> {
-    let file: File = ron::from_str(text).map_err(|e| e.to_string())?;
-    if file.format != MIX_FORMAT {
-        return Err(format!(
-            "format {} is not the one this engine reads ({MIX_FORMAT})",
-            file.format
-        ));
-    }
-    let mut groups = Vec::new();
-    for (name, group) in file.groups {
-        if !(0.0..=1.0).contains(&group.volume) {
-            return Err(format!("group `{name}`: `volume` is 0 to 1"));
-        }
-        if !(group.near >= 0.0 && group.reach >= 0.0 && group.reach.is_finite())
-            || (group.reach > 0.0 && group.near >= group.reach)
-        {
-            return Err(format!(
-                "group `{name}`: `near` and `reach` are pixels, `near` under `reach`"
-            ));
-        }
-        let mut made = SoundGroup::new(name)
-            .volume(group.volume)
-            .heard(group.near, group.reach);
-        for effect in group.effects {
-            made = made.effect(match effect {
-                Effect::Echo {
-                    seconds,
-                    feedback,
-                    mix,
-                } => SoundEffect::Echo {
-                    seconds,
-                    feedback,
-                    mix,
-                },
-                Effect::LowPass { hertz } => SoundEffect::LowPass { hertz },
-                Effect::HighPass { hertz } => SoundEffect::HighPass { hertz },
-            });
-        }
-        groups.push(if group.parent.is_empty() {
-            made
-        } else {
-            made.parent(group.parent)
-        });
-    }
-    let ducking = file
-        .ducking
-        .into_iter()
-        .map(|r| Ducking::new(r.lower, r.under, r.to).times(r.attack, r.release))
-        .collect();
-    Mix::new(groups, file.clips.into_iter().collect())?.ducked(ducking)
+    MixFile::from_ron(text)?.to_mix()
 }
 
 /// The project's mix: the file's, or the plain one when there is none.

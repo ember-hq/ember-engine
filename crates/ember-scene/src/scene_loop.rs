@@ -702,6 +702,10 @@ impl<R: RenderingServer, A: AudioServer> SceneLoop<R, A> {
         &self.audio
     }
 
+    pub fn audio_mut(&mut self) -> &mut A {
+        &mut self.audio
+    }
+
     /// Make the next `process` return `false`.
     pub fn request_quit(&mut self) {
         self.quit = true;

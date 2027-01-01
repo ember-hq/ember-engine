@@ -70,6 +70,7 @@ fn play_reads_its_options() {
             size: Some((640, 360)),
             seed: 7,
             window: false,
+            sound: None,
             backend: Which::Wgpu,
         }
     );

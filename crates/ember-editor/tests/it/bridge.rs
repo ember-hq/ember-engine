@@ -276,7 +276,9 @@ fn the_tools_are_described_and_none_reaches_a_shell_or_a_file() {
             "undo",
             "redo",
             "animation_read",
-            "animation_change"
+            "animation_change",
+            "sound_read",
+            "sound_change"
         ]
     );
     for t in &tools {

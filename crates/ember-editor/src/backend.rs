@@ -24,6 +24,18 @@ pub type WindowRenderer = <WindowHost as ember_servers::Host>::Renderer;
 /// sound device (ADR-142), silent where there is none.
 pub type WindowAudio = ember_audio_cpal::CpalAudio;
 
+/// The engine's mixer, wherever it plays to (ADR-157).
+pub type Mixed = ember_audio_cpal::CpalAudio;
+/// What takes the frames of a mixer that plays to a buffer.
+pub type MixedTap = ember_audio_cpal::Tap;
+
+/// The mixer into a buffer of `rate` frames a second, measuring how loud
+/// each group is: what `play --sound` hears with.
+pub fn buffer_audio(rate: u32) -> (Mixed, MixedTap) {
+    let (audio, tap) = Mixed::to_buffer(rate);
+    (audio.metered(), tap)
+}
+
 /// Open a window and run what `make` builds in it, until it ends.
 /// `make` is called once the window can be drawn in. With no window to
 /// open, the reason is printed and the program ends with exit code 1.

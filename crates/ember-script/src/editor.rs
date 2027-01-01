@@ -122,6 +122,15 @@ pub trait SceneEditor {
     ) -> Result<Variant, String> {
         Err("animation files are not open to this script".into())
     }
+    /// An operation on the sound mix, `sound.emix`, for `editor.sound_mix`
+    /// and the functions that change it.
+    fn sound(
+        &mut self,
+        _op: &str,
+        _args: &std::collections::BTreeMap<String, Variant>,
+    ) -> Result<Variant, String> {
+        Err("the sound mix is not open to this script".into())
+    }
     fn undo(&mut self) -> Result<bool, String>;
     fn redo(&mut self) -> Result<bool, String>;
     /// The calls until [`Self::end_step`] are one undo step.
@@ -296,6 +305,41 @@ pub const ENTRIES: &[(&str, &str, &str)] = &[
         "remove_machine",
         "editor.remove_machine(file, name)",
         "Takes a state machine out of its file.",
+    ),
+    (
+        "sound_mix",
+        "editor.sound_mix() -> table",
+        "The sound mix (`sound.emix`): `groups` by name (`volume`, `parent`, `near`, `reach`, `effects`), `ducking` and `clips`.",
+    ),
+    (
+        "set_group",
+        "editor.set_group(name, { volume?, parent?, near?, reach?, effects? }?)",
+        "Makes a volume group, or changes what is given. `parent = \"\"` is the master. `effects` is the whole list: `{ type = \"Echo\", seconds, feedback, mix }`, `{ type = \"LowPass\", hertz }`, `{ type = \"HighPass\", hertz }`. Written at once, like every change to the mix.",
+    ),
+    (
+        "remove_group",
+        "editor.remove_group(name)",
+        "Takes a group out of the file; `music`, `effects` and `voice` go back to their plain selves.",
+    ),
+    (
+        "set_ducking",
+        "editor.set_ducking(lower, under, { to?, attack?, release? }?)",
+        "Turns `lower` down while anything sounds in `under`, or changes how.",
+    ),
+    (
+        "remove_ducking",
+        "editor.remove_ducking(lower, under)",
+        "Takes a ducking rule away.",
+    ),
+    (
+        "set_clip",
+        "editor.set_clip(path, group)",
+        "A sound file, or a folder ending in `/`, and the group it plays in.",
+    ),
+    (
+        "remove_clip",
+        "editor.remove_clip(path)",
+        "Takes a file or folder out of the list.",
     ),
     (
         "set_key",
@@ -515,6 +559,27 @@ pub(crate) fn api<'scope, 'env, 'a: 'env, 'b: 'env>(
                     .try_borrow_mut()
                     .map_err(|_| located(lua, "an editor call inside another".into()))?;
                 let out = e.animation(op, &args).map_err(|m| located(lua, m))?;
+                crate::bridge::to_lua(lua, &out)
+            })?,
+        )?;
+    }
+    for (name, op, leading) in [
+        ("sound_mix", "read", &[][..]),
+        ("set_group", "set_group", &["name"]),
+        ("remove_group", "remove_group", &["name"]),
+        ("set_ducking", "set_ducking", &["lower", "under"]),
+        ("remove_ducking", "remove_ducking", &["lower", "under"]),
+        ("set_clip", "set_clip", &["path", "group"]),
+        ("remove_clip", "remove_clip", &["path"]),
+    ] {
+        t.set(
+            name,
+            scope.create_function(move |lua, values: mlua::MultiValue| {
+                let args = named_args(lua, leading, values)?;
+                let mut e = ed
+                    .try_borrow_mut()
+                    .map_err(|_| located(lua, "an editor call inside another".into()))?;
+                let out = e.sound(op, &args).map_err(|m| located(lua, m))?;
                 crate::bridge::to_lua(lua, &out)
             })?,
         )?;
@@ -828,6 +893,15 @@ fn animation_args(
         "move_key" => &["file", "name", "from", "to"],
         _ => &["file", "name", "at"],
     };
+    named_args(lua, leading, values)
+}
+
+/// The first values by the names in `leading`, then a table's entries.
+fn named_args(
+    lua: &Lua,
+    leading: &[&str],
+    values: mlua::MultiValue,
+) -> mlua::Result<std::collections::BTreeMap<String, Variant>> {
     let mut args = std::collections::BTreeMap::new();
     let mut values = values.into_iter();
     for key in leading {

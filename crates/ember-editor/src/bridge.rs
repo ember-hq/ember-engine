@@ -75,6 +75,8 @@ pub const OPS: &[&str] = &[
     "redo",
     "animation_read",
     "animation_change",
+    "sound_read",
+    "sound_change",
 ];
 
 /// A running bridge's session file: what `ember-editor mcp` reads to

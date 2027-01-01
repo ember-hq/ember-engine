@@ -506,6 +506,13 @@ Only in an **editor script**, run by `ember-editor run <project> <script.luau>`,
 | `editor.machines(file) -> table` | The state machines of a `.eanim` file, by name: `{ start, states, transitions }`. |
 | `editor.set_machine(file, name, { start, states, transitions? })` | Makes or replaces a state machine. `states` maps a name to an animation, or to `{ animation, speed? }`. A transition is `{ from, to, blend?, at_end?, when? }`; `from` may be `"*"`, and `when` lists `{ param }` (a trigger) or `{ param, "is"|"not"|"above"|"below", value }`. |
 | `editor.remove_machine(file, name)` | Takes a state machine out of its file. |
+| `editor.sound_mix() -> table` | The sound mix (`sound.emix`): `groups` by name (`volume`, `parent`, `near`, `reach`, `effects`), `ducking` and `clips`. |
+| `editor.set_group(name, { volume?, parent?, near?, reach?, effects? }?)` | Makes a volume group, or changes what is given. `parent = ""` is the master. `effects` is the whole list: `{ type = "Echo", seconds, feedback, mix }`, `{ type = "LowPass", hertz }`, `{ type = "HighPass", hertz }`. Written at once, like every change to the mix. |
+| `editor.remove_group(name)` | Takes a group out of the file; `music`, `effects` and `voice` go back to their plain selves. |
+| `editor.set_ducking(lower, under, { to?, attack?, release? }?)` | Turns `lower` down while anything sounds in `under`, or changes how. |
+| `editor.remove_ducking(lower, under)` | Takes a ducking rule away. |
+| `editor.set_clip(path, group)` | A sound file, or a folder ending in `/`, and the group it plays in. |
+| `editor.remove_clip(path)` | Takes a file or folder out of the list. |
 | `editor.set_key(file, name, at, key)` | A key at `at` seconds, in place of one there. `{ node, property, value, ease? }` moves a property, `{ node?, method, args? }` calls a script method, `{ clip, volume?, pitch? }` plays a sound. |
 | `editor.remove_key(file, name, at, track?)` | Takes a key away. `track` is `{ node, property }`, `{ node }` for calls, or nothing for sounds. |
 | `editor.move_key(file, name, from, to, track?)` | Moves the key at `from` seconds to `to`, on the same track. |
