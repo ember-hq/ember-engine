@@ -121,8 +121,14 @@ pub fn change(file: &mut AnimationFile, op: &str, name: &str, args: &Args) -> Re
         return Ok(());
     }
     if op == "set_machine" {
-        let machine = machine(args)?;
+        let mut machine = machine(args)?;
         machine.check(file)?;
+        // Where a person put the states in the editor stays.
+        if let Some(old) = file.machines.get(name) {
+            for (state, s) in &mut machine.states {
+                s.at = old.states.get(state).and_then(|o| o.at);
+            }
+        }
         file.machines.insert(name.into(), machine);
         return Ok(());
     }
@@ -236,12 +242,14 @@ fn machine(args: &Args) -> Result<Machine, String> {
             Variant::String(animation) => MachineState {
                 animation: animation.clone(),
                 speed: 1.0,
+                at: None,
             },
             v => {
                 let f = fields(v, "a state")?;
                 MachineState {
                     animation: string(&f, "animation")?.ok_or("a state needs `animation`")?,
                     speed: number(&f, "speed")?.unwrap_or(1.0),
+                    at: None,
                 }
             }
         };

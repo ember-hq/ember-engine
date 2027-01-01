@@ -18,6 +18,7 @@ mod app_help;
 mod app_inspector;
 mod app_inspector_rows;
 mod app_live;
+mod app_machine;
 mod app_menu;
 mod app_pick;
 mod app_play_scripts;

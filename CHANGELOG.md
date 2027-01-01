@@ -9,6 +9,9 @@ the starter kit.
 
 ### Added
 
+- **State machines drawn in the editor**: **States** in the Timeline tab
+  shows states as boxes and transitions as arrows, built and changed with
+  the mouse, with the running game's state lit.
 - **A dissolve between two looks** (`Dissolve2D`, ADR-158). Its first child
   turns into its second as `progress` goes from 0 to 1, keyed on the
   timeline or tweened. The `dissolve` shader gains a wipe and a circle

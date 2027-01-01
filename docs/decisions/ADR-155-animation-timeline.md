@@ -85,8 +85,10 @@ condition. It is data, so the editor can draw it and a tool can write it.
 - A trigger is kept until a transition takes it. Entering a state restarts
   its animation.
 - A machine runs on a layer; `play` on that layer ends it.
-- The editor does not draw machines yet: scripts, the editor API and the
-  MCP tools write them, and the timeline edits their animations.
+- Scripts, the editor API and the MCP tools write machines, and the
+  Timeline tab draws them (**States**). Where a person put a state is kept
+  in the file (`at`), so it travels with the machine; `set_machine` keeps
+  the places of the states it names again.
 
 ### The editor and tools
 
