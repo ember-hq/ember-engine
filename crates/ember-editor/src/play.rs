@@ -113,6 +113,8 @@ pub struct PlaySession {
     base_actions: Option<ActionMap>,
     actions: Option<ActionResolver>,
     accumulator: f32,
+    /// Fixed steps run since Play.
+    stepped: u64,
     /// Where a scene change's tile sets are read from (the scene's folder).
     scene_dir: Option<PathBuf>,
     /// A fresh `AssetServer` on the document's scene folder, so
@@ -285,6 +287,7 @@ impl PlaySession {
             base_actions: action_map.cloned(),
             actions: action_map.cloned().map(ActionResolver::new),
             accumulator: 0.0,
+            stepped: 0,
             scene_dir: doc.scene_dir(),
             assets,
             resources,
@@ -386,6 +389,16 @@ impl PlaySession {
         self.tree.touch_controls_mut().set_mouse_touch(on);
     }
 
+    /// Fixed steps run since Play.
+    pub(crate) fn steps(&self) -> u64 {
+        self.stepped
+    }
+
+    /// The running scene's action map.
+    pub(crate) fn action_map(&self) -> Option<&ActionMap> {
+        self.actions.as_ref().map(ActionResolver::map)
+    }
+
     /// The input the next frame sees, in canvas units. With an action
     /// map, its actions are resolved here (edges across frames), after
     /// the touch controls took their fingers.
@@ -423,6 +436,7 @@ impl PlaySession {
                 self.tree.physics_process(&mut servers, FIXED_DT);
                 self.backends.steps.stepped();
                 self.accumulator -= FIXED_DT;
+                self.stepped += 1;
             }
             let mut servers = self
                 .backends

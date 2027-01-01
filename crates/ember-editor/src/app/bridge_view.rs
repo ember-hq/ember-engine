@@ -265,6 +265,36 @@ impl EditorApp {
                 }
             }
             "console" => self.bridge_console(args, who, ctx),
+            "pause" => self.bridge_pause(args, who),
+            "frames" => return self.bridge_frames(call),
+            "test" => {
+                let Some((game, _)) = self.project.clone() else {
+                    return Some(Err("no game is open: test_game runs a game's tests".into()));
+                };
+                let exe = match std::env::current_exe() {
+                    Ok(exe) => exe,
+                    Err(e) => return Some(Err(format!("the editor cannot find itself: {e}"))),
+                };
+                let filter = args["filter"].as_str().map(str::to_string);
+                let frames = args["frames"].as_u64();
+                let unsaved = self.doc.is_dirty();
+                self.output
+                    .push(OutputLine::Info(format!("Bridge · {who}: Run tests")));
+                let reply = call.reply.clone();
+                std::thread::spawn(move || {
+                    let result =
+                        super::play_control::run_tests(&exe, &game, filter.as_deref(), frames);
+                    let _ = reply.send(result.map(|mut report| {
+                        if unsaved {
+                            report["unsaved"] = json!(
+                                "the open scene has unsaved changes: the files on disk were tested"
+                            );
+                        }
+                        report
+                    }));
+                });
+                return None;
+            }
             "picture" => {
                 let max_side = args["max_side"].as_u64().unwrap_or(1024).clamp(64, 4096) as u32;
                 let ask = PictureAsk {
@@ -313,6 +343,9 @@ impl EditorApp {
                 let current = args["scene"].as_str() == Some("current");
                 self.play_scene(ctx.render(), current);
                 if self.play.is_some() {
+                    // Held from the first step, so a client's frames start
+                    // at the same place every time.
+                    self.paused = args["held"].as_bool() == Some(true);
                     let what = self
                         .playing_scene
                         .clone()
@@ -457,7 +490,7 @@ impl EditorApp {
             .collect()
     }
 
-    fn bridge_status(&self) -> Value {
+    pub(super) fn bridge_status(&self) -> Value {
         json!({
             "game": self.project.as_ref().map(|(_, n)| n.clone()),
             "scene": self.scene_name(),

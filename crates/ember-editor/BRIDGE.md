@@ -49,7 +49,10 @@ or the editor stops it too. A new session gets a new token.
 | `run_luau` | Luau with the `editor` table on the open scene: **one undo step per call** |
 | `viewport_picture` | A PNG of the viewport: the edit view, or the game while it plays |
 | `read_output` | The last lines of Output |
-| `play_game`, `stop_game` | Play (the main scene, or the open one) and Stop |
+| `play_game`, `stop_game` | Play (the main scene, or the open one; `held` to start held) and Stop |
+| `pause_game` | Holds the game, or lets it go on |
+| `play_frames` | Plays exactly N steps of 1/60 s with the input sent, then holds |
+| `test_game` | Runs the game's tests (`docs/guides/testing-games.md`) |
 | `game_console` | A line of Luau in the running game, as the Console tab |
 | `measure_game` | Times the game with no window, in its own process: frame times, where the CPU's time goes, allocations, draw calls (`docs/guides/performance.md`) |
 | `undo`, `redo` | As Cmd+Z and Shift+Cmd+Z |
@@ -61,6 +64,23 @@ or the editor stops it too. A new session gets a new token.
 Nothing is saved unless the client calls `editor.save()` in Luau, or you
 save. Selecting is noted in Output but is not an undo step. While the game
 plays, editing tools are refused, as the editor's panels are.
+
+## Letting an AI play
+
+A client checks its own work like this: `play_game` with `held`, then
+`play_frames` with input, then `game_console` to read where things are:
+
+```json
+{ "frames": 40, "input": "1 hold right 30\n5 tap jump" }
+```
+
+The input is the lines of an `.input` file, frames counted from 1 at each
+call; what is pressed stays down until released. From the same start, the
+same input does the same thing on the same machine, unless the game draws
+random numbers.
+
+While frames play, your keys do not reach the game. **F7** takes it back,
+held; **F5** stops. The client is told which happened.
 
 ## Safety
 
@@ -76,7 +96,7 @@ plays, editing tools are refused, as the editor's panels are.
   scene or project file names: only the Luau the client sends, in the same
   sandbox as the editor's console (no `os`, `io`, `require`, network).
   Play runs the game's own scripts, as the Play button does, and so does
-  `measure_game`, in a process of its own: the editor's own program, with
+  `test_game` and `measure_game`, each in a process of its own: the editor's own program, with
   no window, playing the game folder as saved (an input script it is given
   must be a file of that folder).
 - **Seen and undone.** While a client is connected the chip says so. Every

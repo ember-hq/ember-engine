@@ -1,6 +1,6 @@
 # ADR-159: An AI plays the game
 
-Status: proposed 2027-01-01. Round 1 of 0.6.4 ("AI and developer
+Status: accepted 2027-01-01. Round 1 of 0.6.4 ("AI and developer
 together").
 
 ## Context
@@ -27,8 +27,8 @@ draws no random numbers.
 ### One way to write input
 
 Everything below uses the lines of an `.input` file, which `play` and
-`measure_game` already read: `0 hold right 60`, `10 tap jump`,
-`20 click 120 80`. Frames count from the moment the input is sent.
+`measure_game` already read: `1 hold right 60`, `10 tap jump`,
+`20 click 120 80`. Frames count from 1 at the moment the input is sent.
 
 ### For the AI: three MCP tools
 
@@ -45,11 +45,12 @@ Everything below uses the lines of an `.input` file, which `play` and
 
 ### For the developer: see and do the same
 
-- Toolbar and Game menu: **Step 10 Frames** (Shift+F8) beside Step.
+- Run menu: **Step Ten Frames** (Shift+F8). Shift on the Step button or F8
+  does the same.
 - While held, the status line shows the frame number.
 - While an AI plays, the status line says who and how far
   (`claude is playing: 12/60`), and Output lists what it sent.
-- Game menu: **Run Tests**, with one line per test in Output. A failed
+- Run menu: **Run Tests**, with one line per test in Output. A failed
   one opens its file at the line.
 
 ### For scripts: hands in test scenes
@@ -82,4 +83,4 @@ gains a field or a variant.
   platformer template, and checks where the player ended up.
 - The same input twice gives the same positions.
 - A test scene presses a button and passes.
-- `docs/guides/testing-games.md` and the agents guide describe it.
+- `docs/guides/testing-games.md` and the bridge guide describe it.

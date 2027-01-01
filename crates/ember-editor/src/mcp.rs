@@ -258,12 +258,14 @@ fn tools() -> Vec<Tool> {
                 `current` plays the open scene as edited, unsaved changes included, as F6. \
                 The game runs its own scripts, sandboxed as in the player. While it plays, \
                 editing tools are refused; use game_console, viewport_picture and read_output, \
-                then stop_game. Output is cleared when it starts. Returns the status; fails with \
+                then stop_game. held true starts it held, for play_frames. Output is cleared when \
+                it starts. Returns the status; fails with \
                 the reason if the game cannot start."
                 .into(),
             schema: json!({
                 "type": "object",
-                "properties": { "scene": { "type": "string", "enum": ["main", "current"], "description": "Default main." } },
+                "properties": { "held": { "type": "boolean", "description": "Start held at step 0." },
+                    "scene": { "type": "string", "enum": ["main", "current"], "description": "Default main." } },
                 "additionalProperties": false
             }),
         },
@@ -276,6 +278,67 @@ fn tools() -> Vec<Tool> {
                 (what the game changed while running is dropped). Returns the status."
                 .into(),
             schema: no_args(),
+        },
+        Tool {
+            name: "pause_game",
+            title: "Hold the game",
+            op: "pause",
+            read_only: false,
+            description: "Hold the running game (paused true, the default) or let it go on \
+                (false), as F7 does. A held game moves only by play_frames. Returns the status."
+                .into(),
+            schema: json!({
+                "type": "object",
+                "properties": { "paused": { "type": "boolean" } },
+                "additionalProperties": false
+            }),
+        },
+        Tool {
+            name: "play_frames",
+            title: "Play some frames",
+            op: "frames",
+            read_only: false,
+            description: "Play the running game for exactly `frames` steps of 1/60 s with the \
+                input you give, then hold it. Call play_game with held true first, and the same \
+                input from there does the same thing each time (unless the game draws random \
+                numbers). `input` is the lines of an .input file, frames counted from 1 at this call: \
+                `1 hold right 60`, `10 tap jump`, `20 press Space`, `40 release Space`, \
+                `5 click 120 80` (the game's pixels). A name is an action of the game or a key. \
+                What is pressed stays down across calls until released. The user's keys do not \
+                reach the game meanwhile; they can interrupt with F7. Played at game speed so \
+                they can watch; fast true plays as quickly as the editor draws. Returns ran, \
+                step (steps since Play), held, interrupted (why, or null), printed, errors. Use \
+                game_console to read positions and state."
+                .into(),
+            schema: json!({
+                "type": "object",
+                "properties": {
+                    "frames": { "type": "integer", "minimum": 1, "maximum": 600 },
+                    "input": { "type": "string", "description": "Lines `<frame> <verb> <name> …`, newline separated." },
+                    "fast": { "type": "boolean" }
+                },
+                "required": ["frames"],
+                "additionalProperties": false
+            }),
+        },
+        Tool {
+            name: "test_game",
+            title: "Run the game's tests",
+            op: "test",
+            read_only: true,
+            description: "Run the game's tests (*.test.luau and *.test.escene, as `ember-editor \
+                test` does) on the saved files, in a process of its own. A test scene presses \
+                input with test.press, release, tap, hold, click. Returns passed, failed and \
+                tests (path, name, ok, error, output)."
+                .into(),
+            schema: json!({
+                "type": "object",
+                "properties": {
+                    "filter": { "type": "string", "description": "Only tests whose `path › name` has this." },
+                    "frames": { "type": "integer", "minimum": 1, "description": "Frames a test scene may play. Default 600." }
+                },
+                "additionalProperties": false
+            }),
         },
         Tool {
             name: "game_console",

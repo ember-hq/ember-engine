@@ -9,6 +9,12 @@ the starter kit.
 
 ### Added
 
+- **An AI can play the game** (ADR-159): the MCP tools `pause_game`,
+  `play_frames` (exact steps with input) and `test_game`, and `held` on
+  `play_game`.
+- **Test scenes press buttons**: `test.press`, `release`, `tap`, `hold`
+  and `click`.
+- **Run > Run Tests** and **Step Ten Frames** (Shift+F8).
 - **Rename and reorder in the Timeline tab**: rename a state, put a
   transition earlier or later, and rename or delete an animation (**Edit**).
   Scripts have `editor.rename_animation`.
@@ -21,6 +27,9 @@ the starter kit.
 
 - An animation's keys on a whole-number or true/false shader setting did
   nothing, with no warning.
+- Stepping a held game (F8) ran however long the screen's last frame
+  took, so on a fast screen it could run no physics at all. A step is now
+  exactly 1/60 s.
 - An animation that a state machine plays can no longer be removed, which
   left the machine broken.
 

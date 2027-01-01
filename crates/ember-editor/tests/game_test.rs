@@ -361,3 +361,75 @@ fn test_fail_ends_a_scene_with_its_message() {
     );
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+/// A test scene plays the game: it presses, and checks what came of it
+/// (ADR-159). Run Tests and `test_game` read the same report.
+#[test]
+fn a_test_scene_presses_the_games_buttons() {
+    let dir = game();
+    write(
+        &dir,
+        "game.eproject",
+        r#"(format: 1, name: "Tested", slug: "tested", window: (width: 160, height: 90), main_scene: "scenes/main.escene", actions: Some("actions.ron"))"#,
+    );
+    write(
+        &dir,
+        "actions.ron",
+        r#"(actions: [(name: "jump", keys: [Space]), (name: "right", keys: [Right])])"#,
+    );
+    write(
+        &dir,
+        "scenes/hands.test.escene",
+        r#"(format: 1, uid: "uid://tested_hands", nodes: [(name: "Main", class: "Node2D", script: "scripts/hands.luau")])"#,
+    );
+    write(
+        &dir,
+        "scripts/hands.luau",
+        r#"local n, held, taps = 0, 0, 0
+function ready(self)
+  test.hold("right", 3)
+end
+function physics_process(self, dt)
+  n += 1
+  if input.down("right") then held += 1 end
+  if input.pressed("jump") then taps += 1 end
+  if n == 5 then test.tap("jump") end
+  if n == 10 then
+    check.equal(held, 3)
+    check.equal(taps, 1)
+    test.pass()
+  end
+end
+"#,
+    );
+    write(
+        &dir,
+        "scenes/typo.test.escene",
+        r#"(format: 1, uid: "uid://tested_typo", nodes: [(name: "Main", class: "Node2D", script: "scripts/typo.luau")])"#,
+    );
+    write(
+        &dir,
+        "scripts/typo.luau",
+        "function ready(self)\n  test.tap(\"jmup\")\nend\n",
+    );
+    let exe = Path::new(env!("CARGO_BIN_EXE_ember-editor"));
+    let run = |filter: &str| {
+        let out = std::process::Command::new(exe)
+            .args(["test", dir.to_str().unwrap(), "--json", "--filter", filter])
+            .env("EMBER_BACKEND", "headless")
+            .output()
+            .unwrap();
+        String::from_utf8_lossy(&out.stdout).into_owned()
+    };
+    let report = run("hands");
+    assert!(
+        report.contains("\"passed\": 1, ") || report.contains("\"passed\": 1,\n"),
+        "{report}"
+    );
+    let report = run("typo");
+    assert!(
+        report.contains("\"failed\": 1") && report.contains("jmup"),
+        "{report}"
+    );
+    let _ = std::fs::remove_dir_all(&dir);
+}

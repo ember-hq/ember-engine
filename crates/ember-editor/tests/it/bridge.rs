@@ -271,6 +271,9 @@ fn the_tools_are_described_and_none_reaches_a_shell_or_a_file() {
             "read_output",
             "play_game",
             "stop_game",
+            "pause_game",
+            "play_frames",
+            "test_game",
             "game_console",
             "measure_game",
             "undo",
@@ -834,4 +837,155 @@ fn a_character_is_rigged_with_the_skeleton_tool() {
         json!({ "op": "make_mesh" }),
     );
     assert_eq!(r["isError"], true, "{r}");
+}
+
+/// An editor on a copy of the platformer template, its bridge on.
+fn platformer(sessions: &Path) -> Editor {
+    let dir = temp("platformer");
+    let template = Path::new(env!("CARGO_MANIFEST_DIR")).join("templates/platformer");
+    for rel in [
+        "game.eproject",
+        "actions.ron",
+        "uid_registry.ron",
+        "scenes/main.escene",
+        "scripts/player.luau",
+        "tiles/ground.etileset",
+    ] {
+        std::fs::create_dir_all(dir.join(rel).parent().unwrap()).unwrap();
+        std::fs::copy(template.join(rel), dir.join(rel)).unwrap();
+    }
+    for entry in std::fs::read_dir(template.join("tiles")).unwrap() {
+        let from = entry.unwrap().path();
+        std::fs::copy(&from, dir.join("tiles").join(from.file_name().unwrap())).unwrap();
+    }
+    let doc = Document::open_with(
+        dir.join("scenes/main.escene"),
+        ember_scene::builtin_classes(),
+        AssetServer::new(&dir).unwrap(),
+    )
+    .unwrap();
+    let actions = std::fs::read_to_string(dir.join("actions.ron")).unwrap();
+    let actions = ember_input::ActionMap::from_ron(&actions).unwrap();
+    let mut app = EditorApp::new(doc)
+        .with_project(dir, "Platformer".into())
+        .with_action_map(Some(actions));
+    app.bridge.at = Some(SessionAt::In(sessions.to_path_buf()));
+    let mut e = SceneLoop::new(
+        build_app_tree(app),
+        MockRenderer::new(),
+        MockAudio::new(),
+        Rect::new(0.0, 0.0, 1100.0, 700.0),
+    );
+    assert!(e.init());
+    e.draw();
+    settle(&mut e);
+    bridge_on(&mut e);
+    e
+}
+
+fn player(e: &mut Editor, sessions: &Path) -> String {
+    let code = r#"local p = tree.find("Player").position print(p.x, p.y)"#;
+    let r = text(&tool(e, sessions, "game_console", json!({ "code": code })));
+    r["printed"].to_string()
+}
+
+#[test]
+fn an_ai_plays_exact_frames_and_the_same_input_gives_the_same_place() {
+    let sessions = temp("frames-sessions");
+    let mut e = platformer(&sessions);
+    let r = tool(&mut e, &sessions, "play_frames", json!({ "frames": 5 }));
+    assert_eq!(r["isError"], true, "not playing yet: {r}");
+
+    let mut runs = Vec::new();
+    for _ in 0..2 {
+        tool(&mut e, &sessions, "play_game", json!({ "held": true }));
+        // Held: editor frames do not move the game.
+        for _ in 0..10 {
+            step(&mut e);
+        }
+        let landed = text(&tool(
+            &mut e,
+            &sessions,
+            "play_frames",
+            json!({ "frames": 60, "fast": true }),
+        ));
+        assert_eq!(landed["ran"], 60, "{landed}");
+        assert_eq!(landed["step"], 60, "exactly 60 steps: {landed}");
+        assert_eq!(landed["held"], true);
+        let start = player(&mut e, &sessions);
+        let r = tool(
+            &mut e,
+            &sessions,
+            "play_frames",
+            json!({ "frames": 30, "input": "1 hold right 20\n5 tap jump" }),
+        );
+        assert_ne!(r["isError"], true, "{r}");
+        let moved = player(&mut e, &sessions);
+        assert_ne!(start, moved);
+        runs.push((start, moved));
+        tool(&mut e, &sessions, "stop_game", json!({}));
+    }
+    assert_eq!(runs[0], runs[1]);
+
+    let bad = tool(&mut e, &sessions, "play_frames", json!({ "frames": 0 }));
+    assert_eq!(bad["isError"], true);
+    tool(&mut e, &sessions, "play_game", json!({ "held": true }));
+    let bad = tool(
+        &mut e,
+        &sessions,
+        "play_frames",
+        json!({ "frames": 5, "input": "1 tap jmup" }),
+    );
+    assert!(bad["content"][0]["text"].as_str().unwrap().contains("jmup"));
+
+    // The Run menu's Step Ten, and F8, run that many steps.
+    app_mut(&mut e).request(EditorCommand::StepGame);
+    settle(&mut e);
+    let r = text(&tool(
+        &mut e,
+        &sessions,
+        "play_frames",
+        json!({ "frames": 1 }),
+    ));
+    assert_eq!(r["step"], 2, "{r}");
+    assert!(output(&e).iter().any(|l| l.contains("Play 1 frames")));
+}
+
+#[test]
+fn f7_takes_the_game_back_from_an_ai_and_it_is_told() {
+    let sessions = temp("f7-sessions");
+    let mut e = platformer(&sessions);
+    tool(&mut e, &sessions, "play_game", json!({ "held": true }));
+    let server = Server::new(Connect::Sessions(sessions.clone()));
+    let hello = json!({ "jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {
+        "protocolVersion": "2025-06-18", "capabilities": {}, "clientInfo": { "name": "test-client", "version": "1" } } });
+    let lines = [hello, call("play_frames", json!({ "frames": 600 }))];
+    let worker = std::thread::spawn(move || {
+        let mut server = server;
+        lines
+            .iter()
+            .filter_map(|l| server.handle(&l.to_string()))
+            .last()
+            .unwrap()
+    });
+    let mut frames = 0;
+    while !worker.is_finished() {
+        // The user's keys do not reach the game; F7 reaches the editor.
+        let mut input = Input::default();
+        if app(&e).status.contains("is playing:") {
+            frames += 1;
+            if frames == 10 {
+                input.keys_pressed = vec![ember_input::Key::F7];
+            }
+        }
+        e.set_input(input);
+        e.process(1.0 / 60.0);
+        e.draw();
+        std::thread::sleep(Duration::from_millis(1));
+    }
+    let answer: Value = serde_json::from_str(&worker.join().unwrap()).unwrap();
+    let r = text(&answer["result"]);
+    assert_eq!(r["interrupted"], "the user pressed F7", "{r}");
+    assert_eq!(r["held"], true);
+    assert!(r["ran"].as_u64().unwrap() < 30, "{r}");
 }
