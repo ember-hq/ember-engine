@@ -5,6 +5,7 @@ use ember_assets::AssetServer;
 use ember_core::MainLoop;
 use ember_core::math::Rect;
 use ember_editor::Document;
+use ember_editor::app::molecules::ListRow;
 use ember_editor::app::{EditorApp, build_app_tree};
 use ember_input::{Input, InputSink, Key};
 use ember_scene::{NodeId, SceneLoop};
@@ -105,13 +106,16 @@ fn find<T: ember_scene::Node>(e: &mut Editor, at: NodeId) -> Option<NodeId> {
     children.into_iter().find_map(|c| find::<T>(e, c))
 }
 
-/// Every label and button under the root.
+/// Every label, button and row under the root.
 fn words(e: &Editor, at: NodeId, out: &mut Vec<String>) {
     if let Some(l) = e.tree.get_as::<Label>(at) {
         out.push(l.text.clone());
     }
     if let Some(b) = e.tree.get_as::<Button>(at) {
         out.push(b.text.clone());
+    }
+    if let Some(r) = e.tree.get_as::<ListRow>(at) {
+        out.push(format!("{} = {}", r.text, r.value));
     }
     for &c in e.tree.children(at) {
         words(e, c, out);
@@ -192,9 +196,9 @@ fn f5_stops_f10_steps_f5_goes_on_and_f5_stops_play() {
     assert!(app(&mut e).is_playing());
     let words = shown(&e);
     for wanted in [
-        "Stopped",
         "Breakpoint",
-        "Locals",
+        "Variables",
+        "process = main:7",
         "gain = 6",
         "self.total + gain = 6",
     ] {
@@ -231,7 +235,7 @@ fn f5_stops_f10_steps_f5_goes_on_and_f5_stops_play() {
     }
     assert_eq!(line(&mut e), None);
     assert!(app(&mut e).is_playing());
-    assert!(!shown(&e).iter().any(|w| w == "Stopped"));
+    assert!(!shown(&e).iter().any(|w| w == "Variables"));
     assert!(!shows_script(&e), "the game has its view back");
     frame(&mut e, Some(Key::F5));
     assert!(!app(&mut e).is_playing());

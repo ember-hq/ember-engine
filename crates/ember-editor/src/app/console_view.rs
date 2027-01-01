@@ -36,7 +36,9 @@
 use std::sync::Mutex;
 
 use super::atlas::editor_control;
+use super::atoms;
 use super::shell_view::{StripTabs, bottom_rect, dock_frame, head_button, head_icons};
+use super::style::Tone;
 use super::style::{self, CONTROL_H, ROW_H, space};
 use super::{
     BottomTab, CommandRequested, DockPlace, EditorCommand, EditorLayout, add, pin_panel,
@@ -586,9 +588,6 @@ pub struct ModeChip {
     playing: bool,
 }
 
-/// The chip's height, inside the head's row.
-const CHIP_H: f32 = 20.0;
-
 impl ModeChip {
     pub fn new() -> Self {
         let mut chip = Self {
@@ -612,14 +611,15 @@ impl ModeChip {
         }
     }
 
-    /// The text's colour and the dot's, over the head's strip.
+    /// The text's colour and the dot's, as it is drawn.
     pub fn colors(&self) -> (Color, Color) {
-        let p = style::palette();
-        if self.playing {
-            (p.playing_text, p.playing_frame)
+        let tone = if self.playing {
+            Tone::Live
         } else {
-            (p.text_secondary, p.text_muted)
-        }
+            Tone::Plain
+        };
+        let ink = style::palette().tone(tone).ink;
+        (ink, ink)
     }
 }
 
@@ -631,10 +631,6 @@ impl Default for ModeChip {
 
 editor_control!(ModeChip, "EditorConsoleMode");
 
-/// Room in the chip: the ends, the dot and the gap after it.
-const CHIP_PAD: f32 = space::SM;
-const DOT: f32 = 6.0;
-
 impl Control for ModeChip {
     fn base(&self) -> &ControlBase {
         &self.base
@@ -644,29 +640,16 @@ impl Control for ModeChip {
     }
 
     fn measure(&self, _available: Vec2, m: &Measure) -> Vec2 {
-        let w = m.text(self.text(), style::theme().font_size_small).x;
-        Vec2::new(2.0 * CHIP_PAD + DOT + space::XS + w, CHIP_H)
+        Vec2::new(atoms::chip_width(m, self.text(), true), atoms::CHIP_H)
     }
 
     fn draw_control(&self, ui: &mut UiDrawContext) {
-        let r = self.rect();
-        let p = style::palette();
-        let size = ui.theme().font_size_small;
-        let pill = Rect::new(r.x, r.y + ((r.h - CHIP_H) / 2.0).round(), r.w, CHIP_H);
-        let (text, dot) = self.colors();
-        let border = if self.playing {
-            Color::new(dot.r, dot.g, dot.b, 0.55)
+        let tone = if self.playing {
+            Tone::Live
         } else {
-            p.line
+            Tone::Plain
         };
-        ui.draw_border_rounded(pill, CHIP_H / 2.0, 1.0, border);
-        let mid = pill.y + pill.h / 2.0;
-        let d = Rect::new(pill.x + CHIP_PAD, mid - DOT / 2.0, DOT, DOT);
-        ui.draw_background_rounded(d, DOT / 2.0, dot);
-        let m = ui.render().measure_line(None, self.text(), size);
-        let x = d.x + DOT + space::XS;
-        let y = (mid - m.height / 2.0 + m.offset_y).round();
-        ui.draw_text(self.text(), Vec2::new(x, y), size, text);
+        atoms::paint_chip(ui, self.rect(), self.text(), tone, true);
     }
 }
 

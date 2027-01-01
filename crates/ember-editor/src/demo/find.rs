@@ -733,6 +733,10 @@ fn ends_with_names(path: &[String], want: &[&str]) -> bool {
             .all(|(a, b)| a == b)
 }
 
+/// The pieces of one text are drawn one after the other: a menu's row
+/// that ends up beside a word of the panel under it is not one of them.
+const TOGETHER: u64 = 8;
+
 /// Texts drawn in pieces on one line, touching (a file's name and its
 /// grey extension): each as one candidate (`main.escene`), and the
 /// pieces' indices in `runs`.
@@ -745,6 +749,7 @@ fn joined(runs: &[&TextRun]) -> (Vec<Candidate>, Vec<usize>) {
             let o = runs[j].rect;
             let gap = o.x - (r.x + r.w);
             j != i
+                && runs[j].order.1.abs_diff(runs[i].order.1) <= TOGETHER
                 && (-1.0..=2.5).contains(&gap)
                 && (o.y + o.h * 0.5 - mid).abs() < 0.5 * r.h.max(o.h)
         })
@@ -971,5 +976,9 @@ mod tests {
         // A file's name and its grey extension join with nothing between.
         let (a, b) = (run("main", 0.0, 32.0), run(".escene", 32.0, 50.0));
         assert_eq!(joined(&[&a, &b]).0[0].label, "main.escene");
+        // A menu's row that touches a word of the panel under it.
+        let (a, mut b) = (run("Title", 0.0, 32.0), run("Settings…", 32.0, 50.0));
+        b.order.1 = 200;
+        assert!(joined(&[&a, &b]).0.is_empty());
     }
 }

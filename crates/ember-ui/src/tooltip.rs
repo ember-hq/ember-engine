@@ -37,6 +37,73 @@ const EDGE: f32 = 4.0;
 /// Extra space between two lines of text.
 const LINE_GAP: f32 = 3.0;
 
+/// Another look for a [`UiRoot`](crate::UiRoot)'s tooltips (v0.6.4),
+/// set with [`UiRoot::set_tooltip_style`](crate::UiRoot::set_tooltip_style).
+/// Without one they take the theme's button and panel border colours.
+#[derive(Debug, Clone, Copy, PartialEq)]
+#[non_exhaustive]
+pub struct TooltipStyle {
+    pub background: Color,
+    pub border: Color,
+    /// Seconds the pointer rests before it shows.
+    pub delay: f32,
+    /// Draw a shortcut at the end of a one-line text, "Move (W)", as a
+    /// key cap.
+    pub keys: bool,
+}
+
+impl TooltipStyle {
+    /// These colours, [`TOOLTIP_DELAY`] and no key caps.
+    pub fn new(background: Color, border: Color) -> Self {
+        Self {
+            background,
+            border,
+            delay: TOOLTIP_DELAY,
+            keys: false,
+        }
+    }
+
+    pub fn with_delay(mut self, seconds: f32) -> Self {
+        self.delay = seconds;
+        self
+    }
+
+    pub fn with_keys(mut self) -> Self {
+        self.keys = true;
+        self
+    }
+}
+
+/// A key cap in a tooltip: room at its text's sides, and before it.
+const KEY_PAD: f32 = 5.0;
+const KEY_GAP: f32 = 8.0;
+
+/// `text` cut before the shortcut it ends with: "Move (W)" is "Move"
+/// and "W". A remark in parentheses, "Play (from here)", is none.
+fn split_key(text: &str) -> Option<(&str, &str)> {
+    let text = text.strip_suffix('.').unwrap_or(text);
+    let (name, rest) = text.rsplit_once(" (")?;
+    let key = rest.strip_suffix(')')?;
+    let last = key.trim_start_matches(['⌘', '⇧', '⌥', '⌃']);
+    let last = last.rsplit_once('+').map_or(last, |(_, l)| l);
+    let named = [
+        "Space",
+        "Esc",
+        "Tab",
+        "Enter",
+        "Return",
+        "Delete",
+        "Backspace",
+        "Home",
+        "End",
+    ];
+    let function = last
+        .strip_prefix('F')
+        .is_some_and(|n| n.parse::<u8>().is_ok());
+    let one = last.chars().count() == 1 && !last.chars().all(|c| c.is_lowercase());
+    (!name.is_empty() && (one || function || named.contains(&last))).then_some((name, key))
+}
+
 /// A tooltip on screen.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Tooltip {
@@ -52,6 +119,9 @@ pub struct Tooltip {
     pub size: f32,
     line_height: f32,
     offset_y: f32,
+    /// The shortcut drawn as a key cap after the text: itself, where
+    /// its cap starts and how wide it is.
+    key: Option<(String, f32, f32)>,
 }
 
 /// What a [`UiRoot`](crate::UiRoot) knows about its tooltip between
@@ -67,6 +137,7 @@ pub(crate) struct TooltipState {
     /// Where the pointer was when it showed.
     at: Vec2,
     shown: Option<Tooltip>,
+    pub(crate) style: Option<TooltipStyle>,
 }
 
 /// What happened this frame that matters to a tooltip.
@@ -104,7 +175,7 @@ impl TooltipState {
             return;
         }
         self.held += frame.dt;
-        if self.held < TOOLTIP_DELAY {
+        if self.held < self.style.map_or(TOOLTIP_DELAY, |s| s.delay) {
             return;
         }
         // Placed once, where the pointer was when it showed; laid out
@@ -114,28 +185,51 @@ impl TooltipState {
             Some(_) => {}
             None => self.at = frame.pointer,
         }
-        self.shown = Some(layout(owner, text, self.at, frame.viewport, render, theme));
+        let keys = self.style.is_some_and(|s| s.keys);
+        let key = split_key(text).filter(|_| keys && !text.contains('\n'));
+        self.shown = Some(layout(
+            owner,
+            text,
+            key,
+            self.at,
+            frame.viewport,
+            render,
+            theme,
+        ));
     }
 
     pub fn draw(&self, render: &mut dyn RenderingServer, theme: &Theme) {
         let Some(t) = &self.shown else { return };
         let r = t.rect;
         let radius = theme.tooltip_radius;
+        let (fill, border) = self
+            .style
+            .map_or((theme.button_bg_normal, theme.panel_border), |s| {
+                (s.background, s.border)
+            });
         if radius > 0.0 {
             crate::draw_shadow(render, r, radius, theme.shadow);
-            render.draw_rect_rounded(r, radius, theme.button_bg_normal);
-            render.draw_rect_rounded_outline(r, radius, 1.0, theme.panel_border);
+            render.draw_rect_rounded(r, radius, fill);
+            render.draw_rect_rounded_outline(r, radius, 1.0, border);
         } else {
             render.draw_rect(
                 Rect::new(r.x + 2.0, r.y + 2.0, r.w, r.h),
                 Color::new(0.0, 0.0, 0.0, 0.35),
             );
-            render.draw_rect(r, theme.button_bg_normal);
-            render.draw_rect_outline(r, 1.0, theme.panel_border);
+            render.draw_rect(r, fill);
+            render.draw_rect_outline(r, 1.0, border);
         }
         for (i, line) in t.lines.iter().enumerate() {
             let y = r.y + PADDING.y + i as f32 * t.line_height + t.offset_y;
             render.draw_text(line, Vec2::new(r.x + PADDING.x, y), t.size, theme.text);
+        }
+        if let Some((key, x, w)) = &t.key {
+            let h = t.line_height - LINE_GAP + 2.0;
+            let cap = Rect::new(r.x + x, r.y + (r.h - h) / 2.0, *w, h);
+            render.draw_rect_rounded(cap, 4.0, theme.keycap_bg);
+            render.draw_rect_rounded_outline(cap, 4.0, 1.0, theme.keycap_border);
+            let y = r.y + PADDING.y + t.offset_y;
+            render.draw_text(key, Vec2::new(cap.x + KEY_PAD, y), t.size, theme.text);
         }
     }
 }
@@ -149,6 +243,7 @@ pub fn tooltip_text_size(theme: &Theme) -> f32 {
 fn layout(
     owner: NodeId,
     text: &str,
+    key: Option<(&str, &str)>,
     pointer: Vec2,
     viewport: Rect,
     render: &dyn RenderingServer,
@@ -157,11 +252,18 @@ fn layout(
     let size = tooltip_text_size(theme);
     let max_w = TOOLTIP_MAX_WIDTH.min(viewport.w - 2.0 * (EDGE + PADDING.x));
     let width = |s: &str| render.measure_line(None, s, size).width;
-    let lines = wrap(text, max_w, width);
+    let lines = wrap(key.map_or(text, |k| k.0), max_w, width);
     let sample = render.measure_line(None, "Ag", size);
     let line_height = sample.height + LINE_GAP;
     let text_w = lines.iter().map(|l| width(l)).fold(0.0, f32::max);
-    let w = text_w + 2.0 * PADDING.x;
+    // The cap goes after the last line's text.
+    let key = key.map(|(_, key)| {
+        let x = PADDING.x + lines.last().map_or(0.0, |l| width(l)) + KEY_GAP;
+        (key.to_string(), x, width(key) + 2.0 * KEY_PAD)
+    });
+    let key = key.filter(|_| lines.len() == 1);
+    let end = key.as_ref().map_or(0.0, |(_, x, w)| x + w - PADDING.x);
+    let w = text_w.max(end) + 2.0 * PADDING.x;
     let h = lines.len() as f32 * line_height - LINE_GAP + 2.0 * PADDING.y;
     let right = viewport.x + viewport.w - EDGE;
     let bottom = viewport.y + viewport.h - EDGE;
@@ -184,6 +286,7 @@ fn layout(
         size,
         line_height,
         offset_y: sample.offset_y,
+        key,
     }
 }
 
@@ -232,6 +335,7 @@ mod tests {
                 size: 12.0,
                 line_height: 14.0,
                 offset_y: 10.0,
+                key: None,
             }),
             ..TooltipState::default()
         };
@@ -268,6 +372,54 @@ mod tests {
                 ..
             }
         ));
+    }
+
+    #[test]
+    fn a_shortcut_at_the_end_is_told_from_a_remark() {
+        assert_eq!(split_key("Move (W)"), Some(("Move", "W")));
+        assert_eq!(split_key("Undo (⌘Z)"), Some(("Undo", "⌘Z")));
+        assert_eq!(split_key("Save it (⌘S)."), Some(("Save it", "⌘S")));
+        assert_eq!(split_key("Back (Alt+←)"), Some(("Back", "Alt+←")));
+        assert_eq!(split_key("Step over (F10)"), Some(("Step over", "F10")));
+        assert_eq!(split_key("Play (Space)"), Some(("Play", "Space")));
+        for plain in [
+            "Move",
+            "Play (from here)",
+            "Show it (double-click: big)",
+            "f (x)",
+        ] {
+            assert_eq!(split_key(plain), None, "{plain}");
+        }
+    }
+
+    #[test]
+    fn a_style_recolours_the_tooltip_and_draws_its_key() {
+        let r = MockRenderer::new();
+        let screen = Rect::new(0.0, 0.0, 400.0, 200.0);
+        let theme = Theme::dark();
+        let make = |key| {
+            layout(
+                NodeId::default(),
+                "Move (W)",
+                key,
+                Vec2::ZERO,
+                screen,
+                &r,
+                &theme,
+            )
+        };
+        assert_eq!(make(None).key, None);
+        let t = make(split_key("Move (W)"));
+        assert_eq!(t.lines, ["Move"]);
+        assert_eq!(t.text, "Move (W)", "what the control says");
+        let (key, x, w) = t.key.clone().unwrap();
+        assert_eq!(key, "W");
+        assert!(
+            (x + w + PADDING.x - t.rect.w).abs() < 1e-3,
+            "inside the box"
+        );
+        let style = TooltipStyle::new(Color::RED, Color::GREEN).with_keys();
+        assert_eq!(style.delay, TOOLTIP_DELAY);
     }
 
     #[test]

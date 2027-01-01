@@ -2,7 +2,9 @@
 
 use crate::theme::{CARET_BLINK, mix};
 use crate::widgets::icon::{ICON_GAP, ICON_SIZE, IconImage};
-use crate::{Control, ControlBase, KeyMods, Measure, TextChanged, TextSubmitted, UiDrawContext};
+use crate::{
+    Control, ControlBase, FontRole, KeyMods, Measure, TextChanged, TextSubmitted, UiDrawContext,
+};
 use ember_core::Color;
 use ember_core::math::Rect;
 use ember_input::{Key, MouseButton};
@@ -71,6 +73,12 @@ pub struct TextInput {
     pub max_len: Option<usize>,
     /// `None` = `Theme::font_size`.
     pub size: Option<f32>,
+    /// Which of the theme's fonts the text is in (the prefix and the
+    /// suffix keep theirs).
+    pub font: FontRole,
+    /// Drawn as plain text until the pointer or the keys are on it: a
+    /// title that can be typed over.
+    pub quiet: bool,
     /// The border's colour when not focused, instead of the theme's (a
     /// value changed while a game plays). `None` = `Theme::field_border`.
     pub border_color: Option<Color>,
@@ -102,6 +110,8 @@ impl TextInput {
             placeholder: String::new(),
             max_len: None,
             size: None,
+            font: FontRole::Body,
+            quiet: false,
             border_color: None,
             prefix: String::new(),
             prefix_color: None,
@@ -120,6 +130,18 @@ impl TextInput {
 
     pub fn with_placeholder(mut self, placeholder: impl Into<String>) -> Self {
         self.placeholder = placeholder.into();
+        self
+    }
+
+    /// The text in `font`.
+    pub fn with_font(mut self, font: FontRole) -> Self {
+        self.font = font;
+        self
+    }
+
+    /// No box until it is hovered or typed in ([`quiet`](Self::quiet)).
+    pub fn with_quiet(mut self) -> Self {
+        self.quiet = true;
         self
     }
 
@@ -655,7 +677,9 @@ impl Control for TextInput {
         } else {
             (self.text.as_str(), theme.text)
         };
-        if let Some(skin) = theme.field_skin.clone() {
+        if self.quiet && !focused && !ui.is_hovered() {
+            // Its text alone.
+        } else if let Some(skin) = theme.field_skin.clone() {
             // The theme's skin (v0.5 E1): its states for disabled and
             // hovered, its focus region (or the ring) when focused.
             let state = if self.disabled {
@@ -696,13 +720,18 @@ impl Control for TextInput {
             ui.render().measure_text(&self.suffix, affix_size).width
         };
         let inner = self.inner(suffix_w);
-        let full = ui.render().measure_line(None, shown, size);
+        let font = theme.font(self.font);
+        let full = ui.render().measure_line(font, shown, size);
         // Each character boundary's x from the text's start.
         let mut xs = Vec::with_capacity(self.len() + 1);
         xs.push(0.0);
         for (b, ch) in self.text.char_indices() {
             let end = b + ch.len_utf8();
-            xs.push(ui.render().measure_text(&self.text[..end], size).width);
+            let text = &self.text[..end];
+            xs.push(match font {
+                None => ui.render().measure_text(text, size).width,
+                font => ui.render().measure_line(font, text, size).width,
+            });
         }
         let caret_x = xs.get(self.caret).copied().unwrap_or(0.0);
         // Scroll the text left so the caret stays inside the field; not
@@ -729,7 +758,7 @@ impl Control for TextInput {
         }
         if !shown.is_empty() {
             let baseline = Vec2::new(left, top + full.offset_y);
-            ui.draw_text(shown, baseline, size, color);
+            ui.draw_text_in(font, shown, baseline, size, color);
         }
         let lit = theme.reduce_motion || self.blink < CARET_BLINK;
         if focused && lit && self.selection().is_none() {

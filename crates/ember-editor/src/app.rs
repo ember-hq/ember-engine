@@ -11,7 +11,7 @@
 //! └── UiRoot                every panel's Control subtree
 //! ```
 //!
-//! The look (compact dark theme, Noto Sans, row heights) is in
+//! The look (compact dark theme, Inter, row heights) is in
 //! [`style`]; where each area goes for a window size is in [`layout`].
 //!
 //! Each panel node builds its own `Control` subtree under the `UiRoot`
@@ -38,6 +38,7 @@
 pub mod add_node;
 pub mod alert;
 pub mod atlas;
+pub mod atoms;
 pub mod autosave;
 mod bones;
 pub mod bridge_view;
@@ -48,6 +49,7 @@ pub mod dialog;
 pub mod docks;
 pub mod editor_settings;
 pub mod flame;
+mod frame;
 pub mod gizmo;
 pub mod help_view;
 pub mod image_view;
@@ -57,6 +59,7 @@ pub mod live_view;
 mod machine;
 pub mod machine_view;
 pub mod menu;
+pub mod molecules;
 pub mod outline;
 pub mod output;
 pub mod pace;
@@ -867,6 +870,7 @@ pub struct EditorApp {
     step_once: bool,
     control: play_control::PlayControl,
     review: review_view::ReviewState,
+    frame: frame::FrameState,
     debug: debug_view::DebugView,
     replay: replay_view::ReplayView,
     /// A frame of the game ran since the last of the editor's.
@@ -1003,6 +1007,7 @@ impl EditorApp {
             step_once: false,
             control: Default::default(),
             review: Default::default(),
+            frame: Default::default(),
             debug: Default::default(),
             replay: Default::default(),
             scene_paused: false,
@@ -5250,6 +5255,7 @@ impl EditorApp {
             m.sync(tree, state, &file);
         }
         let scene_front = !self.game_here()
+            && !self.reviewing()
             && self.settings.is_none()
             && !text.script_view
             && !text.sprite_view
@@ -5261,6 +5267,7 @@ impl EditorApp {
         );
         if let Some(z) = node_mut::<ZoomBar>(tree, p.zoom).cloned() {
             z.sync(tree, scene_front, area, zoom, fitted);
+            z.show_grid(tree, self.show_grid);
         }
         // The gizmo's tools; a tile brush tool hides them, leaving the
         // whole view to paint in.
@@ -5426,7 +5433,18 @@ impl EditorApp {
             self.profile_history.paused = true;
         }
         let show = self.timeline_shown().then(|| self.timeline_show());
-        with_panel::<TimelinePanel>(ctx, p.timeline, |panel, ctx| panel.sync(ctx, show.as_ref()));
+        let (states, keys) = if show.is_some() {
+            (self.states_more(), self.keys_more())
+        } else {
+            Default::default()
+        };
+        let layout = self.layout;
+        with_panel::<TimelinePanel>(ctx, p.timeline, |panel, ctx| {
+            let graph = show.as_ref().and_then(|s| s.graph.as_ref());
+            panel.show_more(ctx, graph, &states, keys);
+            panel.sync(ctx, show.as_ref());
+            panel.place(ctx.tree(), &layout);
+        });
         if let Some(d) = self.settings.clone() {
             with_panel::<SettingsPanel>(ctx, p.settings, |sp, ctx| sp.sync(ctx, &d));
         }
@@ -6139,6 +6157,7 @@ impl Node for EditorApp {
         });
         self.add_play_entries(ctx.tree());
         self.add_review_buttons(ctx.tree());
+        self.add_frame_buttons(ctx.tree());
         self.add_replay_controls(ctx.tree());
         ctx.connect::<ember_ui::TextSubmitted>(me, |ctx, ev| {
             let me = ctx.current_id();
@@ -6148,12 +6167,23 @@ impl Node for EditorApp {
                 app.add_watch(&ev.text);
             }
         });
+        ctx.connect::<ember_ui::Toggled>(me, |ctx, ev| {
+            let me = ctx.current_id();
+            if node_mut::<EditorApp>(ctx.tree(), me).is_some_and(|a| a.debug_switch(ev.switch)) {
+                queue(ctx, Request::Debug(debug_view::DebugAction::StopOnErrors));
+            }
+        });
         ctx.connect::<ember_ui::ButtonClicked>(me, |ctx, ev| {
             let me = ctx.current_id();
             let entry =
                 node_mut::<EditorApp>(ctx.tree(), me).and_then(|app| app.control.entry(ev.button));
             if let Some(entry) = entry {
                 queue(ctx, Request::Play(entry));
+            }
+            let request =
+                node_mut::<EditorApp>(ctx.tree(), me).and_then(|app| app.frame_request(ev.button));
+            if let Some(request) = request {
+                queue(ctx, request);
             }
             let action =
                 node_mut::<EditorApp>(ctx.tree(), me).and_then(|app| app.review.action(ev.button));
@@ -6481,7 +6511,7 @@ impl Node for EditorApp {
                         .is_some_and(|(at, total)| at >= total)
                     {
                         self.paused = true;
-                        self.status = "The replay ends here: Play From Here goes on".into();
+                        self.status = "The replay ends here: Play from here goes on".into();
                     }
                 } else {
                     let once = u32::from(std::mem::take(&mut self.step_once));
@@ -6618,8 +6648,7 @@ impl Node for EditorApp {
             focused.is_some_and(|f| tree.get(f).is_some_and(|n| n.as_any().is::<TextEdit>()));
         // The timeline has the keys from a click in it to one elsewhere.
         if input.is_mouse_pressed(ember_input::MouseButton::Left) {
-            self.timeline.focused =
-                self.timeline_shown() && timeline_rect(&self.layout).contains(input.mouse_pos);
+            self.timeline.focused = self.in_timeline(input.mouse_pos);
         }
         let in_field =
             focused.is_some_and(|f| tree.get(f).is_some_and(|n| n.as_any().is::<TextInput>()));
@@ -6841,7 +6870,7 @@ impl Node for EditorApp {
             typing,
         };
         self.gizmo_hover = None;
-        if scripting || modal || spriting || tiling || self.timeline.focused {
+        if scripting || modal || spriting || tiling || self.timeline.focused || self.states_over() {
             // The script or sprite view covers the preview; a dialog
             // takes it.
         } else if self.scene_view_input(&input, keys, tree, panels) {
@@ -7176,6 +7205,12 @@ pub(crate) fn set_visible(tree: &mut NodeTree, id: NodeId, visible: bool) {
         any.downcast_mut::<TextInput>().map(|c| c.base_mut())
     } else if any.is::<TextEdit>() {
         any.downcast_mut::<TextEdit>().map(|c| c.base_mut())
+    } else if any.is::<OptionButton>() {
+        any.downcast_mut::<OptionButton>().map(|c| c.base_mut())
+    } else if any.is::<Segmented>() {
+        any.downcast_mut::<Segmented>().map(|c| c.base_mut())
+    } else if any.is::<atoms::Chip>() {
+        any.downcast_mut::<atoms::Chip>().map(|c| c.base_mut())
     } else if any.is::<setting_row::SettingRow>() {
         any.downcast_mut::<setting_row::SettingRow>()
             .map(|c| c.base_mut())
@@ -7266,6 +7301,17 @@ pub fn attach_editor(tree: &mut NodeTree, app: EditorApp) -> NodeId {
         root,
         UiRoot::new(style::theme())
             .register::<AtlasView>()
+            .register::<atoms::Slider>()
+            .register::<atoms::Checkbox>()
+            .register::<atoms::Chip>()
+            .register::<atoms::LevelMeter>()
+            .register::<atoms::FileTab>()
+            .register::<molecules::ListRow>()
+            .register::<molecules::ChangeRow>()
+            .register::<molecules::TimeTrack>()
+            .register::<review_view::DiffLines>()
+            .register::<frame::Frame>()
+            .register::<prop_row::LayerBoxes>()
             .register::<flame::FlameMark>()
             .register::<TerminalView>()
             .register::<ConsoleInput>()
@@ -7288,6 +7334,9 @@ pub fn attach_editor(tree: &mut NodeTree, app: EditorApp) -> NodeId {
             .register::<project_tab::NameLine>()
             .register::<procgen_view::NoiseThumbView>(),
     );
+    if let Some(r) = node_mut::<UiRoot>(tree, ui_root) {
+        r.set_tooltip_style(Some(style::tooltip_style(&style::palette())));
+    }
     // The editor picks the pointer itself (`show_cursor`): the UI's
     // shape (a splitter's arrows) and the scene view's.
     if let Some(r) = node_mut::<UiRoot>(tree, ui_root) {
@@ -7307,12 +7356,14 @@ pub fn attach_editor(tree: &mut NodeTree, app: EditorApp) -> NodeId {
     let shell = ShellPanel::build(tree, ui_root, &layout);
     let console = ConsolePanel::build(tree, ui_root, &layout);
     let profiler = ProfilerPanel::build(tree, ui_root, &layout);
-    let timeline = TimelinePanel::build(tree, ui_root, &layout);
     let sound = SoundPanel::build(tree, ui_root, &layout);
     let live = LiveInspector::build(tree, ui_root, &layout);
-    let docks = Docks::build(tree, ui_root, &layout);
     let zoom = ZoomBar::build(tree, ui_root);
     let tools = ToolStrip::build(tree, ui_root);
+    // Its state machines open over the scene view and its bars.
+    let timeline = TimelinePanel::build(tree, ui_root, &layout);
+    let cover = add(tree, ui_root, frame::Frame::new(layout));
+    let docks = Docks::build(tree, ui_root, &layout);
     // Popups go last so they draw (and take the pointer) over the panels.
     menu.build_dropdowns(tree, ui_root, &layout);
     toolbar.build_play_menu(tree, ui_root);
@@ -7354,6 +7405,7 @@ pub fn attach_editor(tree: &mut NodeTree, app: EditorApp) -> NodeId {
     if let Some(app) = node_mut::<EditorApp>(tree, root) {
         app.panels = Some(panels);
         app.live.panel = Some(live);
+        app.frame.cover = Some(cover);
     }
     // The saved tabs in front.
     let d = layout.docks;

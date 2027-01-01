@@ -6,7 +6,9 @@ use crate::nodes;
 use ember_core::MainLoop;
 use ember_core::math::Rect;
 use ember_editor::Document;
-use ember_editor::app::{EditorApp, EditorLayout, Inspector, Outline, Toolbar, build_tree, panel};
+use ember_editor::app::{
+    EditorApp, EditorCommand, EditorLayout, Inspector, Outline, Toolbar, build_tree, panel,
+};
 use ember_input::{Input, InputSink, Key};
 use ember_scene::{NodeId, SceneLoop};
 use ember_servers::{MockAudio, MockRenderer, RecordedCall};
@@ -227,8 +229,10 @@ fn save_writes_the_edit_and_clears_dirty() {
     select_sprite(&mut e);
     edit(&mut e, "size", 0, "64");
     edit(&mut e, "size", 1, "64");
-    let save = panel::<Toolbar>(&e.tree).unwrap().save;
-    click_button(&mut e, save);
+    let root = e.tree.root().unwrap();
+    let editor = e.tree.get_as_mut::<EditorApp>(root).unwrap();
+    editor.request(EditorCommand::Save);
+    step(&mut e, Input::default());
     assert!(!app(&e).doc.is_dirty());
     assert!(app(&e).status.starts_with("Saved"), "{}", app(&e).status);
     let path = app(&e).doc.path().unwrap().to_path_buf();

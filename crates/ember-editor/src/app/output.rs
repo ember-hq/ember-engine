@@ -100,10 +100,8 @@ impl OutputPanel {
             tree,
             actions,
             Switch::new(false)
-                .with_min_size(Vec2::new(
-                    ember_ui::widgets::SWITCH_SIZE.x + space::XXS,
-                    0.0,
-                ))
+                .with_track(super::atoms::SWITCH)
+                .with_min_size(Vec2::new(super::atoms::SWITCH.x + space::XXS, 0.0))
                 .with_tooltip(tip),
         );
         style::separator(tree, actions, true);

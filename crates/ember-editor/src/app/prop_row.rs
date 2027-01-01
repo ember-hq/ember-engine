@@ -48,11 +48,161 @@ use glam::Vec2;
 /// The label column.
 pub const LABEL_W: f32 = 96.0;
 /// The reset button's column (kept even without one, so fields line up).
-pub const RESET_W: f32 = 20.0;
+pub const RESET_W: f32 = 14.0;
 /// The checkbox's side.
 const CHECK: f32 = 16.0;
 /// Small icons in a row.
 const ROW_ICON: f32 = space::ICON;
+/// The reset's arrow.
+const RESET_ICON: f32 = 13.0;
+/// The layers a row shows as boxes; a value with others is typed.
+const LAYERS: u32 = 8;
+
+/// The properties whose number is a set of layers, a bit each.
+fn is_layers(key: &str, value: &Variant) -> bool {
+    matches!(key, "collision_layer" | "collision_mask") && matches!(value, Variant::Int(_))
+}
+
+/// The bits of `value` when its layers all fit in the boxes.
+fn boxed_layers(value: &Variant) -> Option<u32> {
+    match value {
+        Variant::Int(n) => u32::try_from(*n).ok().filter(|n| *n < 1 << LAYERS),
+        _ => None,
+    }
+}
+
+/// A set of layers as numbered boxes, and a … that shows the number to
+/// type instead (for a layer past the last box). A click on a box sends
+/// the new number as if it was typed in `input`, the row's field.
+#[derive(Debug, Clone)]
+pub struct LayerBoxes {
+    name: String,
+    base: ControlBase,
+    input: NodeId,
+    bits: u32,
+    /// The number is shown instead.
+    typed: bool,
+}
+
+impl LayerBoxes {
+    fn new(input: NodeId, bits: u32) -> Self {
+        Self {
+            name: "LayerBoxes".into(),
+            base: ControlBase::new(),
+            input,
+            bits,
+            typed: false,
+        }
+    }
+
+    /// Box `i`, or the … after the last.
+    pub fn cell(&self, i: u32) -> Rect {
+        let r = self.rect();
+        let step = (r.w / (LAYERS + 1) as f32).min(20.0);
+        Rect::new(r.x + step * i as f32, r.y + 3.0, step - 3.0, r.h - 6.0)
+    }
+
+    fn at(&self, pos: Vec2) -> Option<u32> {
+        (0..=LAYERS).find(|&i| self.cell(i).contains(pos))
+    }
+}
+
+super::atlas::editor_control!(LayerBoxes, "EditorLayerBoxes");
+
+impl Control for LayerBoxes {
+    fn base(&self) -> &ControlBase {
+        &self.base
+    }
+    fn base_mut(&mut self) -> &mut ControlBase {
+        &mut self.base
+    }
+
+    fn measure(&self, _available: Vec2, _m: &Measure) -> Vec2 {
+        Vec2::new(0.0, CONTROL_H).max(self.min_size())
+    }
+
+    fn on_mouse_up(&mut self, button: ember_input::MouseButton, pos: Vec2) {
+        if button != ember_input::MouseButton::Left || !self.base.pressed {
+            return;
+        }
+        match self.at(pos) {
+            Some(LAYERS) => self.typed = true,
+            Some(i) => {
+                let (input, text) = (self.input, (self.bits ^ (1 << i)).to_string());
+                self.base.emit(move |_| TextSubmitted { input, text });
+            }
+            None => {}
+        }
+    }
+
+    fn draw_control(&self, ui: &mut UiDrawContext) {
+        let p = style::palette();
+        for i in 0..=LAYERS {
+            let on = i < LAYERS && self.bits & (1 << i) != 0;
+            let (fill, ink) = if on {
+                (p.accent, p.accent_text)
+            } else {
+                (p.button, p.text_muted)
+            };
+            let cell = self.cell(i);
+            ui.draw_background_rounded(cell, 4.0, fill);
+            let text = if i == LAYERS {
+                "…".into()
+            } else {
+                (i + 1).to_string()
+            };
+            let font = ui.theme().font(FontRole::Strong);
+            let w = ui.render().measure_line(font, &text, 10.0).width;
+            let at = Vec2::new(cell.x + (cell.w - w) / 2.0, cell.y + cell.h / 2.0);
+            super::atoms::text_sized(ui, FontRole::Strong, &text, at, 10.0, ink);
+        }
+    }
+}
+
+ember_ui::control_node!(LayerBoxes);
+
+/// The boxes of a layers row, beside its field.
+fn boxes_of(tree: &NodeTree, row: &PropRow) -> Option<(NodeId, NodeId)> {
+    if !is_layers(&row.key, &row.value) {
+        return None;
+    }
+    let field = *row.fields().first()?;
+    let values = tree.parent(field)?;
+    let boxes = tree
+        .children(values)
+        .iter()
+        .copied()
+        .find(|&c| tree.get_as::<LayerBoxes>(c).is_some())?;
+    Some((boxes, field))
+}
+
+/// Show a layers row's boxes, or its number.
+fn sync_boxes(tree: &mut NodeTree, row: &PropRow) {
+    let Some((boxes, field)) = boxes_of(tree, row) else {
+        return;
+    };
+    let bits = boxed_layers(&row.value);
+    let Some(b) = node_mut::<LayerBoxes>(tree, boxes) else {
+        return;
+    };
+    b.bits = bits.unwrap_or(0);
+    let number = b.typed || bits.is_none();
+    b.base_mut().visible = !number;
+    if let Some(f) = node_mut::<TextInput>(tree, field) {
+        f.base_mut().visible = number;
+    }
+}
+
+/// A label reads brighter when its value is not the default.
+fn label_colour(mark: Mark, differs: bool) -> Color {
+    let p = style::palette();
+    match mark {
+        Mark::Overridden => p.accent_fg,
+        Mark::Set | Mark::Changed => p.text_strong,
+        Mark::Plain if differs => p.text_strong,
+        Mark::Plain => p.text_muted,
+    }
+}
 
 /// Words written in capitals in a readable name.
 const ACRONYMS: &[&str] = &[
@@ -495,11 +645,7 @@ pub fn spawn_row(ctx: &mut NodeContext, list: NodeId, spec: &RowSpec) -> PropRow
             .with_spacing(space::LABEL_GAP)
             .with_min_size(Vec2::new(0.0, ROW_H)),
     );
-    let label_colour = match spec.mark {
-        Mark::Overridden => p.accent_fg,
-        Mark::Set | Mark::Changed => p.text,
-        Mark::Plain => p.text_secondary,
-    };
+    let differs = spec.reset_always || spec.default.as_ref().is_some_and(|d| d != spec.value);
     let kind = kind_of(spec.value, spec.hint);
     let scrubs = spec.editable
         && matches!(kind, Kind::Fields(_))
@@ -513,8 +659,8 @@ pub fn spawn_row(ctx: &mut NodeContext, list: NodeId, spec: &RowSpec) -> PropRow
     };
     let mut label = Label::new(text)
         .with_ellipsis()
-        .with_color(label_colour)
-        .with_size(theme.font_size_small + 1.0)
+        .with_color(label_colour(spec.mark, differs))
+        .with_size(theme.font_size)
         .with_min_size(Vec2::new(LABEL_W, ROW_H))
         .with_tooltip(tip);
     if scrubs {
@@ -537,6 +683,11 @@ pub fn spawn_row(ctx: &mut NodeContext, list: NodeId, spec: &RowSpec) -> PropRow
             .with_tooltip(spec.doc)
             .expanding();
         f.border_color = border;
+        // A number or a colour's code; words stay in the body font.
+        if !matches!(spec.value, Variant::String(_)) {
+            f = f.with_font(FontRole::Mono);
+            f.size = Some(theme.font_size - 1.0);
+        }
         if spec.angle.is_some() {
             f.suffix = "°".into();
         }
@@ -617,6 +768,28 @@ pub fn spawn_row(ctx: &mut NodeContext, list: NodeId, spec: &RowSpec) -> PropRow
                 let vector = matches!(spec.value, Variant::Vec2(_));
                 let mut fields = Vec::new();
                 for (i, text) in shown.iter().enumerate() {
+                    if is_layers(spec.key, spec.value) {
+                        // Its boxes or its number, one in the other's place.
+                        let values = ctx.spawn_child(
+                            values,
+                            HBox::new()
+                                .with_min_size(Vec2::new(0.0, ROW_H))
+                                .collapsing_hidden()
+                                .expanding(),
+                        );
+                        let input = ctx.spawn_child(values, field(text.clone()));
+                        fields.push(input);
+                        let bits = boxed_layers(spec.value);
+                        let mut boxes = LayerBoxes::new(input, bits.unwrap_or(0))
+                            .with_tooltip(spec.doc)
+                            .expanding();
+                        boxes.base_mut().visible = bits.is_some();
+                        ctx.spawn_child(values, boxes);
+                        if let Some(f) = node_mut::<TextInput>(ctx.tree(), input) {
+                            f.base_mut().visible = bits.is_none();
+                        }
+                        continue;
+                    }
                     if !vector {
                         fields.push(ctx.spawn_child(values, field(text.clone())));
                         continue;
@@ -680,7 +853,6 @@ pub fn spawn_row(ctx: &mut NodeContext, list: NodeId, spec: &RowSpec) -> PropRow
         };
         (Some(editor), None)
     };
-    let differs = spec.reset_always || spec.default.as_ref().is_some_and(|d| d != spec.value);
     let reset = if spec.reset {
         let mut b = Button::new("Reset")
             .flat()
@@ -755,7 +927,7 @@ pub fn paint_reset(b: &mut Button, icons: Option<IconSheet>, shown: bool, hovere
     match icons {
         Some(sheet) => {
             let want = ButtonIcon {
-                size: ROW_ICON,
+                size: RESET_ICON,
                 only: true,
                 tint: Some(tint),
                 ..ButtonIcon::new(sheet.image(Icon::Undo))
@@ -778,6 +950,13 @@ pub fn paint_reset(b: &mut Button, icons: Option<IconSheet>, shown: bool, hovere
 /// Show `row.value` in its widgets, all but the `focused` field.
 pub fn refresh(tree: &mut NodeTree, row: &mut PropRow, focused: Option<NodeId>) {
     row.shown = shown_parts(&row.value, row.angle);
+    let colour = label_colour(row.mark, row.differs());
+    if let Some(l) = node_mut::<Label>(tree, row.label)
+        && l.color != Some(colour)
+    {
+        l.color = Some(colour);
+    }
+    sync_boxes(tree, row);
     if let Some(t) = row.text {
         set_label(tree, t, value::format(&row.value));
     }
@@ -1429,6 +1608,7 @@ impl RowsUi {
             .flatten();
         self.hovered = hovered;
         for r in rows {
+            sync_boxes(tree, r);
             let Some(b) = r.reset else { continue };
             let on = self.hovered.as_ref() == Some(&(r.group, r.key.clone()));
             if let Some(b) = node_mut::<Button>(tree, b) {

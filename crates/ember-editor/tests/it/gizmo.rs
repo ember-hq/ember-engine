@@ -205,7 +205,7 @@ fn editor() -> Editor {
         build_tree(doc()),
         MockRenderer::new(),
         MockAudio::new(),
-        Rect::new(0.0, 0.0, 1100.0, 700.0),
+        Rect::new(0.0, 0.0, 1164.0, 700.0),
     );
     assert!(e.init());
     e.draw();

@@ -546,7 +546,7 @@ fn a_row_s_words_take_all_the_room_its_control_leaves() {
     let row = setting_row(&e, &s, "resizable").rect();
     let switch = e.tree.get_as::<Switch>(s.fields.resizable).unwrap().rect();
     assert_eq!(switch.x + switch.w, row.x + row.w - PAD_X);
-    assert_eq!(switch.w, ember_ui::widgets::SWITCH_SIZE.x);
+    assert_eq!(switch.w, ember_editor::app::atoms::SWITCH.x);
     // The window's and the canvas's size fields line up with the
     // text fields above them.
     let width = e.tree.get_as::<TextInput>(s.fields.width).unwrap().rect();

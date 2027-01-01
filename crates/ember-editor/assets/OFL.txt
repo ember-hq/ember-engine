@@ -1,13 +1,16 @@
 The editor's fonts, all under the SIL Open Font License 1.1 below:
 
-NotoSans-EditorSubset.ttf and NotoSans-SemiBold-EditorSubset.ttf are
-subsets of Noto Sans SC (the SemiBold one an instance of its variable
-font at weight 600, from github.com/google/fonts, ofl/notosanssc).
-Copyright 2014-2021 Adobe (http://www.adobe.com/), with Reserved Font Name 'Source'
+Inter-EditorSubset.ttf and Inter-SemiBold-EditorSubset.ttf are subsets of
+Inter 4.1 (github.com/rsms/inter).
+Copyright 2016 The Inter Project Authors (https://github.com/rsms/inter)
 
-NotoSansMono-EditorSubset.ttf is a subset of Noto Sans Mono (an instance
-of its variable font at weight 400, from github.com/google/fonts,
-ofl/notosansmono).
+JetBrainsMono-EditorSubset.ttf is a subset of JetBrains Mono NL 2.304
+(github.com/JetBrains/JetBrainsMono).
+Copyright 2020 The JetBrains Mono Project Authors (https://github.com/JetBrains/JetBrainsMono)
+
+A few signs these do not have (half circles, hatched squares, hollow
+arrows) are copied into them from Noto Sans SC and Noto Sans Mono:
+Copyright 2014-2021 Adobe (http://www.adobe.com/), with Reserved Font Name 'Source'
 Copyright 2022 The Noto Project Authors (https://github.com/notofonts/latin-greek-cyrillic)
 
 This Font Software is licensed under the SIL Open Font License, Version 1.1.

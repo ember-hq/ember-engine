@@ -1,11 +1,11 @@
 //! The editor's look: a compact dark theme, the chrome colours, and a
 //! few widget helpers shared by the panels.
 //!
-//! Sizes follow desktop tools: 13 px body text, 11 px captions, 28 px
-//! rows, spacing on an 8 px rhythm. Colours are neutral greys (no blue
+//! Sizes follow desktop tools: 13 px body text, 11 px captions, 24 px
+//! rows, 26 px controls, spacing on a 4 px grid. Colours are neutral greys (no blue
 //! cast) with one ember orange accent for selection, focus and the main
 //! action, green for Play and red for Stop. Fields and buttons have 6 px
-//! corners, dock tabs 7, tooltips 8, popups and dialogs 10 with a soft
+//! corners, dock tabs 6, tooltips 8, popups and dialogs 10 with a soft
 //! shadow (v0.4 D7).
 //!
 //! ## A palette the user can change
@@ -23,12 +23,15 @@
 //! over a theme: an unknown token or a bad value is reported, never a
 //! crash, and missing tokens keep their value.
 //!
-//! Every text colour of `ember_dark` stays at 4.5:1 or more on every
-//! surface it is drawn on (tested below). A few values moved from the
-//! approved proposal for it: `text_muted` is `#999EA7` (was `#8D929B`,
-//! 3.9:1 on a hovered row), `error` `#F86256` (was `#F05A4E`, 4.2:1 in a
-//! dialog), Stop's label is white (`accent_text_alt`), and text that says
-//! "it worked" is `success`, not Play's green.
+//! Every text colour of both presets stays at 4.5:1 or more on every
+//! surface it is drawn on (tested below).
+//!
+//! ## One colour, one meaning
+//!
+//! [`Tone`] names what a colour says: the accent is yours (selection,
+//! focus, the main action), green is running, amber is held or changed,
+//! violet is an AI's until you keep it, red is broken, blue is a name or
+//! a link. [`EditorTheme::tone`] gives its ink and the tint behind it.
 //!
 //! ## Spacing
 //!
@@ -82,9 +85,9 @@ const fn rgba(r: u8, g: u8, b: u8, a: u8) -> Color {
 }
 
 /// Row height of lists, menus and toolbar buttons (layout, not theme).
-pub const ROW_H: f32 = 28.0;
+pub const ROW_H: f32 = 24.0;
 /// Height of a field, a button or a dropdown in a row.
-pub const CONTROL_H: f32 = 28.0;
+pub const CONTROL_H: f32 = 26.0;
 
 /// The editor's spacing (v0.4 D7.8): a scale on a 4 px grid and the
 /// names panels use. See the [module docs](self#spacing).
@@ -146,6 +149,43 @@ pub mod space {
 pub const ACCENTS: [&str; 6] = [
     "#F28C38", "#E85D75", "#7C9CFF", "#4FB6A0", "#C79BF2", "#E8B04E",
 ];
+
+/// What a colour says. One colour, one meaning, everywhere in the
+/// editor (v0.6.4).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+#[non_exhaustive]
+pub enum Tone {
+    /// Nothing in particular: a count, a name.
+    #[default]
+    Plain,
+    /// Yours: the selection, the keyboard focus, the main action.
+    Accent,
+    /// The game is running.
+    Live,
+    /// Held, stopped at a line, or changed while playing.
+    Held,
+    /// Something an AI did, until it is kept.
+    Ai,
+    /// Broken, or about to throw work away.
+    Error,
+    /// A link, or the name of a file, a function or a variable.
+    Info,
+}
+
+/// A [`Tone`]'s colours in a theme ([`EditorTheme::tone`]).
+#[derive(Debug, Clone, Copy, PartialEq)]
+#[non_exhaustive]
+pub struct ToneColors {
+    /// Text, icons and dots. It reads on `tint` and on a panel.
+    pub ink: Color,
+    /// The quiet fill behind it.
+    pub tint: Color,
+}
+
+/// How light `c` is, 0 to 1.
+pub(crate) fn luma(c: Color) -> f32 {
+    0.2126 * c.r + 0.7152 * c.g + 0.0722 * c.b
+}
 
 /// Every colour and corner radius of the editor. Field names are the
 /// tokens of a theme file; missing ones take [`ember_dark`](Self::ember_dark)'s.
@@ -395,13 +435,14 @@ pub struct EditorTheme {
     #[serde(with = "hex")]
     pub flame_glow: Color,
     // --- Dialogs (D7.7) ---
-    /// A dialog's page and the alert.
+    /// A dialog's page. Its buttons sit on a `card`.
     #[serde(with = "hex")]
     pub dialog: Color,
     /// A settings dialog's page list, at its left.
     #[serde(with = "hex")]
     pub dialog_nav: Color,
-    /// A dialog's footer, and the cards of rows on its page.
+    /// A dialog's footer, the cards of rows on its page, and a small
+    /// window or an alert, whose buttons sit straight on it.
     #[serde(with = "hex")]
     pub card: Color,
     /// A dialog's edge.
@@ -446,68 +487,68 @@ impl EditorTheme {
     pub fn ember_dark() -> Self {
         Self {
             // Surfaces, darkest to lightest
-            scene_view: rgb(0x0F, 0x10, 0x12),
-            window: rgb(0x12, 0x13, 0x15),
-            chrome: rgb(0x14, 0x15, 0x18),
-            dock: rgb(0x17, 0x18, 0x1B),
-            top_bar: rgb(0x17, 0x18, 0x1B),
-            status_bar: rgb(0x17, 0x18, 0x1B),
-            field: rgb(0x1A, 0x1B, 0x1F),
-            field_border: rgb(0x2B, 0x2D, 0x33),
-            line: rgb(0x26, 0x28, 0x2D),
-            raised: rgb(0x2A, 0x2C, 0x31),
-            raised_border: rgb(0x3A, 0x3D, 0x44),
-            button: rgb(0x2A, 0x2C, 0x32),
-            button_hover: rgb(0x33, 0x35, 0x3B),
-            button_pressed: rgb(0x23, 0x24, 0x28),
-            scrollbar: rgb(0x4A, 0x4D, 0x55),
+            scene_view: rgb(0x0B, 0x0C, 0x0E),
+            window: rgb(0x0B, 0x0C, 0x0E),
+            chrome: rgb(0x18, 0x19, 0x1D),
+            dock: rgb(0x18, 0x19, 0x1D),
+            top_bar: rgb(0x0B, 0x0C, 0x0E),
+            status_bar: rgb(0x0B, 0x0C, 0x0E),
+            field: rgb(0x11, 0x12, 0x14),
+            field_border: rgb(0x29, 0x2B, 0x31),
+            line: rgb(0x29, 0x2B, 0x31),
+            raised: rgb(0x25, 0x27, 0x2C),
+            raised_border: rgb(0x3B, 0x3E, 0x46),
+            button: rgb(0x22, 0x23, 0x28),
+            button_hover: rgb(0x2C, 0x2E, 0x34),
+            button_pressed: rgb(0x11, 0x12, 0x14),
+            scrollbar: rgb(0x3B, 0x3E, 0x46),
             overlay: rgba(0x06, 0x07, 0x09, 0x9E),
             shadow: rgba(0x00, 0x00, 0x00, 0x66),
 
             // Text
-            text_strong: rgb(0xF1, 0xF2, 0xF4),
-            text: rgb(0xD5, 0xD8, 0xDE),
-            text_secondary: rgb(0xA9, 0xAD, 0xB6),
-            text_muted: rgb(0x99, 0x9E, 0xA7),
-            text_disabled: rgb(0x55, 0x58, 0x5F),
+            text_strong: rgb(0xF2, 0xF3, 0xF5),
+            text: rgb(0xCD, 0xD0, 0xD6),
+            text_secondary: rgb(0x9C, 0xA1, 0xAB),
+            text_muted: rgb(0x9C, 0xA1, 0xAB),
+            text_disabled: rgb(0x5D, 0x62, 0x6C),
 
             // The accent
             accent: rgb(0xF2, 0x8C, 0x38),
             accent_hover: rgb(0xF5, 0xA1, 0x5A),
             accent_text: rgb(0x1A, 0x12, 0x08),
             accent_text_alt: rgb(0xFF, 0xFF, 0xFF),
-            accent_fg: rgb(0xF5, 0xA1, 0x5A),
-            selection: rgb(0x3A, 0x2A, 0x1C),
-            selection_text: rgb(0xFF, 0xE2, 0xC4),
-            tab_active: rgb(0x2A, 0x25, 0x20),
-            tab_active_text: rgb(0xFF, 0xD3, 0xA8),
+            accent_fg: rgb(0xFF, 0xB1, 0x72),
+            selection: rgb(0x35, 0x26, 0x1A),
+            selection_text: rgb(0xF2, 0xF3, 0xF5),
+            tab_active: rgb(0x22, 0x23, 0x28),
+            tab_active_text: rgb(0xF2, 0xF3, 0xF5),
             focus: rgb(0xF2, 0x8C, 0x38),
-            changed: rgb(0x6B, 0x4A, 0x2A),
+            changed: rgb(0xF2, 0xC1, 0x4E),
             picked: rgb(0xF2, 0xC1, 0x4E),
 
             // States
             // White reads at 4.9:1 on it (the proposal's #2E9E5B: 3.4:1).
             play: rgb(0x23, 0x80, 0x49),
-            stop: rgb(0xC2, 0x44, 0x3C),
-            playing_bar: rgb(0x1D, 0x5A, 0x38),
-            playing_frame: rgb(0x2E, 0x9E, 0x5B),
-            playing_text: rgb(0x8F, 0xE0, 0xAE),
-            warning: rgb(0xE8, 0xB0, 0x4E),
-            error: rgb(0xF8, 0x62, 0x56),
-            success: rgb(0x5B, 0xC0, 0x7A),
+            stop: rgb(0xBF, 0x41, 0x39),
+            playing_bar: rgb(0x16, 0x29, 0x1F),
+            playing_frame: rgb(0x4C, 0xC3, 0x8A),
+            playing_text: rgb(0x4C, 0xC3, 0x8A),
+            warning: rgb(0xF2, 0xC1, 0x4E),
+            error: rgb(0xFF, 0x7A, 0x6E),
+            success: rgb(0x4C, 0xC3, 0x8A),
 
             // Node kinds and axes
             kind_visual: rgb(0xE9, 0xA6, 0x6B),
             kind_physics: rgb(0x6C, 0xC4, 0xA8),
             kind_motion: rgb(0xB9, 0xA3, 0xE8),
             kind_base: rgb(0xA8, 0xAD, 0xB8),
-            axis_x: rgb(0xF0, 0x5A, 0x4E),
-            axis_y: rgb(0x5B, 0xC0, 0x7A),
+            axis_x: rgb(0xFF, 0x7A, 0x6E),
+            axis_y: rgb(0x5B, 0xC9, 0x8A),
 
             // Files, in the Project tab
             file_folder: rgb(0xC9, 0xA2, 0x6B),
             file_scene: rgb(0xF2, 0xA6, 0x5A),
-            file_script: rgb(0x7F, 0xB3, 0xF5),
+            file_script: rgb(0x85, 0xB8, 0xF8),
             file_image: rgb(0x6C, 0xC4, 0xA8),
             file_audio: rgb(0xC7, 0x9B, 0xF2),
             file_sprites: rgb(0x5F, 0xC7, 0xC9),
@@ -534,7 +575,7 @@ impl EditorTheme {
             profile_ui: rgb(0xE8, 0xC2, 0x5A),
             profile_draw: rgb(0xB9, 0xA3, 0xE8),
             profile_other: rgba(0x8C, 0x91, 0x9A, 0xB3),
-            console_value: rgb(0x9E, 0xD1, 0xFA),
+            console_value: rgb(0x85, 0xB8, 0xF8),
 
             // The logo
             flame_outer: rgb(0xD9, 0x48, 0x1F),
@@ -542,22 +583,22 @@ impl EditorTheme {
             flame_core: rgb(0xFF, 0xC7, 0x5A),
             flame_glow: rgba(0xF2, 0x8C, 0x38, 0x8C),
             // Dialogs
-            dialog: rgb(0x1F, 0x20, 0x24),
-            dialog_nav: rgb(0x18, 0x19, 0x1C),
-            card: rgb(0x1B, 0x1C, 0x20),
-            dialog_border: rgb(0x34, 0x36, 0x3C),
-            danger_bg: rgb(0x2A, 0x1E, 0x1D),
-            danger_border: rgb(0x4A, 0x2B, 0x29),
-            keycap: rgb(0x26, 0x28, 0x2D),
-            keycap_border: rgb(0x34, 0x36, 0x3C),
+            dialog: rgb(0x25, 0x27, 0x2C),
+            dialog_nav: rgb(0x18, 0x19, 0x1D),
+            card: rgb(0x18, 0x19, 0x1D),
+            dialog_border: rgb(0x3B, 0x3E, 0x46),
+            danger_bg: rgb(0x33, 0x1C, 0x1B),
+            danger_border: rgb(0x33, 0x1C, 0x1B),
+            keycap: rgb(0x22, 0x23, 0x28),
+            keycap_border: rgb(0x3B, 0x3E, 0x46),
             knob: rgb(0xFF, 0xFF, 0xFF),
-            switch_off: rgb(0x3A, 0x3D, 0x44),
+            switch_off: rgb(0x3B, 0x3E, 0x46),
             picture_canvas: rgb(0x5B, 0x4F, 0x7A),
             picture_more: rgb(0x3F, 0x36, 0x56),
 
             // Corners
             radius_field: 6.0,
-            radius_tab: 7.0,
+            radius_tab: 6.0,
             radius_tooltip: 8.0,
             radius_popup: 10.0,
         }
@@ -567,63 +608,63 @@ impl EditorTheme {
     /// ember accent, its text darkened to read on light grey.
     pub fn ember_light() -> Self {
         Self {
-            scene_view: rgb(0xDD, 0xD9, 0xD3),
-            window: rgb(0xF4, 0xF2, 0xEF),
-            chrome: rgb(0xEC, 0xE9, 0xE4),
-            dock: rgb(0xE8, 0xE5, 0xE0),
-            top_bar: rgb(0xE8, 0xE5, 0xE0),
-            status_bar: rgb(0xE8, 0xE5, 0xE0),
-            field: rgb(0xFB, 0xFA, 0xF8),
-            field_border: rgb(0xC4, 0xBE, 0xB6),
-            line: rgb(0xD6, 0xD1, 0xCA),
+            scene_view: rgb(0xE2, 0xDE, 0xD8),
+            window: rgb(0xE2, 0xDE, 0xD8),
+            chrome: rgb(0xF5, 0xF3, 0xEF),
+            dock: rgb(0xF5, 0xF3, 0xEF),
+            top_bar: rgb(0xE2, 0xDE, 0xD8),
+            status_bar: rgb(0xE2, 0xDE, 0xD8),
+            field: rgb(0xEC, 0xE8, 0xE2),
+            field_border: rgb(0xDD, 0xD8, 0xD0),
+            line: rgb(0xDD, 0xD8, 0xD0),
             raised: rgb(0xFF, 0xFF, 0xFF),
-            raised_border: rgb(0xC4, 0xBE, 0xB6),
-            button: rgb(0xF7, 0xF5, 0xF2),
-            button_hover: rgb(0xE2, 0xDE, 0xD8),
-            button_pressed: rgb(0xD6, 0xD1, 0xCA),
-            scrollbar: rgb(0xB5, 0xAF, 0xA6),
+            raised_border: rgb(0xBD, 0xB6, 0xAB),
+            button: rgb(0xFF, 0xFF, 0xFF),
+            button_hover: rgb(0xE9, 0xE5, 0xDF),
+            button_pressed: rgb(0xEC, 0xE8, 0xE2),
+            scrollbar: rgb(0xBD, 0xB6, 0xAB),
             overlay: rgba(0x1A, 0x1B, 0x1F, 0x66),
             shadow: rgba(0x00, 0x00, 0x00, 0x1F),
 
-            text_strong: rgb(0x17, 0x18, 0x1B),
-            text: rgb(0x2A, 0x2C, 0x31),
-            text_secondary: rgb(0x45, 0x48, 0x50),
-            text_muted: rgb(0x51, 0x55, 0x5D),
-            text_disabled: rgb(0xA0, 0x9A, 0x92),
+            text_strong: rgb(0x1C, 0x1A, 0x17),
+            text: rgb(0x3A, 0x37, 0x33),
+            text_secondary: rgb(0x5B, 0x56, 0x4F),
+            text_muted: rgb(0x5B, 0x56, 0x4F),
+            text_disabled: rgb(0x9B, 0x95, 0x8C),
 
             accent: rgb(0xF2, 0x8C, 0x38),
             accent_hover: rgb(0xF5, 0xA1, 0x5A),
             accent_text: rgb(0x1A, 0x12, 0x08),
             accent_text_alt: rgb(0xFF, 0xFF, 0xFF),
-            accent_fg: rgb(0x87, 0x3E, 0x08),
-            selection: rgb(0xF6, 0xD9, 0xBD),
-            selection_text: rgb(0x4A, 0x25, 0x08),
-            tab_active: rgb(0xF3, 0xDC, 0xC5),
-            tab_active_text: rgb(0x6B, 0x35, 0x10),
+            accent_fg: rgb(0x8A, 0x40, 0x06),
+            selection: rgb(0xFB, 0xE3, 0xCC),
+            selection_text: rgb(0x1C, 0x1A, 0x17),
+            tab_active: rgb(0xFF, 0xFF, 0xFF),
+            tab_active_text: rgb(0x1C, 0x1A, 0x17),
             focus: rgb(0xF2, 0x8C, 0x38),
-            changed: rgb(0xE3, 0xB9, 0x8F),
-            picked: rgb(0x7A, 0x4F, 0x00),
+            changed: rgb(0x6E, 0x4D, 0x00),
+            picked: rgb(0x6E, 0x4D, 0x00),
 
             // White reads at 4.9:1 on it (D7.6).
             play: rgb(0x23, 0x80, 0x49),
-            stop: rgb(0xC2, 0x44, 0x3C),
-            playing_bar: rgb(0xBF, 0xE3, 0xCC),
-            playing_frame: rgb(0x2E, 0x9E, 0x5B),
-            playing_text: rgb(0x1A, 0x6B, 0x3A),
-            warning: rgb(0x7A, 0x4F, 0x00),
-            error: rgb(0xA1, 0x20, 0x1A),
-            success: rgb(0x0F, 0x5E, 0x2B),
+            stop: rgb(0xBF, 0x41, 0x39),
+            playing_bar: rgb(0xD7, 0xEE, 0xE1),
+            playing_frame: rgb(0x17, 0x6A, 0x3F),
+            playing_text: rgb(0x17, 0x6A, 0x3F),
+            warning: rgb(0x6E, 0x4D, 0x00),
+            error: rgb(0xA8, 0x24, 0x18),
+            success: rgb(0x17, 0x6A, 0x3F),
 
-            kind_visual: rgb(0xB0, 0x60, 0x1E),
-            kind_physics: rgb(0x23, 0x87, 0x6B),
-            kind_motion: rgb(0x6B, 0x54, 0xB8),
-            kind_base: rgb(0x6B, 0x70, 0x80),
-            axis_x: rgb(0xD2, 0x38, 0x2C),
-            axis_y: rgb(0x2E, 0x9E, 0x4F),
+            kind_visual: rgb(0x8A, 0x49, 0x0C),
+            kind_physics: rgb(0x1A, 0x66, 0x50),
+            kind_motion: rgb(0x64, 0x44, 0xAE),
+            kind_base: rgb(0x54, 0x58, 0x5F),
+            axis_x: rgb(0xB3, 0x29, 0x1D),
+            axis_y: rgb(0x1B, 0x75, 0x47),
 
             file_folder: rgb(0x9A, 0x73, 0x38),
             file_scene: rgb(0xB0, 0x60, 0x1E),
-            file_script: rgb(0x2F, 0x6F, 0xC0),
+            file_script: rgb(0x1A, 0x58, 0x99),
             file_image: rgb(0x23, 0x87, 0x6B),
             file_audio: rgb(0x7A, 0x4F, 0xB8),
             file_sprites: rgb(0x1E, 0x8A, 0x8C),
@@ -646,28 +687,28 @@ impl EditorTheme {
             profile_ui: rgb(0xB8, 0x8A, 0x1E),
             profile_draw: rgb(0x6B, 0x54, 0xB8),
             profile_other: rgba(0x6B, 0x70, 0x80, 0xB3),
-            console_value: rgb(0x1F, 0x5F, 0x9E),
+            console_value: rgb(0x1A, 0x58, 0x99),
 
             flame_outer: rgb(0xD9, 0x48, 0x1F),
             flame_mid: rgb(0xF2, 0x8C, 0x38),
             flame_core: rgb(0xFF, 0xC7, 0x5A),
             flame_glow: rgba(0xF2, 0x8C, 0x38, 0x59),
 
-            dialog: rgb(0xFB, 0xFA, 0xF8),
-            dialog_nav: rgb(0xEF, 0xEC, 0xE8),
-            card: rgb(0xFF, 0xFF, 0xFF),
-            dialog_border: rgb(0xC4, 0xBE, 0xB6),
-            danger_bg: rgb(0xFB, 0xE9, 0xE7),
-            danger_border: rgb(0xE8, 0xB4, 0xAE),
-            keycap: rgb(0xF4, 0xF2, 0xEF),
-            keycap_border: rgb(0xC4, 0xBE, 0xB6),
+            dialog: rgb(0xFF, 0xFF, 0xFF),
+            dialog_nav: rgb(0xF5, 0xF3, 0xEF),
+            card: rgb(0xF5, 0xF3, 0xEF),
+            dialog_border: rgb(0xBD, 0xB6, 0xAB),
+            danger_bg: rgb(0xFA, 0xDF, 0xDB),
+            danger_border: rgb(0xFA, 0xDF, 0xDB),
+            keycap: rgb(0xFF, 0xFF, 0xFF),
+            keycap_border: rgb(0xBD, 0xB6, 0xAB),
             knob: rgb(0xFF, 0xFF, 0xFF),
-            switch_off: rgb(0xB5, 0xAF, 0xA6),
+            switch_off: rgb(0xBD, 0xB6, 0xAB),
             picture_canvas: rgb(0x8F, 0x7F, 0xBF),
             picture_more: rgb(0xCF, 0xC6, 0xE6),
 
             radius_field: 6.0,
-            radius_tab: 7.0,
+            radius_tab: 6.0,
             radius_tooltip: 8.0,
             radius_popup: 10.0,
         }
@@ -692,9 +733,9 @@ impl EditorTheme {
     }
 
     /// This theme with `accent` as its accent: the main buttons, the
-    /// focus, selected rows and tabs follow, each kept readable (the
-    /// text on the accent black or white, the accent as text and the
-    /// selection's text moved toward the strongest text).
+    /// focus and selected rows follow, each kept readable (the text on
+    /// the accent black or white, the accent as text moved toward the
+    /// strongest text).
     pub fn with_accent(&self, accent: Color) -> Self {
         let mut t = self.clone();
         if accent == self.accent {
@@ -710,21 +751,10 @@ impl EditorTheme {
         } else {
             white
         };
-        // Selected rows and tabs: the accent over the dock; their text
-        // the accent toward the strongest text, until it reads.
-        t.selection = mix(self.dock, accent, 0.24);
-        t.tab_active = mix(self.dock, accent, 0.14);
-        let readable = |on: Color, start: f32| {
-            let mut k = start;
-            let mut c = mix(accent, self.text_strong, k);
-            while ember_ui::contrast(c, on) < 4.5 && k < 1.0 {
-                k = (k + 0.1).min(1.0);
-                c = mix(accent, self.text_strong, k);
-            }
-            c
-        };
-        t.selection_text = readable(t.selection, 0.6);
-        t.tab_active_text = readable(t.tab_active, 0.5);
+        // Selected rows: the accent over the dock, under the strongest
+        // text.
+        // The current tab stays neutral: the accent marks what is selected.
+        t.selection = mix(self.dock, accent, 0.15);
         // As text it must read on the lightest and darkest surfaces.
         let mut k = 0.0;
         loop {
@@ -752,9 +782,6 @@ impl EditorTheme {
             &mut t.accent_hover,
             &mut t.accent_text,
             &mut t.selection,
-            &mut t.tab_active,
-            &mut t.selection_text,
-            &mut t.tab_active_text,
             &mut t.accent_fg,
             &mut t.gizmo_multi,
         ] {
@@ -893,6 +920,36 @@ impl EditorTheme {
         (theme, problems)
     }
 
+    /// The ink and the tint of `tone`: a chip's text and its fill, a
+    /// changed row's mark and its background. The inks are tokens, so a
+    /// theme file's follow; the tints go with a light or a dark theme.
+    pub fn tone(&self, tone: Tone) -> ToneColors {
+        let light = luma(self.dock) > 0.5;
+        let pick = |on_dark, on_light| if light { on_light } else { on_dark };
+        let (ink, tint) = match tone {
+            Tone::Plain => (self.text, self.button),
+            Tone::Accent => (self.accent_fg, self.selection),
+            Tone::Live => (
+                self.playing_text,
+                pick(rgb(0x16, 0x29, 0x1F), rgb(0xD7, 0xEE, 0xE1)),
+            ),
+            Tone::Held => (
+                self.picked,
+                pick(rgb(0x2E, 0x27, 0x15), rgb(0xF7, 0xE8, 0xBF)),
+            ),
+            Tone::Ai => (
+                pick(rgb(0xB0, 0x9C, 0xFF), rgb(0x5B, 0x3F, 0xC4)),
+                pick(rgb(0x25, 0x20, 0x38), rgb(0xE6, 0xE0, 0xFA)),
+            ),
+            Tone::Error => (self.error, self.danger_bg),
+            Tone::Info => (
+                self.console_value,
+                pick(rgb(0x18, 0x25, 0x36), rgb(0xDC, 0xE8, 0xF7)),
+            ),
+        };
+        ToneColors { ink, tint }
+    }
+
     /// The accent at `alpha`: a highlight over a picture or a terminal.
     pub fn accent_alpha(&self, alpha: f32) -> Color {
         Color::new(self.accent.r, self.accent.g, self.accent.b, alpha)
@@ -915,7 +972,8 @@ impl EditorTheme {
         t.text = self.text;
         t.text_dim = self.text_muted;
         t.panel_bg = self.dock;
-        t.panel_border = self.raised_border;
+        // A button has no edge of its own: its border is its fill.
+        t.panel_border = self.button;
         t.button_bg_normal = self.button;
         t.button_bg_hover = self.button_hover;
         t.button_bg_pressed = self.button_pressed;
@@ -1083,6 +1141,14 @@ pub fn theme() -> Theme {
     palette().ui_theme()
 }
 
+/// How the editor's tooltips look: a raised box that comes a little
+/// sooner, the shortcut in it drawn as a key cap.
+pub fn tooltip_style(p: &EditorTheme) -> ember_ui::TooltipStyle {
+    ember_ui::TooltipStyle::new(p.raised, p.raised_border)
+        .with_delay(0.4)
+        .with_keys()
+}
+
 /// The current accent at `alpha`.
 pub fn accent_alpha(alpha: f32) -> Color {
     palette().accent_alpha(alpha)
@@ -1111,6 +1177,24 @@ pub fn popup() -> Panel {
         .floating()
 }
 
+/// The bar a view's tools float in: its corners, its padding and the
+/// gap between its buttons.
+pub const FLOAT_RADIUS: f32 = 9.0;
+pub const FLOAT_PAD: f32 = 3.0;
+pub const FLOAT_GAP: f32 = 1.0;
+
+/// Light a floating bar's icon button: its fill, and its icon in the
+/// accent.
+pub(super) fn light_icon(b: &mut Button, on: bool) {
+    b.set_selected(on);
+    let tint = on.then(|| palette().accent_fg);
+    if let Some(icon) = b.icon
+        && icon.tint != tint
+    {
+        b.set_icon(Some(ButtonIcon { tint, ..icon }));
+    }
+}
+
 /// A 1 px line in a box (vertical in an `HBox`, horizontal in a `VBox`).
 pub fn separator(tree: &mut NodeTree, parent: NodeId, vertical: bool) -> NodeId {
     let size = if vertical {
@@ -1123,6 +1207,7 @@ pub fn separator(tree: &mut NodeTree, parent: NodeId, vertical: bool) -> NodeId 
         parent,
         Panel::new()
             .with_background(palette().line)
+            .with_border(0.0, None)
             .with_min_size(size),
     )
 }
@@ -1202,8 +1287,7 @@ mod tests {
         ] {
             assert!(scale.contains(&named), "{named} is a step of the scale");
         }
-        assert_eq!(CONTROL_H % 4.0, 0.0);
-        assert_eq!(ROW_H % 4.0, 0.0);
+        assert_eq!((ROW_H, CONTROL_H), (24.0, 26.0), "the approved sizes");
     }
 
     fn check(texts: &[(&str, Color)], surfaces: &[(&str, Color)]) {
@@ -1319,6 +1403,36 @@ mod tests {
     }
 
     #[test]
+    fn a_button_shows_on_a_dock_and_on_a_dialog_s_card() {
+        // It has no edge: its fill must differ from what is under it.
+        for p in presets() {
+            assert_eq!(p.ui_theme().panel_border, p.button);
+            for under in [p.dock, p.card, p.top_bar] {
+                assert_ne!(p.button, under);
+            }
+        }
+    }
+
+    #[test]
+    fn every_tone_reads_on_its_tint_and_on_a_panel() {
+        for p in presets() {
+            for tone in [
+                Tone::Plain,
+                Tone::Accent,
+                Tone::Live,
+                Tone::Held,
+                Tone::Ai,
+                Tone::Error,
+                Tone::Info,
+            ] {
+                let c = p.tone(tone);
+                let name = format!("{tone:?}");
+                check(&[(&name, c.ink)], &[("its tint", c.tint), ("dock", p.dock)]);
+            }
+        }
+    }
+
+    #[test]
     fn the_playing_bar_and_the_buttons_read() {
         let p = EditorTheme::ember_dark();
         check(
@@ -1352,7 +1466,7 @@ mod tests {
     fn the_theme_is_rounded_and_orange() {
         let t = EditorTheme::ember_dark().ui_theme();
         assert_eq!(t.corner_radius, 6.0);
-        assert_eq!(t.tab_radius, 7.0);
+        assert_eq!(t.tab_radius, 6.0);
         assert_eq!(t.tooltip_radius, 8.0);
         assert_eq!(t.popup_radius, 10.0);
         assert_eq!(t.accent, rgb(0xF2, 0x8C, 0x38));

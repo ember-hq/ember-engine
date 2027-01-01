@@ -117,6 +117,21 @@ fn click_at(e: &mut Editor, pos: glam::Vec2) {
     settle(e);
 }
 
+/// A wheel over the strips, `by` points down.
+fn scroll(e: &mut Editor, by: f32) {
+    use ember_ui::prelude::Control;
+    let r = strips(e).rect();
+    step(
+        e,
+        Input {
+            mouse_pos: glam::Vec2::new(r.x + r.w - 4.0, r.y + 30.0),
+            mouse_wheel: glam::Vec2::new(0.0, -by),
+            ..Input::default()
+        },
+    );
+    settle(e);
+}
+
 fn file(dir: &Path) -> MixFile {
     MixFile::from_ron(&std::fs::read_to_string(dir.join("sound.emix")).unwrap()).unwrap()
 }
@@ -146,6 +161,8 @@ fn bars_and_switches_write_the_file_and_undo_takes_them_back() {
         file(&dir).groups["effects"].effects[..],
         [MixEffect::Echo { .. }]
     ));
+    // Under the other cards in a window this wide.
+    scroll(&mut e, 400.0);
     let feedback = strips(&e).detail_point("feedback", 0.99).unwrap();
     click_at(&mut e, feedback);
     assert!(matches!(
@@ -154,6 +171,7 @@ fn bars_and_switches_write_the_file_and_undo_takes_them_back() {
     ));
 
     // Under what it ducks: nothing, music, voice.
+    scroll(&mut e, -400.0);
     let on = strips(&e).detail_point("Ducks under", 0.9).unwrap();
     click_at(&mut e, on);
     assert_eq!(file(&dir).ducking[0].under, "music");
@@ -166,6 +184,44 @@ fn bars_and_switches_write_the_file_and_undo_takes_them_back() {
         sound(&mut e, SoundCommand::Undo);
     }
     assert!(!dir.join("sound.emix").exists(), "back to no file");
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
+#[test]
+fn the_dashed_strip_asks_for_a_name_and_makes_the_group() {
+    let (mut e, dir) = editor();
+    // Right after the last strip, past what fits: scrolled to.
+    let over = strips(&e).strip_point(0, 0);
+    step(
+        &mut e,
+        Input {
+            mouse_pos: over,
+            mouse_wheel: glam::Vec2::new(-900.0, 0.0),
+            ..Input::default()
+        },
+    );
+    settle(&mut e);
+    let last = strips(&e).show.strips.len() - 1;
+    let add = strips(&e).strip_point(last, 0) + glam::Vec2::new(36.0 + 6.0 + 22.0, 20.0);
+    click_at(&mut e, add);
+    assert!(!dir.join("sound.emix").exists(), "nothing made yet");
+    step(
+        &mut e,
+        Input {
+            chars_typed: vec!['c', 'a', 'v', 'e'],
+            ..Input::default()
+        },
+    );
+    step(
+        &mut e,
+        Input {
+            keys_pressed: [ember_input::Key::Enter].into(),
+            ..Input::default()
+        },
+    );
+    settle(&mut e);
+    assert!(file(&dir).groups.contains_key("cave"));
+    assert_eq!(strips(&e).show.detail.name, "cave");
     std::fs::remove_dir_all(&dir).unwrap();
 }
 

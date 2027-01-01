@@ -61,12 +61,12 @@ use std::sync::Arc;
 /// Scene tab's filter strip, so the two tabs' fields sit alike.
 pub const BAR_H: f32 = super::outline::FILTER_H;
 /// Indent per folder level: the chevron's width, as the Scene tab's.
-const INDENT: f32 = space::LG;
+const INDENT: f32 = super::outline::INDENT;
 /// The chevron's column, and its icon.
 const FOLD_W: f32 = space::ICON;
 const SMALL_ICON: f32 = space::ICON;
 /// A row's file icon: the grid size, as the Scene tab's.
-const ROW_ICON: f32 = 20.0;
+const ROW_ICON: f32 = space::ICON;
 /// The bar's icon buttons.
 const BAR_BUTTON: f32 = CONTROL_H;
 /// The row menu's width.

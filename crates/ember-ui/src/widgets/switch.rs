@@ -40,6 +40,8 @@ pub struct Switch {
     base: ControlBase,
     on: bool,
     disabled: bool,
+    /// The track's size.
+    track: Vec2,
     /// Where the knob is: 0 at the off end, 1 at the on end. It follows
     /// `on` over [`MOTION_TIME`](crate::MOTION_TIME).
     travel: f32,
@@ -55,8 +57,15 @@ impl Switch {
             base: ControlBase::new(),
             on,
             disabled: false,
+            track: SWITCH_SIZE,
             travel: if on { 1.0 } else { 0.0 },
         }
+    }
+
+    /// A track of `size` instead of [`SWITCH_SIZE`] (v0.6.4).
+    pub fn with_track(mut self, size: Vec2) -> Self {
+        self.track = size;
+        self
     }
 
     /// Where the knob is between the off end (0) and the on end (1):
@@ -98,11 +107,11 @@ impl Switch {
         self.base.emit(move |switch| Toggled { switch, on });
     }
 
-    /// The track: [`SWITCH_SIZE`] at the left middle of its rect.
+    /// The track, at the right middle of its rect.
     pub fn track_rect(&self) -> Rect {
         let r = self.rect();
-        let w = SWITCH_SIZE.x.min(r.w);
-        let h = SWITCH_SIZE.y.min(r.h);
+        let w = self.track.x.min(r.w);
+        let h = self.track.y.min(r.h);
         Rect::new(r.x + r.w - w, r.y + (r.h - h) / 2.0, w, h)
     }
 
@@ -142,7 +151,7 @@ impl Control for Switch {
     }
 
     fn measure(&self, _available: Vec2, _m: &crate::Measure) -> Vec2 {
-        SWITCH_SIZE.max(self.min_size())
+        self.track.max(self.min_size())
     }
 
     fn focusable(&self) -> bool {
@@ -263,6 +272,14 @@ mod tests {
         assert_eq!(s.travel(), 1.0);
         s.set_on(false);
         assert_eq!(s.travel(), 0.0);
+    }
+
+    #[test]
+    fn a_track_of_another_size_keeps_the_knob_inside() {
+        let mut s = Switch::new(true).with_track(Vec2::new(30.0, 18.0));
+        s.set_rect(Rect::new(0.0, 0.0, 60.0, 26.0));
+        assert_eq!(s.track_rect(), Rect::new(30.0, 4.0, 30.0, 18.0));
+        assert_eq!(s.knob_rect(), Rect::new(44.0, 6.0, 14.0, 14.0));
     }
 
     #[test]

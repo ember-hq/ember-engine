@@ -141,17 +141,19 @@ was, second by second. It runs with no window and no sound card
 
 ## The Sound tab
 
-In the editor's bottom dock, **Sound** has a strip for each group: its
-volume, **M**ute, **S**olo and a button that plays one of its sounds (one
-`clips` puts there, or one a player of the scene plays). Click a name for the
-rest of that group on the right: low-pass and high-pass, echo, and which
-group it ducks under. Each change is written to `sound.emix` at once, and
-Undo takes it back, changes made by a script or an AI tool included.
+In the editor's bottom dock, **Sound** is a mixer: a strip for each group,
+with its volume in decibels beside how loud it is, **M**ute and **S**olo. A
+double click on a fader puts it back to 0 dB, the sound as it was recorded.
+**+ Group** adds a group. Click a strip for the rest of it on the right: what
+sounds in it now, **Hear it**, which plays one of its sounds (one `clips` puts
+there, or one a player of the scene plays), and a card with a switch for each
+effect: low-pass, high-pass, echo, and ducking under another group. Each
+change is written to `sound.emix` at once, and Undo takes it back, changes
+made by a script or an AI tool included.
 
-Play in the editor has the sound the game will have. While it runs, each
-strip shows what sounds in it and how loud. Mute, solo and **Quiet** are the
-editor's own: nothing of them is saved, and the game does not see them. A
-game that is paused or held makes no sound.
+Play in the editor has the sound the game will have. Mute, solo and **Mute
+the editor** are the editor's own: nothing of them is saved, and the game does
+not see them. A game that is paused or held makes no sound.
 
 In the inspector, `volume_group` is a list of the project's groups; `(by
 kind)` leaves it to the kind of sound.

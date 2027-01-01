@@ -7,8 +7,21 @@ the starter kit.
 
 ## [Unreleased]
 
+### Changed
+
+- **The editor's new look, its first part**: darker ground, calmer
+  panels, 24 px rows and 26 px controls, in Ember Dark and Ember Light.
+  One colour has one meaning: orange is yours, green is running, amber is
+  held or changed, violet is an AI's, red is broken, blue is a name. The
+  Sound tab has real sliders, switches and level meters, and a tooltip
+  shows its shortcut as a key. Its text is in Inter, its values in
+  JetBrains Mono, now with Cyrillic and all of Latin. A `theme.json` still works. Games look the
+  same: the changes are the editor's own.
+
 ### Added
 
+- **For a game's UI, in Rust**: `UiRoot::set_tooltip_style` and
+  `Switch::with_track`.
 - **Debugging** (ADR-163): click a line number to stop the game there; the
   call stack, variables, watches and stepping (F5, F10, F11), in Play, in a
   window and in replays. MCP tools `set_breakpoints`, `debug_state`,
