@@ -234,11 +234,16 @@ impl EditorApp {
         };
         Some(match call.op.as_str() {
             "status" => Ok(self.bridge_status()),
+            "set_breakpoints" | "debug_state" | "debug_step" | "debug_eval" => {
+                let canvas = game_canvas(self.viewport, &self.layout);
+                let mut rendering = ember_servers::Canvas::new(ctx.render(), canvas);
+                self.bridge_debug(&call.op, args, who, &mut rendering)
+            }
             "tree" => self.bridge_tree(args),
             "inspect" => self.bridge_inspect(args),
             "selection" => Ok(json!({ "selection": self.selection_paths() })),
             "select" => self.bridge_select(args, who),
-            "run_luau" if self.play.is_some() => editing().map(|()| Value::Null),
+            "run_luau" if self.game_here() => editing().map(|()| Value::Null),
             "run_luau" => self.bridge_luau(args, who, ctx),
             "animation_read" if args["machines"] == true => {
                 self.bridge_animation(args, "machines", who)
@@ -256,7 +261,7 @@ impl EditorApp {
                     ),
                 }
             }
-            "skeleton_change" if self.play.is_some() => editing().map(|()| Value::Null),
+            "skeleton_change" if self.game_here() => editing().map(|()| Value::Null),
             "skeleton_change" => skeleton_luau(args)
                 .and_then(|code| self.bridge_luau(&json!({ "code": code }), who, ctx)),
             "sound_read" => self.bridge_sound(args, "read", who),
@@ -347,16 +352,16 @@ impl EditorApp {
                 Ok(json!({
                     "lines": lines,
                     "total": self.output.len(),
-                    "playing": self.play.is_some(),
+                    "playing": self.game_here(),
                 }))
             }
             "play" => {
-                if self.play.is_some() {
+                if self.game_here() {
                     return Some(Err("the game is already playing".into()));
                 }
                 let current = args["scene"].as_str() == Some("current");
                 self.play_scene(ctx.render(), current);
-                if self.play.is_some() {
+                if self.game_here() {
                     // Held from the first step, so a client's frames start
                     // at the same place every time.
                     self.paused = args["held"].as_bool() == Some(true);
@@ -372,7 +377,7 @@ impl EditorApp {
                 }
             }
             "stop" => {
-                if self.play.is_none() {
+                if !self.game_here() {
                     return Some(Err("the game is not playing".into()));
                 }
                 self.stop(&format!("Stopped by {who} through the bridge"));
@@ -446,7 +451,7 @@ impl EditorApp {
                 });
                 return None;
             }
-            "undo" | "redo" if self.play.is_some() => editing().map(|()| Value::Null),
+            "undo" | "redo" if self.game_here() => editing().map(|()| Value::Null),
             "undo" | "redo" => {
                 let undo = call.op == "undo";
                 let done = if undo {
@@ -505,11 +510,16 @@ impl EditorApp {
     }
 
     pub(super) fn bridge_status(&self) -> Value {
+        let stopped = self.debug_stop().map(|stop| {
+            let top = stop.frames.first();
+            json!({ "path": top.map(|f| &f.path), "line": top.map(|f| f.line) })
+        });
         json!({
+            "stopped_at": stopped,
             "game": self.project.as_ref().map(|(_, n)| n.clone()),
             "scene": self.scene_name(),
             "unsaved": self.doc.is_dirty(),
-            "playing": self.play.is_some(),
+            "playing": self.game_here(),
             "playing_scene": self.play.as_ref().map(|_| {
                 self.playing_scene.clone().unwrap_or_else(|| "the open scene".into())
             }),
@@ -610,7 +620,7 @@ impl EditorApp {
         Ok(json!({
             "scene": self.scene_name(),
             "unsaved": self.doc.is_dirty(),
-            "playing": self.play.is_some(),
+            "playing": self.game_here(),
             "nodes": nodes,
         }))
     }
@@ -730,7 +740,7 @@ impl EditorApp {
 
     /// A line in the running game (D2's console).
     fn bridge_console(&mut self, args: &Value, who: &str, ctx: &mut NodeContext) -> Reply {
-        if self.play.is_none() {
+        if !self.game_here() {
             return Err(
                 "no game is playing: call play_game first (run_luau edits the scene)".into(),
             );

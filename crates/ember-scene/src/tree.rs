@@ -2542,7 +2542,10 @@ impl NodeTree {
         if let Some(script) = self.scripts.get_mut(&id) {
             script.fail();
         }
-        ember_core::log_error!("⚠️  script error: {message}");
+        // A debugger's Stop ends the script: not a mistake to report.
+        if !message.ends_with("stopped by the debugger") {
+            ember_core::log_error!("⚠️  script error: {message}");
+        }
         self.script_errors.push(message);
     }
 

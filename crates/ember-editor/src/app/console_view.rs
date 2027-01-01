@@ -1125,7 +1125,7 @@ impl super::EditorApp {
     /// Escape in the console: the keys go back to the editor, or the game.
     pub(super) fn blur_console(&mut self, ctx: &mut NodeContext) {
         self.focus_console(ctx, false);
-        if self.play.is_some() {
+        if self.game_here() {
             self.status = "The keys are the game's again — F5 stops".into();
         }
     }
@@ -1160,7 +1160,12 @@ impl super::EditorApp {
         rendering: &mut dyn ember_servers::RenderingServer,
     ) -> ember_scene::ConsoleReply {
         let line = line.trim();
-        let playing = self.play.is_some();
+        if self.debug.paused() {
+            let reply = self.console_in_stop(line, rendering);
+            self.console.record(line, true, &reply);
+            return reply;
+        }
+        let playing = self.game_here();
         let reply = match self.play.as_mut() {
             Some(play) => {
                 let reply = play.console(line, rendering, self.doc.classes());
@@ -1178,6 +1183,23 @@ impl super::EditorApp {
         };
         self.console.record(line, playing, &reply);
         reply
+    }
+
+    /// A console line while stopped in a script (ADR-163): run as the
+    /// stack frame the Debug panel shows would see it.
+    fn console_in_stop(
+        &mut self,
+        line: &str,
+        rendering: &mut dyn ember_servers::RenderingServer,
+    ) -> ember_scene::ConsoleReply {
+        match self.debug_eval(self.debug_level(), line, rendering) {
+            Ok(answer) => ember_scene::ConsoleReply {
+                printed: Vec::new(),
+                value: (answer.value.kind != "nil").then_some(answer.value.value),
+                error: None,
+            },
+            Err(e) => ember_scene::ConsoleReply::failed(e),
+        }
     }
 
     /// A console line on the open scene: the document is lent to the
@@ -1200,9 +1222,18 @@ impl super::EditorApp {
         let from = self.doc.path().map(std::path::Path::to_path_buf);
         let doc = std::mem::replace(&mut self.doc, crate::console::stand_in(classes.clone()));
         let report = self.review_report();
-        let run = crate::review::with_report(report, || {
-            crate::console::run_on_document(&dir, classes, doc, scene, line)
+        let (run, asked) = crate::debugging::asking(|| {
+            crate::review::with_report(report, || {
+                crate::console::run_on_document(&dir, classes, doc, scene, line)
+            })
         });
+        for (path, lines) in asked {
+            let breakpoint = |line| ember_script::debug::Breakpoint {
+                line,
+                condition: None,
+            };
+            self.set_breakpoints(&path, lines.into_iter().map(breakpoint).collect());
+        }
         self.doc = run.doc;
         self.scene_given_back(run.replaced, from, rendering);
         run.reply

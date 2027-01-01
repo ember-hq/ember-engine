@@ -172,7 +172,9 @@ impl EditorApp {
         }
         // The user left the game's picture: the frames cannot run.
         if self.control.driving() {
-            if self.play.is_none() {
+            if self.debug.paused() {
+                self.finish_drive(Some("stopped at a breakpoint: see debug_state"));
+            } else if self.play.is_none() {
                 self.finish_drive(Some("the user left the running game"));
             }
             self.pace.poke();
@@ -274,6 +276,9 @@ impl EditorApp {
             Some(n) if (1..=FRAMES_MAX).contains(&n) => n as u32,
             _ => return Err(format!("`frames` is a number from 1 to {FRAMES_MAX}")),
         };
+        if self.debug.paused() {
+            return Err("the game is stopped in a script: debug_step goes on".into());
+        }
         if self.play.is_none() {
             return Err(if self.backstage.is_some() {
                 "the user is on the Scene tab: the game's picture is not in front".into()

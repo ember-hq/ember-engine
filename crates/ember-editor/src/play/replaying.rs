@@ -66,6 +66,19 @@ impl PlaySession {
         recording: Recording,
         unsaved: HashMap<String, String>,
     ) -> Result<Self, EditorError> {
+        Self::start_replay_debugged(doc, action_map, rendering, recording, unsaved, None)
+    }
+
+    /// [`start_replay`](Self::start_replay), stopping at `debugger`'s
+    /// breakpoints as the run plays.
+    pub(crate) fn start_replay_debugged(
+        doc: &Document,
+        action_map: Option<&ActionMap>,
+        rendering: &mut dyn RenderingServer,
+        recording: Recording,
+        unsaved: HashMap<String, String>,
+        debugger: Option<&ember_script::debug::Debugger>,
+    ) -> Result<Self, EditorError> {
         let scratch = Scratch::holding(&recording).map_err(|e| EditorError::Io(e.to_string()))?;
         let first = recording.frames.first().and_then(|f| f.canvas);
         let canvas = first.unwrap_or_else(|| {
@@ -75,11 +88,13 @@ impl PlaySession {
         let mut play = Self::start_seeded(
             doc,
             action_map,
-            &mut Canvas::new(rendering, rect(canvas)),
             unsaved,
             recording.header.seed,
             Some(scratch),
+            debugger,
         )?;
+        // `ready` first, as in a run: `start_seeded` leaves it to us.
+        play.ready_or_err(&mut Canvas::new(rendering, rect(canvas)), doc.classes())?;
         play.replaying = Some(Replaying {
             recording,
             next: 0,

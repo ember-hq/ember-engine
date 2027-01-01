@@ -42,6 +42,7 @@ pub mod autosave;
 mod bones;
 pub mod bridge_view;
 pub mod console_view;
+mod debug_view;
 pub mod dev_parts;
 pub mod dialog;
 pub mod docks;
@@ -484,6 +485,7 @@ enum Request {
     Play(play_control::PlayEntry),
     /// A button of the AI review.
     Replay(replay_view::ReplayAction),
+    Debug(debug_view::DebugAction),
     Review(review_view::ReviewAction),
     Select(NodeId),
     Edit {
@@ -861,6 +863,7 @@ pub struct EditorApp {
     step_once: bool,
     control: play_control::PlayControl,
     review: review_view::ReviewState,
+    debug: debug_view::DebugView,
     replay: replay_view::ReplayView,
     /// A frame of the game ran since the last of the editor's.
     ran_play: bool,
@@ -995,6 +998,7 @@ impl EditorApp {
             step_once: false,
             control: Default::default(),
             review: Default::default(),
+            debug: Default::default(),
             replay: Default::default(),
             scene_paused: false,
             ran_play: false,
@@ -1123,13 +1127,13 @@ impl EditorApp {
 
     /// A game runs, here or in a window (D7.6).
     pub fn running(&self) -> bool {
-        self.play.is_some() || self.backstage.is_some() || self.play_window.is_some()
+        self.game_here() || self.backstage.is_some() || self.play_window.is_some()
     }
 
     /// The running game's picture is in front (the Game tab), not the
     /// scene: editing is off.
     pub fn game_front(&self) -> bool {
-        self.play.is_some()
+        self.game_here()
     }
 
     /// The game runs in its own window (⇧F5).
@@ -1186,8 +1190,8 @@ impl EditorApp {
         let main = if current { None } else { self.main_scene() };
         let what = main.clone().unwrap_or_else(|| self.play_name());
         self.begin_play_output(&what);
-        let canvas = game_canvas(self.viewport, &self.layout);
-        let rendering = &mut ember_servers::Canvas::new(rendering, canvas);
+        let debugging = self.debug.begin();
+        let debugger = debugging.debugger().clone();
         let started = match &main {
             Some(rel) => {
                 let (dir, _) = self.project.clone().expect("a main scene has a project");
@@ -1197,11 +1201,16 @@ impl EditorApp {
                         Document::open_with(dir.join(rel), self.doc.shared_classes(), assets)
                     })
                     .and_then(|doc| {
-                        PlaySession::start_with(&doc, self.action_map.as_ref(), rendering, unsaved)
+                        PlaySession::start_prepared(
+                            &doc,
+                            self.action_map.as_ref(),
+                            unsaved,
+                            &debugger,
+                        )
                     })
             }
             None => {
-                PlaySession::start_with(&self.doc, self.action_map.as_ref(), rendering, unsaved)
+                PlaySession::start_prepared(&self.doc, self.action_map.as_ref(), unsaved, &debugger)
             }
         };
         match started {
@@ -1220,6 +1229,7 @@ impl EditorApp {
                 self.control.reset();
                 self.fps = 0.0;
                 self.last_play = Some((crate::prefs::PlayDefault::Editor, current));
+                self.game_turn(0.0, true, rendering);
             }
             Err(e) => {
                 self.output
@@ -1298,6 +1308,14 @@ impl EditorApp {
     /// or end the game's window; the document is as it was.
     pub fn stop(&mut self, why: &str) {
         self.finish_drive(Some(why));
+        if self.play.is_none()
+            && self.play_window.is_none()
+            && let Some((play, lines)) = self.debug.unwind()
+        {
+            self.output.extend(lines);
+            self.play = Some(play);
+        }
+        self.debug.end();
         self.control.reset();
         self.replay.reset();
         self.play_script = false;
@@ -1378,7 +1396,13 @@ impl EditorApp {
         let player = crate::export::player_dir()
             .map(|d| crate::play_window::player_in(&d))
             .unwrap_or_else(|| crate::play_window::player_in(std::path::Path::new(".")));
-        match crate::play_window::PlayWindow::start(&player, &dir, scene.as_deref()) {
+        match crate::play_window::PlayWindow::start_debugged(
+            &player,
+            &dir,
+            scene.as_deref(),
+            &self.debug.breakpoints(),
+            self.debug.stops_on_error(),
+        ) {
             Ok(window) => {
                 self.status = "Playing in a window — F5 or Stop ends it".into();
                 self.play_window = Some(window);
@@ -1451,12 +1475,15 @@ impl EditorApp {
             return;
         };
         let lines = window.take_output();
+        let said = window.take_debug();
         let state = window.poll();
         self.output.extend(lines);
+        self.window_debug(said);
         self.sync_profiling();
         self.record_window_profiles();
         if let crate::play_window::WindowState::Exited(code) = state {
             let mut window = self.play_window.take().expect("polled");
+            self.debug.end();
             self.output.extend(window.finish());
             match code {
                 Some(0) => {
@@ -1580,6 +1607,16 @@ impl EditorApp {
             ) = request
             {
                 self.script_command(c, ctx);
+            } else if self.debug.paused()
+                && let Some(panels) = self.panels
+                && match &request {
+                    Request::Command(c) => is_strip_command(c),
+                    Request::Debug(_) => true,
+                    _ => false,
+                }
+            {
+                // Stopped at a line: its panel and the console are heard.
+                self.apply(request, ctx, panels);
             }
         }
         let input = ctx.input().clone();
@@ -1648,7 +1685,7 @@ impl EditorApp {
         input: &Input,
         rendering: &mut dyn ember_servers::RenderingServer,
     ) {
-        if self.play.is_none() {
+        if !self.game_here() {
             return;
         }
         if dt > 0.0 {
@@ -1691,11 +1728,19 @@ impl EditorApp {
         };
         play.set_safe_area(phone);
         self.ran_play = true;
-        let step = play.frame(
-            dt,
-            &mut ember_servers::Canvas::new(rendering, canvas),
-            self.doc.classes(),
-        );
+        self.game_turn(dt, false, rendering);
+    }
+
+    /// What follows a turn of the game: a reload, its output, its end.
+    fn finish_frame(
+        &mut self,
+        dt: f32,
+        step: PlayStep,
+        rendering: &mut dyn ember_servers::RenderingServer,
+    ) {
+        let Some(play) = self.play.as_mut() else {
+            return;
+        };
         let scene = play.watch(dt, rendering);
         let lines = play.take_output();
         self.control.collect(&lines);
@@ -1925,7 +1970,7 @@ impl EditorApp {
     /// there. What did not change is kept, so idle frames and pans cost
     /// next to nothing.
     fn preview_procgen(&mut self) {
-        if self.play.is_some() {
+        if self.game_here() {
             return;
         }
         let view = self.edit_view_rect();
@@ -4605,7 +4650,7 @@ impl EditorApp {
         // What the user's own command saves during an AI's task is
         // theirs too (ADR-160).
         let before = match request {
-            Request::Play(_) | Request::Review(_) => None,
+            Request::Play(_) | Request::Review(_) | Request::Debug(_) => None,
             _ => self.before_user_command(),
         };
         let more = self.apply_request(request, ctx, panels);
@@ -4631,6 +4676,7 @@ impl EditorApp {
             Request::Edit { node, key, edit } => self.edit(node, key, edit),
             Request::Play(entry) => self.play_entry(entry, ctx.tree()),
             Request::Review(action) => self.review_act(action, ctx),
+            Request::Debug(action) => self.debug_action(action, ctx),
             Request::Replay(action) => {
                 let (tree, render) = ctx.tree_and_render();
                 self.replay_act(action, tree, render);
@@ -5011,7 +5057,7 @@ impl EditorApp {
         };
         // The edit view's zoom shows in its control and the status bar;
         // the game's, over the Game tab.
-        let view_info = match (self.viewport, self.play.is_some()) {
+        let view_info = match (self.viewport, self.game_here()) {
             (Some(v), true) => format!(
                 "{} × {} · {}",
                 v.x,
@@ -5021,7 +5067,7 @@ impl EditorApp {
             (Some(v), false) => format!("{} × {}", v.x, v.y),
             (None, _) => String::new(),
         };
-        let summary = if self.play.is_some() {
+        let summary = if self.game_here() {
             summary
         } else {
             format!("{summary} · {}", zoom::percent(self.scene_zoom()))
@@ -5033,7 +5079,7 @@ impl EditorApp {
             script_view: self.script_view
                 && !self.sprite_view
                 && !self.tile_view
-                && (self.play.is_none() || self.play_script),
+                && (!self.game_here() || self.play_script),
             scripts_open: !self.scripts.is_empty(),
             sprite_view: self.sprite_view,
             sprites_open: self.sprites.is_some(),
@@ -5042,7 +5088,7 @@ impl EditorApp {
             picking: self.picking(),
             run: if self.play_window.is_some() {
                 RunState::Window
-            } else if self.play.is_some() || self.backstage.is_some() {
+            } else if self.game_here() || self.backstage.is_some() {
                 RunState::InEditor {
                     paused: self.paused || (self.backstage.is_some() && self.scene_paused),
                     fps: self.fps,
@@ -5050,7 +5096,7 @@ impl EditorApp {
             } else {
                 RunState::Editing
             },
-            game_front: self.play.is_some(),
+            game_front: self.game_here(),
             play_default: self.play_default(),
         }
     }
@@ -5061,7 +5107,7 @@ impl EditorApp {
             can_undo: self.doc.can_undo(),
             can_redo: self.doc.can_redo(),
             has_selection: self.selected.is_some(),
-            playing: self.play.is_some(),
+            playing: self.game_here(),
             running: self.running(),
             paused: self.paused,
             map_selected: self.brush_map().is_some(),
@@ -5147,7 +5193,7 @@ impl EditorApp {
         // While playing, the keys are the game's: the panels must not
         // move focus or activate a button with them. The console's
         // line, once clicked, takes them (D2).
-        let playing = self.play.is_some() && !self.play_script;
+        let playing = self.game_here() && !self.play_script;
         let consoling = self.console_focused(ctx.tree())
             || self.console_focus_pending > 0
             || self.live_focused(ctx.tree());
@@ -5196,7 +5242,7 @@ impl EditorApp {
         if let Some(m) = node_mut::<MenuBar>(tree, p.menu).cloned() {
             m.sync(tree, state, &file);
         }
-        let scene_front = self.play.is_none()
+        let scene_front = !self.game_here()
             && self.settings.is_none()
             && !text.script_view
             && !text.sprite_view
@@ -5252,7 +5298,7 @@ impl EditorApp {
         let shown = self.script_view
             && !self.sprite_view
             && !self.tile_view
-            && (self.play.is_none() || self.play_script)
+            && (!self.game_here() || self.play_script)
             && !self.scripts.is_empty();
         // What does not compile, else what the checker finds.
         let error = if self.script_error.is_empty() {
@@ -5290,7 +5336,7 @@ impl EditorApp {
         if shown {
             Self::scroll_note_anchor(&mut self.note_anchor, self.panels, ctx.tree());
         }
-        let sprites_shown = self.sprite_view && self.play.is_none() && self.sprites.is_some();
+        let sprites_shown = self.sprite_view && !self.game_here() && self.sprites.is_some();
         let show = self.sprites.as_ref().map(|d| SpriteShow {
             title: if d.is_dirty() {
                 format!("{} •", d.path)
@@ -5309,7 +5355,7 @@ impl EditorApp {
         with_panel::<SpritePanel>(ctx, p.sprites, |sp, ctx| {
             sp.sync(ctx, sprites_shown, show.as_ref())
         });
-        let tiles_shown = self.tile_view && self.play.is_none() && self.tiles.is_some();
+        let tiles_shown = self.tile_view && !self.game_here() && self.tiles.is_some();
         let show = self.tiles.as_ref().map(|d| TileShow {
             title: if d.is_dirty() {
                 format!("{} •", d.path)
@@ -5355,12 +5401,12 @@ impl EditorApp {
         with_panel::<ShellPanel>(ctx, p.shell, |s, ctx| {
             s.sync(ctx, shown, &tabs, &note, screen, font)
         });
-        let (shown, game) = (self.console_shown(), self.play.is_some());
+        let (shown, game) = (self.console_shown(), self.game_here());
         let (lines, history) = (self.console.lines.clone(), self.console.history.clone());
         with_panel::<ConsolePanel>(ctx, p.console, |c, ctx| {
             c.sync(ctx, shown, game, &lines, &history)
         });
-        let (shown, playing) = (self.profiler_shown(), self.play.is_some());
+        let (shown, playing) = (self.profiler_shown(), self.game_here());
         let history = &self.profile_history;
         with_panel::<ProfilerPanel>(ctx, p.profiler, |panel, ctx| {
             panel.sync(ctx, shown, playing, history)
@@ -5884,7 +5930,7 @@ impl EditorApp {
             .filter(|c| *c != ember_core::CursorIcon::Default);
         let want = if let Some(ui) = ui {
             ui
-        } else if self.play.is_some() {
+        } else if self.game_here() {
             ember_core::CursorIcon::Default
         } else {
             let camera = preview_camera(self.viewport, &self.layout);
@@ -6087,6 +6133,14 @@ impl Node for EditorApp {
         self.add_play_entries(ctx.tree());
         self.add_review_buttons(ctx.tree());
         self.add_replay_controls(ctx.tree());
+        ctx.connect::<ember_ui::TextSubmitted>(me, |ctx, ev| {
+            let me = ctx.current_id();
+            if let Some(app) = node_mut::<EditorApp>(ctx.tree(), me)
+                && app.debug.takes(ev.input)
+            {
+                app.add_watch(&ev.text);
+            }
+        });
         ctx.connect::<ember_ui::ButtonClicked>(me, |ctx, ev| {
             let me = ctx.current_id();
             let entry =
@@ -6098,6 +6152,11 @@ impl Node for EditorApp {
                 node_mut::<EditorApp>(ctx.tree(), me).and_then(|app| app.review.action(ev.button));
             if let Some(action) = action {
                 queue(ctx, Request::Review(action));
+            }
+            let action =
+                node_mut::<EditorApp>(ctx.tree(), me).and_then(|app| app.debug.action(ev.button));
+            if let Some(action) = action {
+                queue(ctx, Request::Debug(action));
             }
             let action =
                 node_mut::<EditorApp>(ctx.tree(), me).and_then(|app| app.replay.action(ev.button));
@@ -6125,7 +6184,7 @@ impl Node for EditorApp {
             play.hearing().hush(!ran || self.sound.quiet);
         }
         // Draw less while nothing moves; a game playing here keeps it up.
-        let busy = self.play.is_some() || self.backstage.is_some();
+        let busy = self.game_here() || self.backstage.is_some();
         if let Some(cap) = self.pace.step(dt, ctx.input(), self.output.len(), busy) {
             ctx.set_frame_cap(cap);
         }
@@ -6143,6 +6202,7 @@ impl Node for EditorApp {
         self.poll_bridge(ctx);
         self.poll_play_control(ctx.tree());
         self.poll_review(ctx.tree());
+        self.poll_debug(ctx);
         self.poll_window();
         self.write_dev_parts(ctx.tree());
         let input = ctx.input().clone();
@@ -6171,7 +6231,26 @@ impl Node for EditorApp {
             Key::LeftSuper,
             Key::RightSuper,
         ]);
-        let f5 = input.is_key_pressed(Key::F5);
+        let mut f5 = input.is_key_pressed(Key::F5);
+        // A stopped game takes the debugger's keys: F5 goes on.
+        if self.debug.paused() {
+            use ember_script::debug::Resume;
+            let shift = input.is_key_down(Key::LeftShift) || input.is_key_down(Key::RightShift);
+            // With Shift, F5 stops Play as ever.
+            let resume = if f5 && !shift {
+                f5 = false;
+                Some(Resume::Continue)
+            } else if input.is_key_pressed(Key::F10) {
+                Some(Resume::Over)
+            } else if input.is_key_pressed(Key::F11) {
+                Some(if shift { Resume::Out } else { Resume::Into })
+            } else {
+                None
+            };
+            if let Some(resume) = resume {
+                self.debug_go(resume, ctx.render());
+            }
+        }
         let default = self.play_default();
         let start: Option<(PlayDefault, bool)> =
             if asked(EditorCommand::PlayIn(PlayDefault::Editor)) {
@@ -6190,7 +6269,7 @@ impl Node for EditorApp {
         let restart = asked(EditorCommand::RestartGame)
             || (cmd_held && !shift_held && input.is_key_pressed(Key::R));
         // Hold and step (F7, F8), playing here.
-        if self.play.is_some() || self.backstage.is_some() {
+        if self.game_here() || self.backstage.is_some() {
             if input.is_key_pressed(Key::F7) || asked(EditorCommand::PauseGame) {
                 // F7 during a client's frames takes the game back, held.
                 if self.control.driving() {
@@ -6215,7 +6294,7 @@ impl Node for EditorApp {
             }
         }
         // The Scene and Game tabs while the game plays here: no Stop.
-        if self.play.is_some() && asked(EditorCommand::ViewScene) && start.is_none() {
+        if self.game_here() && asked(EditorCommand::ViewScene) && start.is_none() {
             self.show_scene_tab(ctx);
         } else if self.backstage.is_some() && asked(EditorCommand::ViewGame) {
             self.show_game_tab();
@@ -6228,7 +6307,7 @@ impl Node for EditorApp {
             self.sync(ctx);
             return;
         }
-        let playing = self.play.is_some();
+        let playing = self.game_here();
         let toggle = start.is_some();
         let quit_asked = asked(EditorCommand::Quit);
         // Escape first closes an open menu.
@@ -6344,7 +6423,10 @@ impl Node for EditorApp {
                     Request::Command(c) => is_strip_command(c),
                     r => matches!(
                         r,
-                        Request::Play(_) | Request::Review(_) | Request::Replay(_)
+                        Request::Play(_)
+                            | Request::Review(_)
+                            | Request::Replay(_)
+                            | Request::Debug(_)
                     ),
                 })
                 .collect();
@@ -6660,14 +6742,14 @@ impl Node for EditorApp {
         // The Project list's keys, while it has them (v0.4 D7), then the
         // Scene tab's, while its rows have them (D7.5).
         let project_keys = !typing
-            && self.play.is_none()
+            && !self.game_here()
             && self.project_keys(&input, tree, panels.outline, panels.ui_root, ctrl);
         let tree_keys = !typing
             && !ctrl
             && !project_keys
-            && self.play.is_none()
+            && !self.game_here()
             && self.tree_keys(&input, tree, panels.outline, panels.ui_root);
-        if plain && self.play.is_none() {
+        if plain && !self.game_here() {
             use gizmo::Mode;
             if pressed(Key::W) {
                 self.set_mode(Mode::Move);
@@ -6803,7 +6885,7 @@ impl Node for EditorApp {
         // Nodes added, or whose file path was edited, load now.
         self.ready_doc(ctx.render());
         // Endless maps show their chunks around the edit view (v0.5 T1).
-        if self.play.is_none() {
+        if !self.game_here() {
             let area = self.layout.preview();
             let camera = preview_camera(self.viewport, &self.layout);
             let a = camera.screen_to_world(Vec2::new(area.x, area.y));
@@ -6822,12 +6904,22 @@ impl Node for EditorApp {
     }
 
     fn draw(&self, ctx: &mut DrawContext) {
+        // Stopped inside a script: the game's last picture.
+        if self.debug.paused() && self.play_window.is_none() && !self.play_script {
+            preview::draw_held(ctx, self.viewport, &self.layout);
+            return;
+        }
         if let Some(play) = &self.play {
             preview::draw_play(
                 ctx,
                 play,
                 self.viewport,
-                self.sharp_pixels,
+                // Kept in a picture when it may be stopped mid-frame.
+                if self.sharp_pixels {
+                    Some(1)
+                } else {
+                    self.debug.armed().then_some(0)
+                },
                 self.phone_preview(),
                 &self.layout,
             );

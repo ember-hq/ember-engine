@@ -325,6 +325,13 @@ impl SceneEditor for Workspace {
         crate::review::current_report()
     }
 
+    fn breakpoints(&mut self, path: &str, lines: &[u32]) -> Result<(), String> {
+        if !path.ends_with(".luau") || !self.dir.join(path).is_file() {
+            return Err(format!("`{path}` is not a script of the game"));
+        }
+        crate::debugging::ask(path, lines)
+    }
+
     fn check(&mut self, path: Option<&str>) -> Result<Variant, String> {
         crate::typecheck::report(&self.dir, &self.classes, path).map(Variant::Array)
     }

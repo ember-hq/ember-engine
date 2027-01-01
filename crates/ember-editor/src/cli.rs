@@ -95,6 +95,7 @@ usage: ember-editor run <game folder> <script.luau>
                          [--input file] [-o folder] [--size WxH] [--seed N] [--sound out.wav]
        ember-editor play <game folder> [<scene>] --window [--backend wgpu]
        ember-editor mcp
+       ember-editor debug-adapter [<game folder>]
        ember-editor export [<game folder>] --desktop|--web [-o folder]
        ember-editor demo <script.luau> [<game folder>] [--speed X] [--theme dark|light]
                          [--window max|editor|WxH] [--work <empty folder>] [--record <folder>]

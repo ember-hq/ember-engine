@@ -278,6 +278,14 @@ fn load_theme() {
 /// Exits the process on a bad argument.
 pub fn launch(classes: ClassDB) {
     let args: Vec<String> = std::env::args().skip(1).collect();
+    // Before the other commands: their list is a public type (ADR-163).
+    if args.first().is_some_and(|a| a == "debug-adapter") {
+        if let Err(e) = crate::dap::run(&args[1..]) {
+            eprintln!("ember-editor: {e}");
+            std::process::exit(2);
+        }
+        return;
+    }
     let mut classes = run_command(&args, classes);
     let launch = Launch::parse(args).unwrap_or_else(|e| {
         eprintln!("ember-editor: {e}");

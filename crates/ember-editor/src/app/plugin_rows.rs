@@ -332,7 +332,7 @@ impl EditorApp {
     /// Run a plugin's command, or the function of a row it drew: one
     /// undo step. What it printed goes to the Output, as an error does.
     pub(super) fn ask_plugin(&mut self, ask: &Ask, ctx: &mut NodeContext) {
-        if self.play.is_some() {
+        if self.game_here() {
             self.status = "Stop the game first: plugins work on the scene".into();
             return;
         }
@@ -389,7 +389,7 @@ impl EditorApp {
         }
         let front = node_mut::<Inspector>(ctx.tree(), panels.inspector)
             .is_some_and(|i| i.page == Page::Plugins);
-        if !front || self.play.is_some() || self.project.is_none() {
+        if !front || self.game_here() || self.project.is_none() {
             return;
         }
         let selection = self.selected.into_iter().chain(self.also.iter().copied());

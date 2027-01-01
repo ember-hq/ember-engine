@@ -4,6 +4,7 @@
 mod animation;
 mod api;
 mod console;
+mod debug;
 mod host;
 mod moving_and_later;
 mod reference;

@@ -7,7 +7,7 @@
 //! callback never frees it.
 
 use std::collections::{HashMap, VecDeque};
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::mpsc::{Receiver, SyncSender, TrySendError, sync_channel};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
@@ -171,6 +171,7 @@ impl CpalAudio {
             mixer: Mixer::new(rate),
             orders: waiting,
             spent: dropped,
+            held: Arc::default(),
         };
         Self {
             clips: HashMap::new(),
@@ -191,6 +192,14 @@ impl CpalAudio {
             taken: Arc::default(),
             made: Instant::now(),
         }
+    }
+
+    /// A switch that holds all its sounds where they are, from anywhere:
+    /// on while a debugger has the game stopped (ADR-163).
+    pub fn hold_switch(&self) -> Arc<AtomicBool> {
+        self.feed
+            .lock()
+            .map_or_else(|e| e.into_inner().held.clone(), |f| f.held.clone())
     }
 
     /// Give every group a bus of its own, so [`Tap::peaks`] can say how

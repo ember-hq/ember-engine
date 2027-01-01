@@ -46,24 +46,29 @@ use ember_servers::{LinearPhysics, MockAudio, RenderingServer};
 use std::cell::RefCell;
 use std::collections::HashMap;
 use std::path::PathBuf;
+use std::rc::Rc;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 
 thread_local! {
     /// Each running session's script host, by session.
-    static HOSTS: RefCell<HashMap<u64, ember_script::LuaHost>> = RefCell::new(HashMap::new());
+    static HOSTS: RefCell<HashMap<u64, Rc<ember_script::LuaHost>>> = RefCell::new(HashMap::new());
 }
 static NEXT_SESSION: AtomicU64 = AtomicU64::new(1);
 
 /// Run `f` with session `id`'s script host, if it has one.
 fn with_host<R>(id: Option<u64>, f: impl FnOnce(Option<&dyn ScriptHost>) -> R) -> R {
-    HOSTS.with(|hosts| {
-        let hosts = hosts.borrow();
-        let host = id
-            .and_then(|id| hosts.get(&id))
-            .map(|h| h as &dyn ScriptHost);
-        f(host)
-    })
+    // Not borrowed while `f` runs: a stopped script (ADR-163) is still
+    // inside it while another session starts or ends.
+    let host = HOSTS.with(|hosts| id.and_then(|id| hosts.borrow().get(&id).cloned()));
+    f(host.as_deref().map(|h| h as &dyn ScriptHost))
+}
+
+/// Another run, other numbers; a replay uses its run's again.
+fn new_seed() -> u32 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(1, |d| d.subsec_nanos() ^ d.as_secs() as u32)
 }
 
 /// A line of the Output panel.
@@ -202,20 +207,75 @@ impl PlaySession {
         rendering: &mut dyn RenderingServer,
         unsaved: HashMap<String, String>,
     ) -> Result<Self, EditorError> {
-        // Another run, other numbers; a replay uses this one again.
-        let seed = std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .map_or(1, |d| d.subsec_nanos() ^ d.as_secs() as u32);
-        Self::start_seeded(doc, action_map, rendering, unsaved, seed, None)
+        Self::start_debugged(doc, action_map, rendering, unsaved, None)
     }
 
-    fn start_seeded(
+    /// [`start_with`](Self::start_with), stopping at `debugger`'s
+    /// breakpoints (ADR-163): run it, and every frame after, through
+    /// [`Debugging::run`](crate::debugging::Debugging::run).
+    pub fn start_debugged(
         doc: &Document,
         action_map: Option<&ActionMap>,
         rendering: &mut dyn RenderingServer,
         unsaved: HashMap<String, String>,
+        debugger: Option<&ember_script::debug::Debugger>,
+    ) -> Result<Self, EditorError> {
+        let seed = new_seed();
+        let mut play = Self::start_seeded(doc, action_map, unsaved, seed, None, debugger)?;
+        play.ready_or_err(rendering, doc.classes())?;
+        Ok(play)
+    }
+
+    /// [`start_debugged`](Self::start_debugged) with no script run yet:
+    /// [`ready`](Self::ready) is next.
+    pub(crate) fn start_prepared(
+        doc: &Document,
+        action_map: Option<&ActionMap>,
+        unsaved: HashMap<String, String>,
+        debugger: &ember_script::debug::Debugger,
+    ) -> Result<Self, EditorError> {
+        let seed = new_seed();
+        Self::start_seeded(doc, action_map, unsaved, seed, None, Some(debugger))
+    }
+
+    /// Run the scene's `ready`, then any scene change asked for there.
+    pub(crate) fn ready(
+        &mut self,
+        rendering: &mut dyn RenderingServer,
+        classes: &ClassDB,
+    ) -> PlayStep {
+        with_host(self.host, |scripts| {
+            self.tree.flush(
+                &mut self
+                    .backends
+                    .servers(rendering, self.resources.as_ref(), scripts),
+            )
+        });
+        self.resolve_tile_sets();
+        let step = self.apply_scene_change(rendering, classes);
+        self.collect_errors();
+        step
+    }
+
+    fn ready_or_err(
+        &mut self,
+        rendering: &mut dyn RenderingServer,
+        classes: &ClassDB,
+    ) -> Result<(), EditorError> {
+        match self.ready(rendering, classes) {
+            PlayStep::Failed(e) => Err(EditorError::Play(e)),
+            PlayStep::Quit | PlayStep::Running => Ok(()),
+        }
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn start_seeded(
+        doc: &Document,
+        action_map: Option<&ActionMap>,
+        unsaved: HashMap<String, String>,
         seed: u32,
         scratch: Option<replaying::Scratch>,
+        debugger: Option<&ember_script::debug::Debugger>,
     ) -> Result<Self, EditorError> {
         let scene_name = doc.path().map_or_else(String::new, |path| {
             doc.resource_assets()
@@ -301,8 +361,12 @@ impl PlaySession {
                                 out.push(OutputLine::Print(line.to_string()));
                             }
                         });
+                    let host = match debugger {
+                        Some(debugger) => host.with_debugger(debugger),
+                        None => host,
+                    };
                     let id = NEXT_SESSION.fetch_add(1, Ordering::Relaxed);
-                    HOSTS.with(|h| h.borrow_mut().insert(id, host));
+                    HOSTS.with(|h| h.borrow_mut().insert(id, Rc::new(host)));
                     Some(id)
                 }
                 Err(e) => {
@@ -354,20 +418,7 @@ impl PlaySession {
         // Sets found next to the scene, for maps the project's paths
         // missed, before `ready` loads their atlas.
         play.resolve_tile_sets();
-        with_host(play.host, |scripts| {
-            play.tree.flush(
-                &mut play
-                    .backends
-                    .servers(rendering, play.resources.as_ref(), scripts),
-            )
-        });
-        play.resolve_tile_sets();
-        let step = play.apply_scene_change(rendering, doc.classes());
-        play.collect_errors();
-        match step {
-            PlayStep::Failed(e) => Err(EditorError::Play(e)),
-            PlayStep::Quit | PlayStep::Running => Ok(play),
-        }
+        Ok(play)
     }
 
     /// The play tree (read-only: the editor shows, never edits it).

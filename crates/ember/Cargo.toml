@@ -24,6 +24,8 @@ ember-script = { workspace = true, optional = true }
 [target.'cfg(not(target_arch = "wasm32"))'.dependencies]
 ember-host-winit.workspace = true
 ember-audio-cpal.workspace = true
+# The token a debugger over a socket must send (ADR-163).
+getrandom.workspace = true
 
 [target.'cfg(target_arch = "wasm32")'.dependencies]
 ember-host-web.workspace = true

@@ -488,6 +488,7 @@ Only in an **editor script**, run by `ember-editor run <project> <script.luau>`,
 | `editor.save()` | Saves the open scene. Nothing is saved without it. |
 | `editor.changes() -> table?` | What the AI's task under way has changed: `{ by, reason, files = { { path, change, you_saved, unsaved, lines, nodes } } }`; `nil` with no task. Keeping and rejecting are the user's, in the editor window. |
 | `editor.check(path?) -> { problems }` | Type checks the game's saved scripts, or the one at `path`: `{ file, line, column, severity, message }` each. |
+| `editor.breakpoints(path, lines)` | Stop Play where the script at `path` reaches one of `lines` (from 1), in place of the breakpoints it had; `{}` removes them. Only in the editor window. |
 | `editor.scene() -> string?` | The open scene's path. |
 | `editor.scenes() -> { string }` | Every scene of the project, sorted. |
 | `editor.nodes(under?) -> { node }` | The nodes from `under` (default the root) down, in outline order: `{ path, name, class, script?, instance?, locked }`. |
