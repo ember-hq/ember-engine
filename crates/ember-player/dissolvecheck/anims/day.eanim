@@ -1,0 +1,15 @@
+// Dusk by noise, dawn by a wipe, dusk by a circle, dawn by noise again.
+// The pattern changes while one look stands alone, where it does not show.
+(format: 1, animations: {"days": (length: 16.0, repeat: Loop, tracks: [
+    Value(node: "Looks", property: "progress", keys: [
+        (at: 0.0, value: Float(0.0)), (at: 1.5, value: Float(0.0)),
+        (at: 3.5, value: Float(1.0)), (at: 5.5, value: Float(1.0)),
+        (at: 7.5, value: Float(0.0)), (at: 9.5, value: Float(0.0)),
+        (at: 11.5, value: Float(1.0)), (at: 13.5, value: Float(1.0)),
+        (at: 15.5, value: Float(0.0)),
+    ]),
+    Value(node: "Looks", property: "material_params/pattern", keys: [
+        (at: 0.0, value: Int(0), ease: Hold), (at: 4.5, value: Int(1), ease: Hold),
+        (at: 8.5, value: Int(2), ease: Hold), (at: 12.5, value: Int(0), ease: Hold),
+    ]),
+])})

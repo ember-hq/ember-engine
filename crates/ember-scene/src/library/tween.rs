@@ -296,6 +296,18 @@ fn write(node: &mut dyn Node, property: &str, value: &Variant) -> bool {
 /// number is rounded to, and a material's parameter is checked.
 pub(crate) fn write_like(node: &mut dyn Node, property: &str, value: &Variant) -> bool {
     if let Some(name) = param_of_path(property) {
+        // A key can set what cannot tween: a whole number, a switch.
+        let kind = node
+            .material()
+            .and_then(|m| m.code())
+            .and_then(|c| c.param(name).map(|p| p.kind));
+        match (kind, value) {
+            (Some(ParamKind::Int), Variant::Float(f)) => {
+                return write(node, property, &Variant::Int(f.round() as i64));
+            }
+            (Some(ParamKind::Int | ParamKind::Bool), _) => return write(node, property, value),
+            _ => {}
+        }
         return check_param(node, name, value).is_ok() && write(node, property, value);
     }
     match (node.get_property(property), value) {

@@ -44,6 +44,14 @@ pub enum GraphCommand {
     AtEnd,
     /// The selected transition's conditions, written out.
     When(String),
+    /// The selected state's new name.
+    RenameState(String),
+    /// The selected transition one earlier (-1) or later (1): the first
+    /// that holds is taken.
+    Order(i32),
+    /// The timeline's animation, by another name.
+    RenameAnimation(String),
+    DeleteAnimation,
 }
 
 /// One state's box.

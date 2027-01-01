@@ -4,6 +4,7 @@
 use super::EditorApp;
 use super::machine_view::{Arrow, GraphCommand, GraphShow, Picked, StateBox};
 use super::timeline::Timeline;
+use crate::animations;
 use ember_core::Variant;
 use ember_scene::AnimationPlayer;
 use ember_scene::animation::{AnimationFile, Condition, Machine, MachineState, Transition};
@@ -260,6 +261,83 @@ impl Timeline {
                 }
                 _ => self.note = format!("{text:?} is not a speed"),
             },
+            C::RenameState(to) => {
+                let to = to.trim().to_string();
+                if to.is_empty() || to == state {
+                    return;
+                }
+                let mut done = false;
+                self.change_machine(root, |m, _| {
+                    if to == "*" || m.states.contains_key(&to) {
+                        return Err(format!("there is already a state {to:?}"));
+                    }
+                    let s = m.states.remove(&state).ok_or("Select a state first")?;
+                    m.states.insert(to.clone(), s);
+                    if m.start == state {
+                        m.start.clone_from(&to);
+                    }
+                    for t in &mut m.transitions {
+                        if t.from == state {
+                            t.from.clone_from(&to);
+                        }
+                        if t.to == state {
+                            t.to.clone_from(&to);
+                        }
+                    }
+                    done = true;
+                    Ok(())
+                });
+                if done {
+                    self.picked = Some(Picked::State(to));
+                }
+            }
+            C::Order(by) => {
+                let mut now = None;
+                self.change_machine(root, |m, _| {
+                    let i = transition.ok_or("Select an arrow first")?;
+                    let to = i as i32 + by;
+                    if i < m.transitions.len() && (0..m.transitions.len() as i32).contains(&to) {
+                        m.transitions.swap(i, to as usize);
+                        now = Some(to as usize);
+                    }
+                    Ok(())
+                });
+                if let Some(i) = now {
+                    self.picked = Some(Picked::Transition(i));
+                }
+            }
+            C::RenameAnimation(to) => {
+                let to = to.trim().to_string();
+                let from = self.animation.clone();
+                if to.is_empty() || to == from {
+                    return;
+                }
+                let args = [("to".to_string(), Variant::String(to.clone()))].into();
+                self.change(root, |file| {
+                    animations::change(file, "rename", &from, &args)
+                });
+                if self.data.animations.contains_key(&to) {
+                    self.animation = to;
+                    self.selected = None;
+                    self.note = "Scenes and scripts still say the old name".into();
+                }
+            }
+            C::DeleteAnimation => {
+                let name = self.animation.clone();
+                self.change(root, |file| {
+                    animations::change(file, "remove", &name, &Default::default())
+                });
+                if !self.data.animations.contains_key(&name) {
+                    self.animation = self
+                        .data
+                        .animations
+                        .keys()
+                        .next()
+                        .cloned()
+                        .unwrap_or_default();
+                    (self.time, self.selected, self.playing) = (0.0, None, false);
+                }
+            }
             C::Start => self.change_machine(root, |m, _| {
                 if m.states.contains_key(&state) {
                     m.start.clone_from(&state);

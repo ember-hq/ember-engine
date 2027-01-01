@@ -355,6 +355,39 @@ fn tools() -> Vec<Tool> {
             schema: no_args(),
         },
         Tool {
+            name: "skeleton_change",
+            title: "Rig a character",
+            op: "skeleton_change",
+            read_only: false,
+            description: "Bones work that setting properties cannot do. Bones themselves are \
+                nodes (Skeleton2D, Bone2D): add and move them with run_luau. op: make_mesh (turn \
+                the Sprite at node into a mesh that bends; spacing in pixels, smaller bends \
+                more smoothly), paint_weight (give or take a bone's hold on the mesh's corners \
+                within radius of x, y in picture pixels; amount -1 to 1), save_skin (write the \
+                pictures of the Skeleton2D at node as the skin name), import_spine (make a \
+                scene from a Spine JSON export in the game). One undo step. Refused while the \
+                game plays."
+                .into(),
+            schema: json!({
+                "type": "object",
+                "properties": {
+                    "op": { "type": "string", "enum": ["make_mesh", "paint_weight", "save_skin", "import_spine"] },
+                    "node": { "type": "string", "description": "The node's path. Not for import_spine." },
+                    "spacing": { "type": "number", "description": "make_mesh." },
+                    "bone": { "type": "string", "description": "paint_weight: the bone." },
+                    "x": { "type": "number" },
+                    "y": { "type": "number" },
+                    "radius": { "type": "number" },
+                    "amount": { "type": "number" },
+                    "name": { "type": "string", "description": "save_skin: the skin's name." },
+                    "json": { "type": "string", "description": "import_spine: the export, from the game folder." },
+                    "folder": { "type": "string", "description": "import_spine: where to write." },
+                },
+                "required": ["op"],
+                "additionalProperties": false,
+            }),
+        },
+        Tool {
             name: "animation_read",
             title: "Read animations",
             op: "animation_read",
@@ -382,7 +415,7 @@ fn tools() -> Vec<Tool> {
             read_only: false,
             description: "Change one animation of a .eanim file, written at once; the timeline \
                 panel shows it and its Undo takes it back. op: set (make the animation, and the \
-                file, or change length/repeat), remove, set_key, remove_key, move_key. A key with \
+                file, or change length/repeat), remove, rename (to: the new name), set_key, remove_key, move_key. A key with \
                 node and property moves that property (value: a number, true/false, text, [x, y] \
                 or [r, g, b, a]); with method it calls a script method; with clip it plays a \
                 sound. For remove_key and move_key, node and property name the track, node alone \
@@ -393,7 +426,7 @@ fn tools() -> Vec<Tool> {
                 "type": "object",
                 "properties": {
                     "file": { "type": "string", "description": "From the game folder, ending in .eanim." },
-                    "op": { "type": "string", "enum": ["set", "remove", "set_key", "remove_key", "move_key", "set_machine", "remove_machine"] },
+                    "op": { "type": "string", "enum": ["set", "remove", "rename", "set_key", "remove_key", "move_key", "set_machine", "remove_machine"] },
                     "name": { "type": "string", "description": "The animation, or the machine." },
                     "start": { "type": "string", "description": "set_machine: the first state." },
                     "states": { "type": "object", "description": "set_machine: name to an animation, or to {animation, speed}." },
@@ -402,7 +435,7 @@ fn tools() -> Vec<Tool> {
                     "repeat": { "type": "string", "enum": ["Once", "Loop", "PingPong"] },
                     "at": { "type": "number", "description": "set_key, remove_key: seconds." },
                     "from": { "type": "number", "description": "move_key: the key's time now." },
-                    "to": { "type": "number", "description": "move_key: its new time." },
+                    "to": { "description": "move_key: its new time, a number. rename: the new name." },
                     "node": { "type": "string", "description": "From the player's root; `.` is the root." },
                     "property": { "type": "string" },
                     "value": { "description": "set_key on a property." },

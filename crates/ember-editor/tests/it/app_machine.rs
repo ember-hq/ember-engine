@@ -312,3 +312,61 @@ fn a_running_game_lights_the_state_it_is_in() {
     command(&mut e, EditorCommand::TogglePlay);
     assert_eq!(graph(&e).show.current, "");
 }
+
+#[test]
+fn states_and_animations_are_renamed_reordered_and_deleted() {
+    let (mut e, dir) = editor();
+    ask(&mut e, GraphCommand::Toggle);
+    ask(&mut e, GraphCommand::New("hero".into()));
+    ask(&mut e, GraphCommand::NewState(300.0, 20.0));
+    ask(&mut e, GraphCommand::Link("idle".into(), "walk".into()));
+    ask(&mut e, GraphCommand::Link("walk".into(), "idle".into()));
+
+    // The second arrow, looked at first.
+    ask(&mut e, GraphCommand::SelectTransition(1));
+    let earlier = timeline(&e).control("earlier").unwrap();
+    click(&mut e, earlier);
+    assert_eq!(machine(&dir).transitions[0].from, "walk");
+    assert_eq!(app(&e).timeline.picked, Some(Picked::Transition(0)));
+
+    // A state by a new name keeps its arrows and its mark.
+    ask(&mut e, GraphCommand::SelectState("idle".into()));
+    let field = timeline(&e).control("state_name").unwrap();
+    type_in(&mut e, field, "rest");
+    let m = machine(&dir);
+    assert_eq!(m.start, "rest");
+    assert_eq!(m.transitions[0].to, "rest");
+    assert_eq!(m.transitions[1].from, "rest");
+    ask(&mut e, GraphCommand::SelectState("rest".into()));
+    ask(&mut e, GraphCommand::RenameState("walk".into()));
+    assert!(machine(&dir).states.contains_key("rest"), "taken already");
+
+    // In the keys view, the animation by a new name; its states follow.
+    ask(&mut e, GraphCommand::Toggle);
+    let edit = timeline(&e).control("edit").unwrap();
+    click(&mut e, edit);
+    let rename = timeline(&e).control("rename").unwrap();
+    e.tree
+        .get_as_mut::<TextInput>(rename)
+        .unwrap()
+        .set_text("stand");
+    let r = e.tree.get_as::<TextInput>(rename).unwrap().rect();
+    assert!(r.w > 0.0, "laid out");
+    click_at(&mut e, glam::Vec2::new(r.x + 4.0, r.y + r.h / 2.0));
+    keys(&mut e, &[], Key::Enter);
+    assert_eq!(machine(&dir).states["rest"].animation, "stand");
+    assert_eq!(app(&e).timeline.animation, "stand");
+
+    // One a state plays stays; a free one goes.
+    ask(&mut e, GraphCommand::DeleteAnimation);
+    assert_eq!(app(&e).timeline.animation, "stand");
+    assert!(app(&e).timeline.note.contains("plays"), "says why");
+    command(
+        &mut e,
+        EditorCommand::Timeline(TimelineCommand::New("spare".into())),
+    );
+    let delete = timeline(&e).control("delete").unwrap();
+    click(&mut e, delete);
+    let text = std::fs::read_to_string(dir.join("hero.eanim")).unwrap();
+    assert!(!text.contains("spare"), "{text}");
+}

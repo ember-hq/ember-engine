@@ -292,6 +292,11 @@ pub const ENTRIES: &[(&str, &str, &str)] = &[
         "Takes an animation out of its file.",
     ),
     (
+        "rename_animation",
+        "editor.rename_animation(file, name, to)",
+        "Renames an animation; the states of the file's machines that play it follow. Scenes and scripts that name it are left as they are.",
+    ),
+    (
         "machines",
         "editor.machines(file) -> table",
         "The state machines of a `.eanim` file, by name: `{ start, states, transitions }`.",
@@ -544,6 +549,7 @@ pub(crate) fn api<'scope, 'env, 'a: 'env, 'b: 'env>(
         ("animation", "read"),
         ("set_animation", "set"),
         ("remove_animation", "remove"),
+        ("rename_animation", "rename"),
         ("machines", "machines"),
         ("set_machine", "set_machine"),
         ("remove_machine", "remove_machine"),
@@ -891,6 +897,7 @@ fn animation_args(
         "read" | "machines" => &["file"],
         "set" | "remove" | "set_machine" | "remove_machine" => &["file", "name"],
         "move_key" => &["file", "name", "from", "to"],
+        "rename" => &["file", "name", "to"],
         _ => &["file", "name", "at"],
     };
     named_args(lua, leading, values)

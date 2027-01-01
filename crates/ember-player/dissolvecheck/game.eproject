@@ -1,0 +1,15 @@
+// Day turns into night and back with a Dissolve2D keyed on the timeline
+// (ADR-158): by noise, by a wipe and by a circle.
+// Play it with `make player PROJECT=crates/ember-player/dissolvecheck`.
+(
+    format: 1,
+    name: "Day and Night",
+    slug: "ember-dissolvecheck",
+    version: "0.1.0",
+    window: (
+        width: 960,
+        height: 540,
+        virtual_resolution: Some((320, 180)),
+    ),
+    main_scene: "scenes/main.escene",
+)
