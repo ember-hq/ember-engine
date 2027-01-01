@@ -1308,6 +1308,13 @@ impl EditorApp {
     /// or end the game's window; the document is as it was.
     pub fn stop(&mut self, why: &str) {
         self.finish_drive(Some(why));
+        if self.play.is_none()
+            && self.play_window.is_none()
+            && let Some((play, lines)) = self.debug.unwind()
+        {
+            self.output.extend(lines);
+            self.play = Some(play);
+        }
         self.debug.end();
         self.control.reset();
         self.replay.reset();
@@ -1600,6 +1607,16 @@ impl EditorApp {
             ) = request
             {
                 self.script_command(c, ctx);
+            } else if self.debug.paused()
+                && let Some(panels) = self.panels
+                && match &request {
+                    Request::Command(c) => is_strip_command(c),
+                    Request::Debug(_) => true,
+                    _ => false,
+                }
+            {
+                // Stopped at a line: its panel and the console are heard.
+                self.apply(request, ctx, panels);
             }
         }
         let input = ctx.input().clone();

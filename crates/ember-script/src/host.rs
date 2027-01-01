@@ -479,7 +479,7 @@ impl LuaHost {
                 overtime.set(true);
             }
             if halted.get() {
-                return Err(located(lua, "stopped by the debugger".into()));
+                return Err(located(lua, crate::debug::HALTED.into()));
             }
             if overtime.get() {
                 return Err(located(

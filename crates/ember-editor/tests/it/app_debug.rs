@@ -124,6 +124,51 @@ fn shown(e: &Editor) -> Vec<String> {
     out
 }
 
+/// The Script view's code is on screen.
+fn shows_script(e: &Editor) -> bool {
+    fn code(e: &Editor, at: NodeId) -> bool {
+        let shown = e
+            .tree
+            .get_as::<TextEdit>(at)
+            .is_some_and(|t| t.text().contains("function process"));
+        shown && visible(e, at) || e.tree.children(at).iter().any(|&c| code(e, c))
+    }
+    code(e, e.tree.root().unwrap())
+}
+
+/// Neither the node nor anything above it is hidden.
+fn visible(e: &Editor, at: NodeId) -> bool {
+    e.tree.get(at).is_some_and(|n| n.visible()) && e.tree.parent(at).is_none_or(|p| visible(e, p))
+}
+
+/// Click the button that says `text`.
+fn click(e: &mut Editor, text: &str) {
+    fn button(e: &Editor, at: NodeId, text: &str) -> Option<NodeId> {
+        let named = e.tree.get_as::<Button>(at).is_some_and(|b| b.text == text);
+        if named && visible(e, at) {
+            return Some(at);
+        }
+        e.tree.children(at).iter().find_map(|&c| button(e, c, text))
+    }
+    let id = button(e, e.tree.root().unwrap(), text).expect(text);
+    let root = e.tree.root().unwrap();
+    let ui = find::<UiRoot>(e, root).expect("the UI root");
+    let ui = e.tree.get_as::<UiRoot>(ui).unwrap();
+    let rect = ui.registry().cast(e.tree.get(id).unwrap()).unwrap().rect();
+    for (pressed, down, released) in [(true, true, false), (false, false, true)] {
+        e.set_input(Input {
+            mouse_pos: glam::Vec2::new(rect.x + rect.w / 2.0, rect.y + rect.h / 2.0),
+            mouse_left_pressed: pressed,
+            mouse_left_down: down,
+            mouse_left_released: released,
+            ..Input::default()
+        });
+        e.process(1.0 / 60.0);
+        e.draw();
+    }
+    frame(e, None);
+}
+
 fn line(e: &mut Editor) -> Option<u32> {
     app(e).debug_stop().map(|s| s.frames[0].line)
 }
@@ -187,6 +232,7 @@ fn f5_stops_f10_steps_f5_goes_on_and_f5_stops_play() {
     assert_eq!(line(&mut e), None);
     assert!(app(&mut e).is_playing());
     assert!(!shown(&e).iter().any(|w| w == "Stopped"));
+    assert!(!shows_script(&e), "the game has its view back");
     frame(&mut e, Some(Key::F5));
     assert!(!app(&mut e).is_playing());
 }
@@ -198,12 +244,39 @@ fn stopping_play_in_the_middle_of_a_frame() {
     frame(&mut e, Some(Key::F5));
     frame(&mut e, None);
     assert_eq!(line(&mut e), Some(3), "ready stops");
+    // The stopped line is in front, over the game.
+    assert!(shows_script(&e), "{:?}", shown(&e));
     // Shift+F5 stops, as while playing.
     shift_f5(&mut e);
     frame(&mut e, None);
     assert!(!app(&mut e).is_playing());
+    // Halting it is nobody's mistake, and nothing says it is stopped.
+    let words = shown(&e);
+    assert!(
+        !words
+            .iter()
+            .any(|w| w.contains("stopped by the debugger") || w.starts_with("Stopped at")),
+        "{words:?}"
+    );
     // And again: the breakpoint is kept.
     frame(&mut e, Some(Key::F5));
     frame(&mut e, None);
     assert_eq!(line(&mut e), Some(3));
+}
+
+#[test]
+fn the_panels_buttons_work_with_the_script_in_front() {
+    let mut e = editor("buttons");
+    app(&mut e).set_breakpoints("scripts/main.luau", at(7));
+    frame(&mut e, Some(Key::F5));
+    frame(&mut e, None);
+    frame(&mut e, None);
+    assert!(shows_script(&e));
+    click(&mut e, "Over");
+    assert_eq!(line(&mut e), Some(8));
+    app(&mut e).set_breakpoints("scripts/main.luau", Vec::new());
+    click(&mut e, "Continue");
+    frame(&mut e, None);
+    assert_eq!(line(&mut e), None);
+    assert!(!shows_script(&e), "the game has its view back");
 }

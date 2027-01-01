@@ -7,6 +7,9 @@
 
 pub mod wire;
 
+/// What a script halted by Stop is told.
+pub const HALTED: &str = "stopped by the debugger";
+
 use mlua::ffi;
 use mlua::{Function, Lua, Table, Value};
 use serde::{Deserialize, Serialize};

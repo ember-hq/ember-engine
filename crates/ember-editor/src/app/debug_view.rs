@@ -11,7 +11,7 @@ use crate::debugging::{Debugging, Run, Stop, Turn};
 use crate::play::OutputLine;
 use ember_scene::{NodeContext, NodeId};
 use ember_script::debug::wire::{FromGame, ToGame};
-use ember_script::debug::{Answer, Breakpoint, Reason, Resume, Var};
+use ember_script::debug::{Answer, Breakpoint, HALTED, Reason, Resume, Var};
 use ember_servers::{Canvas, RenderingServer};
 use ember_ui::prelude::*;
 use ember_ui::widgets::TextInput;
@@ -70,6 +70,10 @@ pub(super) struct DebugView {
     /// The panel's words are out of date.
     stale: bool,
     /// The script at the stop is to be shown.
+    /// The stop brought the Script view over the game.
+    took_view: bool,
+    /// Give the game its view back: it went on.
+    give_back: bool,
     reveal: bool,
 }
 
@@ -127,6 +131,8 @@ impl DebugView {
             drop(ended);
         }
         self.stop = None;
+        self.took_view = false;
+        self.give_back = false;
         self.release_sound();
         self.sound = None;
         self.open.clear();
@@ -137,6 +143,17 @@ impl DebugView {
         if let Some(sound) = &self.sound {
             sound.store(false, Ordering::Relaxed);
         }
+    }
+
+    /// Stop, while a script of this window's game is halted: the script
+    /// ends and the game comes back, to be stopped like any other.
+    pub(super) fn unwind(&mut self) -> Option<(PlaySession, Vec<OutputLine>)> {
+        let run = self.take_run()?;
+        let (mut play, _) = run.finish(&mut ember_servers::MockRenderer::new())?;
+        // Halting it is not the script's mistake.
+        let mut lines = play.take_output();
+        lines.retain(|line| !line.text().contains(HALTED));
+        Some((play, lines))
     }
 
     pub(super) fn breakpoints(&self) -> BTreeMap<String, Vec<Breakpoint>> {
@@ -302,6 +319,7 @@ impl EditorApp {
         match turn {
             Turn::Done((play, step)) => {
                 self.play = Some(play);
+                self.debug.give_back = std::mem::take(&mut self.debug.took_view);
                 if resume == Resume::Stop {
                     return self.stop("Stopped from the debugger");
                 }
@@ -402,6 +420,11 @@ impl EditorApp {
 
     /// The gutter of the shown script, and the panel.
     pub(super) fn poll_debug(&mut self, ctx: &mut NodeContext) {
+        if std::mem::take(&mut self.debug.give_back) && self.play_script {
+            self.store_script_text(ctx.tree());
+            self.play_script = false;
+            self.push_scripts_to_play(true);
+        }
         self.reveal_stop(ctx);
         self.sync_gutter(ctx);
         if self.debug.stale {
@@ -420,6 +443,12 @@ impl EditorApp {
         let Some(frame) = stop.frames.get(self.debug.level) else {
             return;
         };
+        // Over the game, where this window shows it.
+        if self.play_window.is_none() && !self.play_script {
+            self.play_script = true;
+            self.debug.took_view = true;
+            self.inspector_stale = true;
+        }
         self.open_script(&frame.path.clone(), ctx);
         let line = frame.line.saturating_sub(1) as usize;
         if let Some(editor) = self.script_editor(ctx)
