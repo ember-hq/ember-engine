@@ -1565,11 +1565,19 @@ fn require(lua: &Lua, shared: &Rc<Shared>) -> mlua::Result<mlua::Function> {
         s.module_texts
             .borrow_mut()
             .insert(path.clone(), text.clone());
+        // Not borrowed while the module runs: it may require another.
+        let debugger = s.debugger.borrow().clone();
         let result = lua
-            .load(text)
+            .load(text.as_str())
             .set_name(format!("@{path}"))
             .set_environment(env)
-            .eval::<Value>();
+            .into_function()
+            .and_then(|function| {
+                if let Some(debugger) = &debugger {
+                    debugger.loaded(lua, &path, &text, &function);
+                }
+                function.call::<Value>(())
+            });
         s.requiring.borrow_mut().pop();
         let value = match result? {
             Value::Nil => Value::Boolean(true),

@@ -1,0 +1,166 @@
+//! ADR-163: breakpoints, steps, locals and expressions.
+
+use ember_input::Input;
+use ember_scene::{Node2D, NodeTree, ScriptRef, Servers};
+use ember_script::LuaHost;
+use ember_script::debug::{Breakpoint, Debugger, Reason, Resume};
+use ember_servers::{LinearPhysics, MockAudio, MockRenderer};
+use std::cell::RefCell;
+use std::collections::VecDeque;
+use std::rc::Rc;
+
+const UTIL: &str =
+    "local M = {}\nfunction M.double(n)\n  local twice = n * 2\n  return twice\nend\nreturn M\n";
+
+// line:      1
+const MAIN: &str = r#"local util = require("scripts/util")
+signals = { "hit" }
+
+function ready(self)
+  self.count = 1
+  self:connect(self, "hit", "on_hit")
+end
+
+function on_hit(self, by)
+  local total = util.double(by)
+  self.count = total
+end
+
+function process(self, dt)
+  local by = 21
+  self:emit("hit", by)
+  local after = self.count
+end
+"#;
+
+/// Run two frames, answering each stop from `answers`, and say where each
+/// was: `path:line function` and what `look` reads there.
+fn run(
+    breakpoints: &[(&str, u32, Option<&str>)],
+    answers: &[Resume],
+    look: &'static str,
+) -> Vec<String> {
+    let seen = Rc::new(RefCell::new(Vec::new()));
+    let log = seen.clone();
+    let mut answers: VecDeque<Resume> = answers.iter().copied().collect();
+    let debugger = Debugger::new(move |stop| {
+        let top = &stop.frames[0];
+        let value = match stop.eval(0, look) {
+            Ok(a) => a.value.value,
+            Err(_) => "-".into(),
+        };
+        let reason = match &stop.reason {
+            Reason::Breakpoint => "break",
+            Reason::Step => "step",
+            Reason::Condition(_) => "condition",
+            Reason::Error(_) => "error",
+        };
+        log.borrow_mut()
+            .push(format!("{reason} {}:{} {value}", top.path, top.line));
+        answers.pop_front().unwrap_or(Resume::Continue)
+    });
+    for &(path, line, condition) in breakpoints {
+        let mut all = debugger.breakpoints().remove(path).unwrap_or_default();
+        all.push(Breakpoint {
+            line,
+            condition: condition.map(str::to_string),
+        });
+        debugger.set_breakpoints(path, all);
+    }
+    let host = LuaHost::from_sources([("scripts/main.luau", MAIN), ("scripts/util.luau", UTIL)])
+        .unwrap()
+        .with_debugger(&debugger);
+    let mut tree = NodeTree::with_root(Node2D::default());
+    let root = tree.root().unwrap();
+    tree.set_script(root, ScriptRef::new("scripts/main.luau"));
+    let (mut render, mut audio, mut physics) =
+        (MockRenderer::new(), MockAudio::new(), LinearPhysics::new());
+    let input = Input::default();
+    let mut servers = Servers {
+        rendering: &mut render,
+        audio: &mut audio,
+        physics: &mut physics,
+        input: &input,
+        assets: None,
+        scripts: Some(&host),
+    };
+    tree.flush(&mut servers);
+    tree.process(&mut servers, 0.1);
+    assert!(tree.take_script_errors().is_empty());
+    let seen = seen.borrow().clone();
+    seen
+}
+
+#[test]
+fn stops_in_a_handler_and_a_module_and_reads_locals() {
+    let seen = run(&[("scripts/main.luau", 10, None)], &[], "by");
+    assert_eq!(seen, ["break scripts/main.luau:10 21"]);
+    let seen = run(&[("scripts/util.luau", 4, None)], &[], "twice");
+    assert_eq!(seen, ["break scripts/util.luau:4 42"]);
+}
+
+#[test]
+fn a_condition_picks_the_stop() {
+    let seen = run(&[("scripts/util.luau", 3, Some("n > 100"))], &[], "n");
+    assert!(seen.is_empty(), "{seen:?}");
+    let seen = run(&[("scripts/util.luau", 3, Some("n == 21"))], &[], "n");
+    assert_eq!(seen, ["break scripts/util.luau:3 21"]);
+}
+
+#[test]
+fn steps_go_into_over_and_out() {
+    use Resume::{Into, Out, Over};
+    let lines = |seen: &[String]| -> Vec<String> {
+        seen.iter()
+            .map(|s| s.split(' ').nth(1).unwrap().replace("scripts/", ""))
+            .collect()
+    };
+    // Into the module, out to its caller, on to the next line.
+    let seen = run(&[("scripts/main.luau", 10, None)], &[Into, Out, Over], "by");
+    assert_eq!(
+        lines(&seen),
+        [
+            "main.luau:10",
+            "util.luau:3",
+            "main.luau:11",
+            "main.luau:12"
+        ],
+        "{seen:?}"
+    );
+    // Over the call stays in the function.
+    let seen = run(&[("scripts/main.luau", 10, None)], &[Over], "by");
+    assert_eq!(lines(&seen), ["main.luau:10", "main.luau:11"]);
+}
+
+#[test]
+fn a_breakpoint_on_a_blank_line_moves_down() {
+    // Line 13 is blank: the next code is line 14, where the file defines
+    // `process` as it loads.
+    let seen = run(&[("scripts/main.luau", 13, None)], &[], "dt");
+    assert_eq!(seen.len(), 1, "{seen:?}");
+    assert!(
+        seen[0].starts_with("break scripts/main.luau:14"),
+        "{seen:?}"
+    );
+}
+
+#[test]
+fn stop_ends_the_script() {
+    let debugger = Debugger::new(|_| Resume::Stop);
+    debugger.set_breakpoints(
+        "scripts/util.luau",
+        vec![Breakpoint {
+            line: 1,
+            condition: None,
+        }],
+    );
+    let host = LuaHost::from_sources([(
+        "scripts/util.luau",
+        "for i = 1, 1000000 do end\nreturn {}\n",
+    )])
+    .unwrap()
+    .with_time_limit(std::time::Duration::from_secs(5))
+    .with_debugger(&debugger);
+    assert!(host.describe("scripts/util.luau").is_err(), "stopped");
+    assert!(debugger.breakpoints().is_empty());
+}

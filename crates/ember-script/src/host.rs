@@ -116,6 +116,8 @@ impl Instance {
 /// and what the engine tables need.
 pub(crate) struct Shared {
     pub lua: Lua,
+    /// Breakpoints (ADR-163), when a debugger is attached.
+    pub debugger: RefCell<Option<crate::debug::Debugger>>,
     pub frame: Cell<Option<Frame>>,
     vm: RefCell<ScriptVm>,
     pub source: Source,
@@ -174,6 +176,10 @@ impl Shared {
     /// Run `f`, one entry into Lua, under the time limit if there is
     /// one. An entry inside another shares its deadline.
     pub(crate) fn timed<R>(&self, f: impl FnOnce() -> R) -> R {
+        let debugger = self.debugger.borrow().clone();
+        if let Some(debugger) = debugger {
+            debugger.sync(&self.lua);
+        }
         let Some(limit) = self.limit.get().filter(|_| self.deadline.get().is_none()) else {
             return f();
         };
@@ -357,6 +363,7 @@ impl LuaHost {
             limit: Cell::new(None),
             deadline: Rc::default(),
             overtime: Rc::default(),
+            debugger: RefCell::default(),
         });
         crate::api::register(&shared.vm.borrow(), &shared)?;
         let methods = crate::node::methods(&shared)?;
@@ -408,6 +415,31 @@ impl LuaHost {
     /// for a game) instead of memory (v0.3 U1).
     pub fn with_storage(self, store: ember_assets::storage::Storage) -> Self {
         *self.shared.saves.borrow_mut() = crate::storage::Saves::Store(store);
+        self
+    }
+
+    /// Builder: stop at `debugger`'s breakpoints (ADR-163). Before any
+    /// script loads; after [`with_time_limit`](Self::with_time_limit), so
+    /// that waiting does not count.
+    pub fn with_debugger(self, debugger: &crate::debug::Debugger) -> Self {
+        let shared = Rc::downgrade(&self.shared);
+        let host = crate::debug::Host {
+            deadline: self.shared.deadline.clone(),
+            overtime: self.shared.overtime.clone(),
+            describe: Box::new(move |ud| {
+                let described = shared
+                    .upgrade()
+                    .map(|s| crate::console::describe_node(&s, ud));
+                described.flatten()
+            }),
+        };
+        match debugger.attach(&self.shared.lua, host) {
+            Ok(()) => {
+                self.shared.vm.borrow_mut().debugger = Some(debugger.clone());
+                *self.shared.debugger.borrow_mut() = Some(debugger.clone());
+            }
+            Err(e) => eprintln!("ember: the debugger is off: {e}"),
+        }
         self
     }
 
