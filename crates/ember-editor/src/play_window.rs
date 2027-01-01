@@ -9,12 +9,16 @@
 
 use crate::play::OutputLine;
 use ember_scene::FrameProfile;
+use ember_script::debug::wire::{self, FromGame, ToGame};
+use ember_script::debug::{Answer, Breakpoint, Resume};
+use std::collections::BTreeMap;
 use std::io::Write;
 use std::io::{BufRead, BufReader, Read};
 use std::path::{Path, PathBuf};
 use std::process::{Child, ChildStdin, Command, ExitStatus, Stdio};
 use std::sync::Mutex;
 use std::sync::mpsc::{Receiver, Sender, channel};
+use std::time::Duration;
 
 /// A game running in its own window.
 #[derive(Debug)]
@@ -32,6 +36,12 @@ pub struct PlayWindow {
     profiling: bool,
     /// Its frames' profiles, picked out of its stdout.
     profiles: Mutex<Receiver<FrameProfile>>,
+    /// What its debugger says (ADR-163).
+    debug: Mutex<Receiver<FromGame>>,
+    /// Said while another answer was waited for.
+    heard: Vec<FromGame>,
+    /// The last question's number.
+    asked: u64,
 }
 
 /// What [`PlayWindow::poll`] found: the process runs on, or ended.
@@ -51,6 +61,77 @@ impl PlayWindow {
     /// Run `player` on the game in `project`, from `scene` (relative to
     /// the project) or its main scene. Errors say what to do.
     pub fn start(player: &Path, project: &Path, scene: Option<&str>) -> Result<Self, String> {
+        Self::spawn(player, project, scene, false)
+    }
+
+    /// [`start`](Self::start), with a game that stops at `breakpoints`
+    /// (ADR-163).
+    pub fn start_debugged(
+        player: &Path,
+        project: &Path,
+        scene: Option<&str>,
+        breakpoints: &BTreeMap<String, Vec<Breakpoint>>,
+        stop_on_error: bool,
+    ) -> Result<Self, String> {
+        let mut window = Self::spawn(player, project, scene, true)?;
+        for (path, list) in breakpoints {
+            window.tell(&ToGame::Breakpoints {
+                path: path.clone(),
+                list: list.clone(),
+            });
+        }
+        window.tell(&ToGame::StopOnError(stop_on_error));
+        // It waits for this before it loads.
+        window.tell(&ToGame::Go(Resume::Continue));
+        Ok(window)
+    }
+
+    /// Say `message` to the game's debugger.
+    pub fn tell(&mut self, message: &ToGame) {
+        if let Some(stdin) = self.stdin.as_mut() {
+            let _ = writeln!(stdin, "{}", message.line()).and_then(|()| stdin.flush());
+        }
+    }
+
+    /// What the debugger said since the last call.
+    pub fn take_debug(&mut self) -> Vec<FromGame> {
+        let mut said = std::mem::take(&mut self.heard);
+        if let Ok(debug) = self.debug.get_mut() {
+            said.extend(debug.try_iter());
+        }
+        said
+    }
+
+    /// Ask the stopped game; it answers at once.
+    pub fn eval(&mut self, frame: usize, source: &str) -> Result<Answer, String> {
+        self.asked += 1;
+        let id = self.asked;
+        self.tell(&ToGame::Eval {
+            id,
+            frame,
+            source: source.to_string(),
+        });
+        loop {
+            let said = self
+                .debug
+                .get_mut()
+                .ok()
+                .and_then(|d| d.recv_timeout(Duration::from_secs(2)).ok());
+            match said {
+                Some(FromGame::Answer { id: of, answer }) if of == id => return answer,
+                Some(FromGame::Answer { .. }) => {}
+                Some(other) => self.heard.push(other),
+                None => return Err("the game's window does not answer".into()),
+            }
+        }
+    }
+
+    fn spawn(
+        player: &Path,
+        project: &Path,
+        scene: Option<&str>,
+        debug: bool,
+    ) -> Result<Self, String> {
         if !player.is_file() {
             return Err(format!(
                 "cannot find the player at {}: build it with `cargo build -p ember-player` \
@@ -64,6 +145,9 @@ impl PlayWindow {
         let project = whole(project);
         let mut command = Command::new(whole(player));
         command.arg(&project).env(ember_scene::PIPE_ENV, "1");
+        if debug {
+            command.env(wire::PIPE_ENV, "1");
+        }
         if let Some(scene) = scene {
             command.arg("--scene").arg(scene);
         }
@@ -76,6 +160,7 @@ impl PlayWindow {
             .map_err(|e| format!("cannot start {}: {e}", player.display()))?;
         let (send, lines) = channel();
         let (send_profile, profiles) = channel();
+        let (send_debug, heard) = channel();
         let mut readers = Vec::new();
         if let Some(out) = child.stdout.take() {
             readers.push(read_lines(
@@ -83,10 +168,11 @@ impl PlayWindow {
                 send.clone(),
                 OutputLine::Print,
                 Some(send_profile),
+                Some(send_debug),
             ));
         }
         if let Some(err) = child.stderr.take() {
-            readers.push(read_lines(err, send, stderr_line, None));
+            readers.push(read_lines(err, send, stderr_line, None, None));
         }
         let stdin = child.stdin.take();
         Ok(Self {
@@ -97,6 +183,9 @@ impl PlayWindow {
             stdin,
             profiling: false,
             profiles: Mutex::new(profiles),
+            debug: Mutex::new(heard),
+            heard: Vec::new(),
+            asked: 0,
         })
     }
 
@@ -205,11 +294,20 @@ fn read_lines(
     to: Sender<OutputLine>,
     kind: fn(String) -> OutputLine,
     profiles: Option<Sender<FrameProfile>>,
+    debug: Option<Sender<FromGame>>,
 ) -> std::thread::JoinHandle<()> {
     std::thread::spawn(move || {
         for line in BufReader::new(from).lines() {
             let Ok(line) = line else { break };
             let line = line.trim_end_matches('\r').to_string();
+            if let Some(d) = &debug
+                && line.starts_with(wire::MARK)
+            {
+                if let Some(said) = FromGame::read(&line) {
+                    let _ = d.send(said);
+                }
+                continue;
+            }
             if let Some(p) = &profiles
                 && line.starts_with(ember_scene::PIPE_MARK)
             {

@@ -10,6 +10,7 @@ use crate::PlayStep;
 use crate::debugging::{Debugging, Run, Stop, Turn};
 use crate::play::OutputLine;
 use ember_scene::{NodeContext, NodeId};
+use ember_script::debug::wire::{FromGame, ToGame};
 use ember_script::debug::{Answer, Breakpoint, Reason, Resume, Var};
 use ember_servers::{Canvas, RenderingServer};
 use ember_ui::prelude::*;
@@ -138,6 +139,22 @@ impl DebugView {
         }
     }
 
+    pub(super) fn breakpoints(&self) -> BTreeMap<String, Vec<Breakpoint>> {
+        self.breakpoints.clone()
+    }
+
+    pub(super) fn stops_on_error(&self) -> bool {
+        self.stop_on_error
+    }
+
+    /// A game in another process stopped here, or went on.
+    fn remote(&mut self, stop: Option<Stop>) {
+        self.reveal = stop.is_some();
+        self.stop = stop;
+        self.level = 0;
+        self.stale = true;
+    }
+
     fn take_run(&mut self) -> Option<Frame> {
         let id = self.session?;
         SESSIONS.with(|s| s.borrow_mut().get_mut(&id)?.run.take())
@@ -184,7 +201,7 @@ impl EditorApp {
 
     /// A game plays in this window, stopped at a breakpoint or not.
     pub(super) fn game_here(&self) -> bool {
-        self.play.is_some() || self.debug.paused()
+        self.play.is_some() || (self.debug.paused() && self.play_window.is_none())
     }
 
     /// The breakpoints, by script, lines from 1.
@@ -195,6 +212,12 @@ impl EditorApp {
     /// The breakpoints of the script `path`, in place of those it had.
     /// A running game takes them at once.
     pub fn set_breakpoints(&mut self, path: &str, breakpoints: Vec<Breakpoint>) {
+        if let Some(window) = self.play_window.as_mut() {
+            window.tell(&ToGame::Breakpoints {
+                path: path.into(),
+                list: breakpoints.clone(),
+            });
+        }
         if let Some(debugging) = self.debug.debugging() {
             debugging
                 .debugger()
@@ -211,6 +234,9 @@ impl EditorApp {
     /// Stop Play where a script raises an error.
     pub fn set_stop_on_error(&mut self, on: bool) {
         self.debug.stop_on_error = on;
+        if let Some(window) = self.play_window.as_mut() {
+            window.tell(&ToGame::StopOnError(on));
+        }
         if let Some(debugging) = self.debug.debugging() {
             debugging.debugger().set_stop_on_error(on);
         }
@@ -233,6 +259,12 @@ impl EditorApp {
         source: &str,
         rendering: &mut dyn RenderingServer,
     ) -> Result<Answer, String> {
+        if let Some(window) = self.play_window.as_mut() {
+            if !self.debug.paused() {
+                return Err("the game is not stopped".into());
+            }
+            return window.eval(level, source);
+        }
         let mut run = self.debug.take_run().ok_or("the game is not stopped")?;
         let answer = run.eval(rendering, level, source);
         let id = self.debug.session.unwrap_or_default();
@@ -246,6 +278,18 @@ impl EditorApp {
 
     /// Go on from a stop.
     pub fn debug_go(&mut self, resume: Resume, rendering: &mut dyn RenderingServer) {
+        if let Some(window) = self.play_window.as_mut()
+            && self.debug.paused()
+        {
+            if resume == Resume::Stop {
+                return self.stop("Stopped from the debugger");
+            }
+            window.tell(&ToGame::Go(resume));
+            // It says where it stops next, if it does.
+            self.debug.remote(None);
+            self.status = "Playing in a window — F5 stops".into();
+            return;
+        }
         let Some(run) = self.debug.take_run() else {
             return;
         };
@@ -265,6 +309,25 @@ impl EditorApp {
                 self.finish_frame(0.0, step, rendering);
             }
             Turn::Stopped(run) => self.debug_stopped(run, sound),
+        }
+    }
+
+    /// What the window's game said.
+    pub(super) fn window_debug(&mut self, said: Vec<FromGame>) {
+        for message in said {
+            match message {
+                FromGame::Stopped { reason, frames } => {
+                    if let Some(top) = frames.first() {
+                        self.status = format!(
+                            "Stopped at {}:{} — F5 goes on, F10 steps",
+                            top.path, top.line
+                        );
+                    }
+                    self.debug.remote(Some(Stop { reason, frames }));
+                }
+                FromGame::Resumed => self.debug.remote(None),
+                FromGame::Answer { .. } => {}
+            }
         }
     }
 

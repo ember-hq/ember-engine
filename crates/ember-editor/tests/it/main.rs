@@ -41,6 +41,7 @@ mod bridge;
 mod check_games;
 mod commands;
 mod debug_play;
+mod debug_window;
 mod docks;
 mod editor_config;
 mod editor_plugins;

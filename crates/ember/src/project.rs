@@ -257,6 +257,16 @@ impl LoadedProject {
         audio: A,
         assets: AssetServer,
     ) -> SceneLoop<R, A> {
+        self.playing_with(rendering, audio, assets, Debugging::default())
+    }
+
+    fn playing_with<R: RenderingServer, A: AudioServer>(
+        self,
+        rendering: R,
+        audio: A,
+        assets: AssetServer,
+        debugging: Debugging,
+    ) -> SceneLoop<R, A> {
         let assets = Arc::new(assets);
         let classes = self.classes.clone();
         let storage = self
@@ -291,11 +301,19 @@ impl LoadedProject {
             storage,
             plugins,
             (seed, log),
+            debugging,
         )
     }
 }
 
+/// What the game's scripts stop for (ADR-163).
 #[cfg(feature = "script")]
+type Debugging = Option<ember_script::debug::Debugger>;
+#[cfg(not(feature = "script"))]
+type Debugging = Option<()>;
+
+#[cfg(feature = "script")]
+#[allow(clippy::too_many_arguments)]
 fn attach_scripts<R: RenderingServer, A: AudioServer>(
     game: SceneLoop<R, A>,
     _scripted: bool,
@@ -304,16 +322,23 @@ fn attach_scripts<R: RenderingServer, A: AudioServer>(
     storage: ember_assets::storage::Storage,
     plugins: Arc<ProjectPlugins>,
     (seed, log): (u32, ember_scene::replay::SaveLog),
+    debugging: Debugging,
 ) -> SceneLoop<R, A> {
     ember_ui::register_script_signals();
     match ember_script::LuaHost::with_assets(assets) {
-        Ok(host) => game.with_scripts(Box::new(
-            host.with_classes(classes)
+        Ok(host) => {
+            let host = host
+                .with_classes(classes)
                 .with_random_seed(seed)
                 .with_storage(storage)
                 .with_save_log(log)
-                .with_plugins(plugins),
-        )),
+                .with_plugins(plugins);
+            let host = match &debugging {
+                Some(debugger) => host.with_debugger(debugger),
+                None => host,
+            };
+            game.with_scripts(Box::new(host))
+        }
         Err(e) => {
             ember_core::log_error!("⚠️  scripts cannot run: {e}");
             game
@@ -322,6 +347,7 @@ fn attach_scripts<R: RenderingServer, A: AudioServer>(
 }
 
 #[cfg(not(feature = "script"))]
+#[allow(clippy::too_many_arguments)]
 fn attach_scripts<R: RenderingServer, A: AudioServer>(
     game: SceneLoop<R, A>,
     scripted: bool,
@@ -330,6 +356,7 @@ fn attach_scripts<R: RenderingServer, A: AudioServer>(
     _storage: ember_assets::storage::Storage,
     _plugins: Arc<ProjectPlugins>,
     _replay: (u32, ember_scene::replay::SaveLog),
+    _debugging: Debugging,
 ) -> SceneLoop<R, A> {
     if scripted {
         ember_core::log_warn!(
@@ -453,6 +480,7 @@ pub struct ProjectRun {
     tree: Option<TreeHook>,
     dev: bool,
     first: Option<String>,
+    debug: Option<String>,
 }
 
 impl ProjectRun {
@@ -481,6 +509,7 @@ impl ProjectRun {
             classes: None,
             tree: None,
             dev: false,
+            debug: None,
             first: None,
         }
     }
@@ -499,6 +528,15 @@ impl ProjectRun {
     /// game, the web player and an embedded game are not.
     pub fn dev_run(mut self, dev: bool) -> Self {
         self.dev = dev;
+        self
+    }
+
+    /// Wait on `address` (`0.0.0.0:7777`) for a debugger before the
+    /// game starts (ADR-163). It must send the token printed then:
+    /// whoever debugs a game can run code in it. Desktop, with the
+    /// `script` feature.
+    pub fn debug_listen(mut self, address: impl Into<String>) -> Self {
+        self.debug = Some(address.into());
         self
     }
 
@@ -581,6 +619,7 @@ impl ProjectRun {
             Origin::Fetched => return self.run_fetched(),
         };
         let dev = self.dev;
+        let debug = self.debug.clone();
         let (loaded, assets) = match self.load() {
             Ok(ok) => ok,
             Err(e) => {
@@ -589,6 +628,38 @@ impl ProjectRun {
             }
         };
         let config = loaded.window_config();
+        // Asked to be debugged, from another computer or by the editor.
+        #[cfg(all(feature = "script", not(target_arch = "wasm32")))]
+        {
+            use crate::debug_pipe::{Debugged, Link};
+            let piped = dev && std::env::var_os(ember_script::debug::wire::PIPE_ENV).is_some();
+            if let Some(address) = &debug {
+                let link = Link::over_socket(address).unwrap_or_else(|e| {
+                    eprintln!("ember: cannot wait for a debugger: {e}");
+                    std::process::exit(1);
+                });
+                return crate::open_window(config, move |renderer, audio| {
+                    let served = link.serve();
+                    let debugger = Some(served.debugger());
+                    let game = loaded.playing_with(renderer, audio, assets, debugger);
+                    Debugged { game, served }
+                });
+            }
+            if piped {
+                let (link, rest) = Link::over_stdio().unwrap_or_else(|e| {
+                    eprintln!("ember: cannot be debugged: {e}");
+                    std::process::exit(1);
+                });
+                return crate::open_window(config, move |renderer, audio| {
+                    let served = link.serve();
+                    let debugger = Some(served.debugger());
+                    let game = loaded.playing_with(renderer, audio, assets, debugger);
+                    let game = crate::profile_pipe::ProfilePipe::new(game, rest, std::io::stdout());
+                    Debugged { game, served }
+                });
+            }
+        }
+        let _ = &debug;
         // Played from the editor in a window: its Profiler tab follows.
         #[cfg(not(target_arch = "wasm32"))]
         if dev && std::env::var_os(crate::profile_pipe::PROFILE_PIPE_ENV).is_some() {

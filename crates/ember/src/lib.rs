@@ -39,6 +39,8 @@
 pub use ember_core::MainLoop;
 pub use project::{ProjectRun, run_project};
 
+#[cfg(all(feature = "script", not(target_arch = "wasm32")))]
+mod debug_pipe;
 /// The window a game runs in: [`open_window`] (ADR-136).
 pub mod host;
 /// A dev run feeding the editor's Profiler tab from its own window.

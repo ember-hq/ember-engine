@@ -1389,7 +1389,13 @@ impl EditorApp {
         let player = crate::export::player_dir()
             .map(|d| crate::play_window::player_in(&d))
             .unwrap_or_else(|| crate::play_window::player_in(std::path::Path::new(".")));
-        match crate::play_window::PlayWindow::start(&player, &dir, scene.as_deref()) {
+        match crate::play_window::PlayWindow::start_debugged(
+            &player,
+            &dir,
+            scene.as_deref(),
+            &self.debug.breakpoints(),
+            self.debug.stops_on_error(),
+        ) {
             Ok(window) => {
                 self.status = "Playing in a window — F5 or Stop ends it".into();
                 self.play_window = Some(window);
@@ -1462,12 +1468,15 @@ impl EditorApp {
             return;
         };
         let lines = window.take_output();
+        let said = window.take_debug();
         let state = window.poll();
         self.output.extend(lines);
+        self.window_debug(said);
         self.sync_profiling();
         self.record_window_profiles();
         if let crate::play_window::WindowState::Exited(code) = state {
             let mut window = self.play_window.take().expect("polled");
+            self.debug.end();
             self.output.extend(window.finish());
             match code {
                 Some(0) => {
@@ -6879,7 +6888,7 @@ impl Node for EditorApp {
 
     fn draw(&self, ctx: &mut DrawContext) {
         // Stopped inside a script: the game's last picture.
-        if self.debug.paused() && !self.play_script {
+        if self.debug.paused() && self.play_window.is_none() && !self.play_script {
             preview::draw_held(ctx, self.viewport, &self.layout);
             return;
         }

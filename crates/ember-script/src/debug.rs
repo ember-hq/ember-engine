@@ -5,8 +5,11 @@
 //! long as the step lasts, so it works on code already running (Luau's
 //! single step only takes hold when a function is entered).
 
+pub mod wire;
+
 use mlua::ffi;
 use mlua::{Function, Lua, Table, Value};
+use serde::{Deserialize, Serialize};
 use std::cell::{Cell, RefCell};
 use std::collections::{BTreeMap, HashMap};
 use std::ffi::{CStr, c_int};
@@ -19,7 +22,7 @@ const HOOK: &CStr = c"ember.debug";
 const CHILDREN: usize = 100;
 
 /// A line to stop at, from 1, in a file.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[derive(Serialize, Deserialize, Clone, Debug, Default, PartialEq, Eq)]
 pub struct Breakpoint {
     pub line: u32,
     /// Stop only when this is true in the stopped frame.
@@ -27,7 +30,7 @@ pub struct Breakpoint {
 }
 
 /// How to go on.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Resume {
     Continue,
     /// To the next line, into a function it calls.
@@ -41,7 +44,7 @@ pub enum Resume {
 }
 
 /// Why it stopped.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Eq)]
 pub enum Reason {
     Breakpoint,
     Step,
@@ -51,7 +54,7 @@ pub enum Reason {
 }
 
 /// A named value.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[derive(Serialize, Deserialize, Clone, Debug, Default, PartialEq, Eq)]
 pub struct Var {
     pub name: String,
     pub value: String,
@@ -62,7 +65,7 @@ pub struct Var {
 }
 
 /// A function on the stack.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Eq)]
 pub struct Frame {
     pub path: String,
     pub line: u32,
@@ -73,7 +76,7 @@ pub struct Frame {
 }
 
 /// What an expression gave.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Eq)]
 pub struct Answer {
     pub value: Var,
     pub children: Vec<Var>,
@@ -203,8 +206,12 @@ impl Debugger {
     /// Put the hook in `lua`, before it loads any script.
     pub(crate) fn attach(&self, lua: &Lua, host: Host) -> mlua::Result<()> {
         *self.0.host.borrow_mut() = Some(host);
-        // Names for locals and upvalues.
-        lua.set_compiler(mlua::chunk::Compiler::new().set_debug_level(2));
+        // Every local named and every line there to stop on: constants
+        // are not folded away.
+        let compiler = mlua::chunk::Compiler::new()
+            .set_debug_level(2)
+            .set_optimization_level(0);
+        lua.set_compiler(compiler);
         let inner: Weak<Inner> = Rc::downgrade(&self.0);
         let hook = lua.create_function(move |lua, error: bool| {
             if let Some(inner) = inner.upgrade() {

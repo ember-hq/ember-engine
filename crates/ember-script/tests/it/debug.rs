@@ -163,3 +163,62 @@ fn stop_ends_the_script() {
     assert!(host.describe("scripts/util.luau").is_err(), "stopped");
     assert!(debugger.breakpoints().is_empty());
 }
+
+#[test]
+fn over_a_wire_the_game_waits_and_answers() {
+    use ember_script::debug::wire::{self, FromGame, ToGame};
+    let out: Rc<RefCell<Vec<u8>>> = Rc::default();
+    struct Out(Rc<RefCell<Vec<u8>>>);
+    impl std::io::Write for Out {
+        fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
+            self.0.borrow_mut().extend_from_slice(bytes);
+            Ok(bytes.len())
+        }
+        fn flush(&mut self) -> std::io::Result<()> {
+            Ok(())
+        }
+    }
+    let (send, heard) = wire::line_channel();
+    // All said in advance: the game takes each when it gets there.
+    for message in [
+        ToGame::Breakpoints {
+            path: "scripts/util.luau".into(),
+            list: vec![Breakpoint {
+                line: 1,
+                condition: None,
+            }],
+        },
+        ToGame::Go(Resume::Continue),
+        ToGame::Eval {
+            id: 7,
+            frame: 0,
+            source: "1 + 2".into(),
+        },
+        ToGame::Go(Resume::Continue),
+    ] {
+        assert_eq!(ToGame::read(&message.line()), Some(message.clone()));
+        send.send(message).unwrap();
+    }
+    let served = wire::serve(heard, Out(out.clone()));
+    served.wait_for_go();
+    let host = LuaHost::from_sources([("scripts/util.luau", "local x = 1\nreturn {}\n")])
+        .unwrap()
+        .with_debugger(&served.debugger());
+    host.describe("scripts/util.luau").unwrap();
+    let said: Vec<FromGame> = String::from_utf8(out.take())
+        .unwrap()
+        .lines()
+        .map(|line| FromGame::read(line).expect(line))
+        .collect();
+    assert!(
+        matches!(
+            &said[..],
+            [
+                FromGame::Stopped { frames, .. },
+                FromGame::Answer { id: 7, answer: Ok(answer) },
+                FromGame::Resumed,
+            ] if frames[0].line == 1 && answer.value.value == "3"
+        ),
+        "{said:?}"
+    );
+}

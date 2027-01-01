@@ -6,6 +6,8 @@
 //! ember-player <folder>           play the project in <folder>
 //! ember-player <folder> --scene <path>
 //!                                 … starting on that scene of it
+//! ember-player <folder> --debug <address:port>
+//!                                 … waiting there for a debugger
 //! ember-player --index <folder>   print the files a build of it ships
 //! ember-player                    play the game/ folder next to it
 //! ```
@@ -85,6 +87,13 @@ fn native(args: Vec<String>) {
                 .first_scene(scene.as_str())
                 .run()
         }
+        // Wait for a debugger on another computer (ADR-163).
+        [folder, flag, address] if flag == "--debug" && !folder.starts_with('-') => {
+            ember::ProjectRun::new(folder)
+                .dev_run(true)
+                .debug_listen(address.as_str())
+                .run()
+        }
         [] if exported_game().is_some() => {
             if let Some(game) = exported_game() {
                 ember::ProjectRun::new(game).run();
@@ -92,6 +101,7 @@ fn native(args: Vec<String>) {
         }
         _ => {
             eprintln!("usage: ember-player <folder> [--scene <path>]");
+            eprintln!("       ember-player <folder> --debug <address:port>");
             eprintln!("       ember-player --index <folder>");
             std::process::exit(2);
         }
