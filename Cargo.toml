@@ -22,6 +22,7 @@ members = [
     "crates/ember",
     "crates/ember-player",
     "crates/ember-script",
+    "crates/ember-luau-analysis",
     "xtask",
 ]
 
@@ -52,6 +53,7 @@ ember-assets           = { path = "crates/ember-assets" }
 ember-aseprite         = { path = "crates/ember-aseprite" }
 ember-script           = { path = "crates/ember-script" }
 ember                  = { path = "crates/ember" }
+ember-luau-analysis    = { path = "crates/ember-luau-analysis" }
 
 # New for ember-macros (its Cargo.toml uses *.workspace = true):
 syn         = { version = "2", features = ["full"] }

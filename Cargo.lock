@@ -714,6 +714,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "ember-luau-analysis"
+version = "0.6.3"
+dependencies = [
+ "cc",
+ "mlua-sys",
+]
+
+[[package]]
 name = "ember-macros"
 version = "0.6.3"
 dependencies = [
