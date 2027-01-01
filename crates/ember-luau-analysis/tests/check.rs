@@ -29,7 +29,23 @@ fn a_table_lists_its_functions_and_a_name_has_a_type() {
     checker.set_file("a.luau", "local n = input.");
     let found = checker.complete("a.luau", 0, 16);
     println!("{found:?}");
-    assert!(found.iter().any(|c| c.name == "axis" && c.kind.contains("number")));
+    assert!(
+        found
+            .iter()
+            .any(|c| c.name == "axis" && c.kind.contains("number"))
+    );
     checker.set_file("a.luau", "local n = input.axis(\"a\", \"b\")\n");
     assert_eq!(checker.hover("a.luau", 0, 6).as_deref(), Some("number"));
+}
+
+#[test]
+fn a_scripts_own_table_may_grow_unless_it_is_strict() {
+    let mut checker = Checker::new(DEFS).unwrap();
+    let grows = "local s = { a = 1 }\ns.b = 2\nprint(s.c, math.flor(1))\n";
+    checker.set_file("a.luau", grows);
+    let found = checker.check("a.luau");
+    assert_eq!(found.len(), 1, "{found:?}");
+    assert!(found[0].message.contains("flor"), "{found:?}");
+    checker.set_file("a.luau", &format!("--!strict\n{grows}"));
+    assert!(checker.check("a.luau").len() > 1);
 }

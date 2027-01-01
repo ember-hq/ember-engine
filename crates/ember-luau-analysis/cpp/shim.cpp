@@ -14,6 +14,7 @@
 #include "Luau/Module.h"
 #include "Luau/Scope.h"
 #include "Luau/ToString.h"
+#include "Luau/Type.h"
 #include "Luau/TypeArena.h"
 
 #include <cstring>
@@ -61,6 +62,16 @@ struct Configs : Luau::ConfigResolver
     }
 };
 
+// The engine calls a script's `ready` or `process` by name, so a function
+// nothing else calls is not a mistake.
+Luau::Config engineConfig()
+{
+    Luau::Config config;
+    config.mode = Luau::Mode::Nonstrict;
+    config.enabledLint.disableWarning(Luau::LintWarning::Code_FunctionUnused);
+    return config;
+}
+
 struct Checker
 {
     Files files;
@@ -70,7 +81,7 @@ struct Checker
 
     Checker()
     {
-        configs.config.mode = Luau::Mode::Nonstrict;
+        configs.config = engineConfig();
         Luau::FrontendOptions options;
         options.retainFullTypeGraphs = true;
         options.runLintChecks = true;
@@ -103,6 +114,50 @@ void problem(std::string& out, const std::string& module, const Luau::Location& 
     field(out, code);
     field(out, message);
     out += '\x1e';
+}
+
+// Lua scripts add fields to their own tables as they go and test for nil
+// in ways no checker follows. Without `--!strict`, only what would break
+// the game is an error.
+enum class Weight
+{
+    Error,
+    Warning,
+    Silent,
+};
+
+bool ownTable(Luau::TypeId type)
+{
+    const auto* table = Luau::get<Luau::TableType>(Luau::follow(type));
+    if (const auto* meta = Luau::get<Luau::MetatableType>(Luau::follow(type)))
+        table = Luau::get<Luau::TableType>(Luau::follow(meta->table));
+    if (!table)
+        return false;
+    const std::string& from = table->definitionModuleName;
+    return from.empty() || from[0] != '@';
+}
+
+Weight weigh(const Luau::TypeError& e)
+{
+    if (Luau::get_if<Luau::SyntaxError>(&e.data) || Luau::get_if<Luau::UnknownSymbol>(&e.data))
+        return Weight::Error;
+    if (const auto* unknown = Luau::get_if<Luau::UnknownProperty>(&e.data))
+        return ownTable(unknown->table) ? Weight::Silent : Weight::Error;
+    if (const auto* extend = Luau::get_if<Luau::CannotExtendTable>(&e.data))
+        return ownTable(extend->tableType) ? Weight::Silent : Weight::Error;
+    if (Luau::get_if<Luau::OptionalValueAccess>(&e.data))
+        return Weight::Silent;
+    if (const auto* mismatch = Luau::get_if<Luau::TypeMismatch>(&e.data))
+    {
+        if (Luau::isOptional(mismatch->givenType))
+            return Weight::Silent;
+        // A number where a string goes, a string where a vector goes.
+        const auto* wanted = Luau::get<Luau::PrimitiveType>(Luau::follow(mismatch->wantedType));
+        const Luau::TypeId given = Luau::follow(mismatch->givenType);
+        if (wanted && (Luau::get<Luau::PrimitiveType>(given) || Luau::get<Luau::SingletonType>(given)))
+            return Weight::Error;
+    }
+    return Weight::Warning;
 }
 
 template<typename F>
@@ -183,8 +238,7 @@ const char* ela_config(Checker* c, const char* source, size_t len)
         c,
         [&]
         {
-            Luau::Config config;
-            config.mode = Luau::Mode::Nonstrict;
+            Luau::Config config = engineConfig();
             if (auto error = Luau::parseConfig(std::string(source, len), config, Luau::ConfigOptions{}))
                 c->out = *error;
             else
@@ -212,12 +266,18 @@ const char* ela_check(Checker* c, const char* name)
         [&]
         {
             Luau::CheckResult result = c->frontend->check(name);
+            Luau::SourceModule* source = c->frontend->getSourceModule(name);
+            Luau::Mode mode = source && source->mode ? *source->mode : c->configs.config.mode;
             for (const Luau::TypeError& e : result.errors)
             {
+                Weight weight = mode == Luau::Mode::Strict ? Weight::Error : weigh(e);
+                if (weight == Weight::Silent)
+                    continue;
+                const char* severity = weight == Weight::Error ? "error" : "warning";
                 if (const auto* syntax = Luau::get_if<Luau::SyntaxError>(&e.data))
-                    problem(c->out, e.moduleName, e.location, "error", "SyntaxError", syntax->message);
+                    problem(c->out, e.moduleName, e.location, severity, "SyntaxError", syntax->message);
                 else
-                    problem(c->out, e.moduleName, e.location, "error", "TypeError", Luau::toString(e, Luau::TypeErrorToStringOptions{&c->files}));
+                    problem(c->out, e.moduleName, e.location, severity, "TypeError", Luau::toString(e, Luau::TypeErrorToStringOptions{&c->files}));
             }
             for (const Luau::LintWarning& w : result.lintResult.errors)
                 problem(c->out, name, w.location, "error", Luau::LintWarning::getName(w.code), w.text);

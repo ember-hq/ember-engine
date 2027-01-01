@@ -310,6 +310,22 @@ fn tools() -> Vec<Tool> {
             schema: no_args(),
         },
         Tool {
+            name: "check_scripts",
+            title: "Type check scripts",
+            op: "check_scripts",
+            read_only: true,
+            description: "Type check the game's Luau scripts as saved: a function the engine \
+                does not have, a wrong argument, an unknown name. Each problem has its file, \
+                line, column, severity and message. Without a path, every script. Run it after \
+                writing or changing a script."
+                .into(),
+            schema: json!({
+                "type": "object",
+                "properties": { "path": { "type": "string", "description": "e.g. `scripts/player.luau`." } },
+                "additionalProperties": false
+            }),
+        },
+        Tool {
             name: "save_replay",
             title: "Save the run",
             op: "save_replay",

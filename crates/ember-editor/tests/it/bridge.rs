@@ -273,6 +273,7 @@ fn the_tools_are_described_and_none_reaches_a_shell_or_a_file() {
             "stop_game",
             "start_task",
             "review_changes",
+            "check_scripts",
             "save_replay",
             "open_replay",
             "seek",

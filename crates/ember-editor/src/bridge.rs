@@ -72,6 +72,7 @@ pub const OPS: &[&str] = &[
     "stop",
     "start_task",
     "review",
+    "check_scripts",
     "save_replay",
     "open_replay",
     "seek",

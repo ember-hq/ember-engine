@@ -22,6 +22,7 @@ ember-audio-cpal.workspace = true
 glam.workspace = true
 serde.workspace = true
 ember-script.workspace = true
+ember-luau-analysis.workspace = true
 ron.workspace = true
 hound.workspace = true
 vorbis_rs.workspace = true

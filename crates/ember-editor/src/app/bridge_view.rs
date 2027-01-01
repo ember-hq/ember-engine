@@ -276,6 +276,7 @@ impl EditorApp {
             "pause" => self.bridge_pause(args, who),
             "start_task" => self.bridge_start_task(args, who),
             "review" => self.bridge_review(),
+            "check_scripts" => self.bridge_check_scripts(args),
             "save_replay" => self.bridge_save_replay(args),
             "open_replay" => self.bridge_open_replay(args, ctx.render()),
             "seek" => self.bridge_seek(args, ctx.render()),

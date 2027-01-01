@@ -66,6 +66,7 @@ pub mod sounds;
 pub mod spine;
 pub mod sprites;
 pub mod tilesets;
+pub mod typecheck;
 pub mod value;
 pub mod window_play;
 

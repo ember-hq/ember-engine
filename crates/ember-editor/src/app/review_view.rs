@@ -247,6 +247,16 @@ impl EditorApp {
         Ok(json!({ "task": reason, "review": told }))
     }
 
+    /// `check_scripts`.
+    pub(super) fn bridge_check_scripts(&mut self, args: &Value) -> Reply {
+        let Some((game, _)) = &self.project else {
+            return Err("no game is open: check_scripts checks a game's scripts".into());
+        };
+        let found = crate::typecheck::report(game, self.doc.classes(), args["path"].as_str())?;
+        let list: Vec<Value> = found.iter().map(json_of).collect();
+        Ok(json!({ "problems": list }))
+    }
+
     /// `review_changes`.
     pub(super) fn bridge_review(&mut self) -> Reply {
         self.refresh_changes();

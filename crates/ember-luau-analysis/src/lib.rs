@@ -71,8 +71,13 @@ impl Checker {
         }
         let checker = Self(raw);
         // SAFETY: a live checker, a pointer and its length.
-        let said =
-            unsafe { text(ela_define(raw, definitions.as_ptr().cast(), definitions.len())) };
+        let said = unsafe {
+            text(ela_define(
+                raw,
+                definitions.as_ptr().cast(),
+                definitions.len(),
+            ))
+        };
         if said.is_empty() {
             Ok(checker)
         } else {

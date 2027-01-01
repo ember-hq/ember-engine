@@ -72,6 +72,7 @@ mod spine;
 mod start;
 mod tile_brush;
 mod transforms;
+mod typecheck;
 mod typed_edits;
 mod ui_scenes;
 mod zoom;
