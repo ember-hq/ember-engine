@@ -68,6 +68,7 @@ pub mod procgen_view;
 pub mod profiler_view;
 pub mod project_tab;
 pub mod prop_row;
+mod replay_view;
 mod review_view;
 pub mod script_view;
 pub mod setting_row;
@@ -481,6 +482,7 @@ enum Request {
     /// A Run menu entry of `play_control`.
     Play(play_control::PlayEntry),
     /// A button of the AI review.
+    Replay(replay_view::ReplayAction),
     Review(review_view::ReviewAction),
     Select(NodeId),
     Edit {
@@ -856,6 +858,7 @@ pub struct EditorApp {
     step_once: bool,
     control: play_control::PlayControl,
     review: review_view::ReviewState,
+    replay: replay_view::ReplayView,
     /// A frame of the game ran since the last of the editor's.
     ran_play: bool,
     /// The Scene tab paused the game (it goes on with the Game tab).
@@ -988,6 +991,7 @@ impl EditorApp {
             step_once: false,
             control: Default::default(),
             review: Default::default(),
+            replay: Default::default(),
             scene_paused: false,
             ran_play: false,
             play_window: None,
@@ -1291,6 +1295,7 @@ impl EditorApp {
     pub fn stop(&mut self, why: &str) {
         self.finish_drive(Some(why));
         self.control.reset();
+        self.replay.reset();
         self.play_script = false;
         self.paused = false;
         self.scene_paused = false;
@@ -4599,6 +4604,10 @@ impl EditorApp {
             Request::Edit { node, key, edit } => self.edit(node, key, edit),
             Request::Play(entry) => self.play_entry(entry, ctx.tree()),
             Request::Review(action) => self.review_act(action, ctx),
+            Request::Replay(action) => {
+                let (tree, render) = ctx.tree_and_render();
+                self.replay_act(action, tree, render);
+            }
             Request::Command(command) => match command {
                 EditorCommand::Timeline(command) => self.timeline_command(command),
                 EditorCommand::Sound(command) => self.sound_command(command),
@@ -6040,6 +6049,7 @@ impl Node for EditorApp {
         });
         self.add_play_entries(ctx.tree());
         self.add_review_buttons(ctx.tree());
+        self.add_replay_controls(ctx.tree());
         ctx.connect::<ember_ui::ButtonClicked>(me, |ctx, ev| {
             let me = ctx.current_id();
             let entry =
@@ -6051,6 +6061,11 @@ impl Node for EditorApp {
                 node_mut::<EditorApp>(ctx.tree(), me).and_then(|app| app.review.action(ev.button));
             if let Some(action) = action {
                 queue(ctx, Request::Review(action));
+            }
+            let action =
+                node_mut::<EditorApp>(ctx.tree(), me).and_then(|app| app.replay.action(ev.button));
+            if let Some(action) = action {
+                queue(ctx, Request::Replay(action));
             }
         });
         self.ready_doc(ctx.render());
@@ -6258,7 +6273,16 @@ impl Node for EditorApp {
             self.pending
                 .push(Request::Review(review_view::ReviewAction::Close));
         }
-        let modal = modal || alerting || prefs_open || adding || helping || self.reviewing();
+        if self.replay_listing() && !alerting && escape {
+            self.dismiss_replays(ctx.tree());
+        }
+        let modal = modal
+            || alerting
+            || prefs_open
+            || adding
+            || helping
+            || self.reviewing()
+            || self.replay_listing();
         let escape = escape && !modal;
         if menu_open && input.is_key_pressed(Key::Escape) {
             close_menu(ctx.tree(), panels);
@@ -6281,7 +6305,10 @@ impl Node for EditorApp {
                 .into_iter()
                 .filter(|r| match r {
                     Request::Command(c) => is_strip_command(c),
-                    r => matches!(r, Request::Play(_) | Request::Review(_)),
+                    r => matches!(
+                        r,
+                        Request::Play(_) | Request::Review(_) | Request::Replay(_)
+                    ),
                 })
                 .collect();
             for request in strip {
@@ -6304,14 +6331,34 @@ impl Node for EditorApp {
                 // Held (F7): no frame, unless steps were asked; a step is
                 // one fixed step (ADR-159). A client's frames use its
                 // input alone.
+                self.time_bar(ctx.tree(), Some(&input));
+                self.poll_seek(ctx.render());
                 if self.control.driving() {
                     self.drive_play(dt, ctx.render());
                 } else if !self.paused {
                     self.play_frame(dt, &input, ctx.render());
+                    if self
+                        .play
+                        .as_ref()
+                        .and_then(PlaySession::replay_position)
+                        .is_some_and(|(at, total)| at >= total)
+                    {
+                        self.paused = true;
+                        self.status = "The replay ends here: Play From Here goes on".into();
+                    }
                 } else {
                     let once = u32::from(std::mem::take(&mut self.step_once));
                     let steps = std::mem::take(&mut self.control.steps).max(once);
-                    if steps > 0 {
+                    let replaying = self
+                        .play
+                        .as_ref()
+                        .is_some_and(|p| p.replay_position().is_some());
+                    if steps > 0 && replaying {
+                        // A replay steps by its recorded frames.
+                        if let Some((at, _)) = self.replay_at() {
+                            self.seek_replay(at + steps as usize);
+                        }
+                    } else if steps > 0 {
                         self.play_frame(FIXED_DT, &input, ctx.render());
                         // A press is seen by the first step alone.
                         for _ in 1..steps {
@@ -6326,6 +6373,8 @@ impl Node for EditorApp {
                         }
                     }
                 }
+                self.poll_replay_differs();
+                self.time_bar(ctx.tree(), None);
                 self.live_frame(dt, ctx);
                 // The game's copies and saves go through; going
                 // fullscreen would take the editor's window, so that is

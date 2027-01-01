@@ -20,6 +20,8 @@ pub(super) struct Replaying {
     /// The input the last frame with a new one had.
     last: Option<InputState>,
     canvas: (f32, f32, f32, f32),
+    /// Time given and not replayed yet.
+    owed: f32,
     /// When the nodes were first somewhere else than recorded.
     differs: Option<f32>,
 }
@@ -62,6 +64,7 @@ impl PlaySession {
         action_map: Option<&ActionMap>,
         rendering: &mut dyn RenderingServer,
         recording: Recording,
+        unsaved: HashMap<String, String>,
     ) -> Result<Self, EditorError> {
         let scratch = Scratch::holding(&recording).map_err(|e| EditorError::Io(e.to_string()))?;
         let first = recording.frames.first().and_then(|f| f.canvas);
@@ -73,7 +76,7 @@ impl PlaySession {
             doc,
             action_map,
             &mut Canvas::new(rendering, rect(canvas)),
-            HashMap::new(),
+            unsaved,
             recording.header.seed,
             Some(scratch),
         )?;
@@ -83,6 +86,7 @@ impl PlaySession {
             seconds: 0.0,
             last: None,
             canvas,
+            owed: 0.0,
             differs: None,
         });
         Ok(play)
@@ -120,6 +124,53 @@ impl PlaySession {
             replay.differs.get_or_insert(replay.seconds);
         }
         Some(step)
+    }
+
+    /// The recorded frames due after `dt` more seconds: a replay goes
+    /// at the speed it was played.
+    pub(super) fn replay_for(
+        &mut self,
+        dt: f32,
+        rendering: &mut dyn RenderingServer,
+        classes: &ClassDB,
+    ) -> PlayStep {
+        if let Some(replay) = &mut self.replaying {
+            replay.owed += dt.clamp(0.0, 0.1);
+        }
+        loop {
+            let Some(replay) = &mut self.replaying else {
+                break;
+            };
+            let next = replay.recording.frames.get(replay.next).map(|f| f.dt);
+            let Some(next) = next.filter(|&next| next <= replay.owed + 1e-4) else {
+                break;
+            };
+            replay.owed -= next;
+            match self.replay_step(rendering, classes) {
+                Some(PlayStep::Running) => {}
+                Some(step) => return step,
+                None => break,
+            }
+        }
+        PlayStep::Running
+    }
+
+    /// Seconds of the run so far.
+    pub fn seconds(&self) -> f32 {
+        self.recorder.seconds()
+    }
+
+    /// No sound while frames run faster than they were played.
+    pub(crate) fn set_quiet(&mut self, quiet: bool) {
+        use ember_servers::AudioServer;
+        let audio = &mut self.backends.audio;
+        if quiet {
+            self.volume = Some(audio.master_volume());
+            audio.set_master_volume(0.0);
+        } else if let Some(volume) = self.volume.take() {
+            audio.stop_all();
+            audio.set_master_volume(volume);
+        }
     }
 
     /// The frame a replay is at, and how many it holds.

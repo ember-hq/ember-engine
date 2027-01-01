@@ -86,7 +86,7 @@ fn a_saved_run_replays_to_the_same_places() {
 
     let mut out = MockRenderer::new();
     let mut again =
-        PlaySession::start_replay(&doc, Some(&map), &mut out, recording.clone()).unwrap();
+        PlaySession::start_replay(&doc, Some(&map), &mut out, recording.clone(), Default::default()).unwrap();
     let mut frames = 0;
     while again.replay_step(&mut out, doc.classes()).is_some() {
         frames += 1;
@@ -112,7 +112,7 @@ fn a_changed_script_makes_the_replay_say_where_it_differs() {
     std::fs::write(&script, text.replace("speed = 120.5", "speed = 60.5")).unwrap();
 
     let mut out = MockRenderer::new();
-    let mut again = PlaySession::start_replay(&doc, Some(&map), &mut out, recording).unwrap();
+    let mut again = PlaySession::start_replay(&doc, Some(&map), &mut out, recording, Default::default()).unwrap();
     while again.replay_step(&mut out, doc.classes()).is_some() {}
     let at = again.replay_differs().expect("it went another way");
     assert!((0.9..1.2).contains(&at), "{at}");

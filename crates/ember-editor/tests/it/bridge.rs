@@ -1184,3 +1184,73 @@ fn an_unsaved_change_is_rejected_on_screen_and_the_users_own_unsaved_work_stays(
     assert!(app(&e).doc.find("Mine").is_some());
     assert!(app(&e).doc.is_dirty(), "still not saved");
 }
+
+#[test]
+fn a_held_game_is_rewound_replayed_saved_and_opened_again() {
+    let sessions = temp("replay-sessions");
+    let mut e = editor(&sessions);
+    bridge_on(&mut e);
+    tool(&mut e, &sessions, "play_game", json!({}));
+    for _ in 0..90 {
+        step(&mut e);
+    }
+    tool(&mut e, &sessions, "pause_game", json!({}));
+    let player = |e: &Editor| {
+        let play = app(e).play_session().unwrap();
+        ember_scene::replay::fingerprint(play.tree())
+    };
+    let run = app(&e).play_session().unwrap().recorded_frames();
+    let end = player(&e);
+    // Save, then drag the bar back to its start and to its end.
+    click(&mut e, "Save");
+    assert!(
+        app(&e).status.starts_with("Saved replays/replay-1"),
+        "{}",
+        app(&e).status
+    );
+    let bar = time_bar(&e);
+    drag(&mut e, bar.x + 1.0, bar);
+    let play = app(&e).play_session().unwrap();
+    assert!(play.replay_position().unwrap().0 < 3, "rewound");
+    drag(&mut e, bar.x + bar.w - 1.0, bar);
+    let play = app(&e).play_session().unwrap();
+    assert_eq!(play.replay_position(), Some((run, run)));
+    assert_eq!(play.replay_differs(), None);
+    assert_eq!(player(&e), end, "the same places again");
+    click(&mut e, "Play From Here");
+    let play = app(&e).play_session().unwrap();
+    assert_eq!(play.replay_position(), None);
+    assert!(!app(&e).paused);
+}
+
+fn time_bar(e: &Editor) -> Rect {
+    let mut all = vec![e.tree.root().unwrap()];
+    while let Some(id) = all.pop() {
+        all.extend(e.tree.children(id));
+        let node = e.tree.get(id).unwrap().as_any();
+        if let Some(bar) = node.downcast_ref::<ember_ui::ProgressBar>() {
+            use ember_ui::prelude::Control as _;
+            if bar.rect().w > 100.0 {
+                return bar.rect();
+            }
+        }
+    }
+    panic!("no time bar");
+}
+
+/// Press on the bar at `x`, let the editor catch up, and let go.
+fn drag(e: &mut Editor, x: f32, bar: Rect) {
+    let pos = glam::Vec2::new(x, bar.y + bar.h * 0.5);
+    for (pressed, down) in [(true, true), (false, true), (false, false)] {
+        e.set_input(Input {
+            mouse_pos: pos,
+            mouse_left_pressed: pressed,
+            mouse_left_down: down,
+            mouse_left_released: !down,
+            ..Input::default()
+        });
+        e.process(1.0 / 60.0);
+        e.draw();
+    }
+    settle(e);
+}

@@ -344,6 +344,11 @@ impl Recorder {
         self.recording.frames.len()
     }
 
+    /// Seconds of game time recorded.
+    pub fn seconds(&self) -> f32 {
+        self.recording.seconds()
+    }
+
     pub fn is_empty(&self) -> bool {
         self.recording.frames.is_empty()
     }

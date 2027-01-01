@@ -155,6 +155,8 @@ pub struct PlaySession {
     /// The run so far, to replay it (ADR-161).
     recorder: ember_scene::replay::Recorder,
     replaying: Option<replaying::Replaying>,
+    /// The volume to put back after seeking.
+    volume: Option<f32>,
     /// A replay's copy of the saves.
     _scratch: Option<replaying::Scratch>,
 }
@@ -338,6 +340,7 @@ impl PlaySession {
             serial: NEXT_SESSION.fetch_add(1, Ordering::Relaxed),
             recorder,
             replaying: None,
+            volume: None,
             _scratch: scratch,
         };
         play.tree.set_action_map(play.base_actions.clone());
@@ -470,9 +473,7 @@ impl PlaySession {
         classes: &ClassDB,
     ) -> PlayStep {
         if self.replaying.is_some() {
-            return self
-                .replay_step(rendering, classes)
-                .unwrap_or(PlayStep::Running);
+            return self.replay_for(dt, rendering, classes);
         }
         self.run_frame(dt, None, rendering, classes)
     }
