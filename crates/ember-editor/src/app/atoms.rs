@@ -28,7 +28,7 @@ const HANDLE: f32 = 12.0;
 pub const SLIDER_H: f32 = 16.0;
 /// A chip's height, and the room at its ends.
 pub const CHIP_H: f32 = 20.0;
-const CHIP_PAD: f32 = 7.0;
+pub(super) const CHIP_PAD: f32 = 7.0;
 const CHIP_GAP: f32 = 5.0;
 /// A chip's or a tab's dot.
 const DOT: f32 = 6.0;
@@ -71,7 +71,7 @@ pub(super) fn dot(ui: &mut UiDrawContext, x: f32, mid_y: f32, c: Color) {
 }
 
 /// An × `size` wide centred on `centre`.
-fn cross(ui: &mut UiDrawContext, centre: Vec2, size: f32, c: Color) {
+pub(super) fn cross(ui: &mut UiDrawContext, centre: Vec2, size: f32, c: Color) {
     let h = size / 2.0;
     for s in [1.0, -1.0] {
         let d = Vec2::new(h, h * s);

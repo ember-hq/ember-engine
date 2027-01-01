@@ -356,9 +356,13 @@ pub fn launch(classes: ClassDB) {
                     .into_iter()
                     .find(|t| t.name() == name)
             {
-                app.request(crate::app::EditorCommand::OpenDock(
-                    crate::app::DockPlace::Bottom(tab),
-                ));
+                let place = crate::app::DockPlace::Bottom(tab);
+                if std::env::var_os("EMBER_EDITOR_PLAY").is_some() {
+                    // Play drops what else was asked in its frame.
+                    app.layout.docks.open(place);
+                } else {
+                    app.request(crate::app::EditorCommand::OpenDock(place));
+                }
             }
             // Dev aid, with `EMBER_SCREENSHOT`: the Timeline tab on its
             // state machines.

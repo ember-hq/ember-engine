@@ -7258,6 +7258,7 @@ pub fn attach_editor(tree: &mut NodeTree, app: EditorApp) -> NodeId {
             .register::<ConsoleInput>()
             .register::<console_view::ModeChip>()
             .register::<profiler_view::FrameGraph>()
+            .register::<output::LogRow>()
             .register::<Lanes>()
             .register::<Graph>()
             .register::<Strips>()
