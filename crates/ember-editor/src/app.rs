@@ -69,6 +69,8 @@ pub mod script_view;
 pub mod setting_row;
 pub mod settings_panel;
 pub mod shell_view;
+mod sound;
+pub mod sound_view;
 pub mod sprite_view;
 pub mod start;
 pub mod style;
@@ -109,6 +111,8 @@ pub use prop_row::{PropRow, RowEditor};
 pub use script_view::ScriptPanel;
 pub use settings_panel::{ActionEdit, Listen, SettingsPage, SettingsPanel};
 pub use shell_view::{OpenShell, ShellPanel, ShellTabs, TerminalView, shell_rect};
+pub use sound::Sound;
+pub use sound_view::{SoundCommand, SoundPanel, Strips};
 pub use sprite_view::{FramePreview, SpriteField, SpritePanel, SpriteShow};
 pub use tile_view::{AutotileGrid, SlotPicked, TileField, TilePanel, TileShow};
 pub use timeline::Timeline;
@@ -191,6 +195,8 @@ pub enum EditorCommand {
     PaintWeights,
     /// The Timeline tab (ADR-155).
     Timeline(TimelineCommand),
+    /// The Sound tab (ADR-157).
+    Sound(SoundCommand),
     Save,
     Undo,
     Redo,
@@ -490,6 +496,7 @@ pub struct Panels {
     pub console: NodeId,
     pub profiler: NodeId,
     pub timeline: NodeId,
+    pub sound: NodeId,
     pub sprites: NodeId,
     pub tiles: NodeId,
     /// The zoom control over the edit view (D7.4).
@@ -814,6 +821,8 @@ pub struct EditorApp {
     pub sprites: Option<SpriteDraft>,
     /// The Timeline tab's state.
     pub timeline: Timeline,
+    /// The Sound tab's state.
+    pub sound: Sound,
     pub sprite_view: bool,
     sprite_close_armed: bool,
     /// The tile set open in the Tiles tab, and whether it is in front
@@ -834,6 +843,8 @@ pub struct EditorApp {
     /// one step (F8).
     pub paused: bool,
     step_once: bool,
+    /// A frame of the game ran since the last of the editor's.
+    ran_play: bool,
     /// The Scene tab paused the game (it goes on with the Game tab).
     scene_paused: bool,
     /// The game playing in its own window (⇧F5).
@@ -951,6 +962,7 @@ impl EditorApp {
             shell_wheel: 0.0,
             sprites: None,
             timeline: Timeline::default(),
+            sound: Sound::default(),
             sprite_view: false,
             sprite_close_armed: false,
             tiles: None,
@@ -962,6 +974,7 @@ impl EditorApp {
             paused: false,
             step_once: false,
             scene_paused: false,
+            ran_play: false,
             play_window: None,
             last_play: None,
             fps: 0.0,
@@ -1634,6 +1647,7 @@ impl EditorApp {
             })
         };
         play.set_safe_area(phone);
+        self.ran_play = true;
         let step = play.frame(
             dt,
             &mut ember_servers::Canvas::new(rendering, canvas),
@@ -1934,6 +1948,7 @@ impl EditorApp {
         }
         let plugins = self.plugin_sections(id);
         inspector::Extras {
+            sound_groups: self.sound.listed,
             overridden,
             editable: !self.doc.is_locked(id),
             script,
@@ -4204,6 +4219,9 @@ impl EditorApp {
                 *slot = tl;
             }
         }
+        if let Some(s) = node_mut::<SoundPanel>(tree, p.sound).cloned() {
+            s.set_icons(tree, sheet);
+        }
         if let Some(z) = node_mut::<ZoomBar>(tree, p.zoom).cloned() {
             z.set_icons(tree, sheet);
         }
@@ -4523,6 +4541,7 @@ impl EditorApp {
             Request::Edit { node, key, edit } => self.edit(node, key, edit),
             Request::Command(command) => match command {
                 EditorCommand::Timeline(command) => self.timeline_command(command),
+                EditorCommand::Sound(command) => self.sound_command(command),
                 EditorCommand::Save => {
                     self.save();
                 }
@@ -5071,6 +5090,8 @@ impl EditorApp {
                 *slot = t;
             }
         }
+        let show = self.sound_shown().then(|| self.sound_show());
+        with_panel::<SoundPanel>(ctx, p.sound, |panel, ctx| panel.sync(ctx, show.as_ref()));
         let (doc, selected) = (&self.doc, self.selected);
         let tree = ctx.tree();
         if let Some(t) = node_mut::<Toolbar>(tree, p.toolbar).cloned() {
@@ -5205,7 +5226,9 @@ impl EditorApp {
         let errors = self.unseen_errors();
         let clearing = self.clears_output_on_play();
         with_panel::<OutputPanel>(ctx, p.output, |o, ctx| o.sync(ctx, open, &lines, clearing));
-        for id in [p.output, p.shell, p.console, p.profiler, p.timeline] {
+        for id in [
+            p.output, p.shell, p.console, p.profiler, p.timeline, p.sound,
+        ] {
             shell_view::badge_output_tab(ctx.tree(), id, errors);
         }
         let tabs = ShellTabs {
@@ -5968,6 +5991,12 @@ impl Node for EditorApp {
     }
 
     fn process(&mut self, dt: f32, ctx: &mut NodeContext) {
+        // No frame of the game last time (paused, held by a tab): it
+        // makes no sound.
+        let ran = std::mem::take(&mut self.ran_play);
+        if let Some(play) = self.play.as_mut().or(self.backstage.as_mut()) {
+            play.hearing().hush(!ran || self.sound.quiet);
+        }
         // Draw less while nothing moves; a game playing here keeps it up.
         let busy = self.play.is_some() || self.backstage.is_some();
         if let Some(cap) = self.pace.step(dt, ctx.input(), self.output.len(), busy) {
@@ -6583,6 +6612,7 @@ impl Node for EditorApp {
         }
         self.preview_procgen();
         self.timeline_frame(dt, ctx.input().mouse_left_down);
+        self.sound_frame(dt);
         self.sync(ctx);
         self.timeline_preview();
         self.bones_preview();
@@ -6684,6 +6714,7 @@ fn is_strip_command(c: &EditorCommand) -> bool {
             | C::TogglePick
             | C::PauseProfiler
             | C::PickProfilerFrame(_)
+            | C::Sound(_)
             | C::ToggleBridge
             | C::PlayDemo(_)
             | C::ToggleDock(_)
@@ -6919,6 +6950,7 @@ pub fn attach_editor(tree: &mut NodeTree, app: EditorApp) -> NodeId {
             .register::<console_view::ModeChip>()
             .register::<profiler_view::FrameGraph>()
             .register::<Lanes>()
+            .register::<Strips>()
             .register::<profiler_view::ShareBar>()
             .register::<shell_view::DockHead>()
             .register::<shell_view::ClipBox>()
@@ -6953,6 +6985,7 @@ pub fn attach_editor(tree: &mut NodeTree, app: EditorApp) -> NodeId {
     let console = ConsolePanel::build(tree, ui_root, &layout);
     let profiler = ProfilerPanel::build(tree, ui_root, &layout);
     let timeline = TimelinePanel::build(tree, ui_root, &layout);
+    let sound = SoundPanel::build(tree, ui_root, &layout);
     let live = LiveInspector::build(tree, ui_root, &layout);
     let docks = Docks::build(tree, ui_root, &layout);
     let zoom = ZoomBar::build(tree, ui_root);
@@ -6982,6 +7015,7 @@ pub fn attach_editor(tree: &mut NodeTree, app: EditorApp) -> NodeId {
         console: add(tree, root, console),
         profiler: add(tree, root, profiler),
         timeline: add(tree, root, timeline),
+        sound: add(tree, root, sound),
         sprites: add(tree, root, sprites),
         tiles: add(tree, root, tiles),
         zoom: add(tree, root, zoom),

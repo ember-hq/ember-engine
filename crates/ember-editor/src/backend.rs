@@ -37,6 +37,20 @@ pub fn buffer_audio(rate: u32) -> (Mixed, MixedTap) {
 }
 
 /// Open a window and run what `make` builds in it, until it ends.
+/// A window for a person has been opened: Play may be heard (ADR-157).
+static SOMEONE_LISTENS: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// The sound a Play starts with: the device's in a window, muted where
+/// there is none (tests, and the commands that run with no window).
+pub fn play_audio() -> crate::listening::Listening {
+    use crate::listening::{Listening, Out};
+    if SOMEONE_LISTENS.load(std::sync::atomic::Ordering::Relaxed) {
+        Listening::new(Out::Mixed(Box::new(Mixed::new())))
+    } else {
+        Listening::muted()
+    }
+}
+
 /// `make` is called once the window can be drawn in. With no window to
 /// open, the reason is printed and the program ends with exit code 1.
 pub fn open_window<L>(
@@ -46,6 +60,7 @@ pub fn open_window<L>(
     L: ember_core::MainLoop + ember_input::InputSink + 'static,
 {
     use ember_servers::Host;
+    SOMEONE_LISTENS.store(true, std::sync::atomic::Ordering::Relaxed);
     if let Err(why) = WindowHost::run(config, move |renderer| make(renderer, WindowAudio::new())) {
         eprintln!("ember-editor: {why}");
         std::process::exit(1);

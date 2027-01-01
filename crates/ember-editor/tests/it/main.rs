@@ -27,6 +27,7 @@ mod app_profiler;
 mod app_scenes;
 mod app_script;
 mod app_settings;
+mod app_sound;
 mod app_sprites;
 mod app_tiles;
 mod app_timeline;

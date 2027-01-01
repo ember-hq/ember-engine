@@ -580,9 +580,11 @@ pub fn spawn_row(ctx: &mut NodeContext, list: NodeId, spec: &RowSpec) -> PropRow
                     PropertyHint::None => &[],
                 };
                 let label = |i: usize, name: &'static str| {
-                    spec.labels
-                        .and_then(|l| l.get(i))
-                        .map_or(name, |(label, _)| *label)
+                    spec.labels.and_then(|l| l.get(i)).map_or(
+                        // No volume group: the kind of sound says.
+                        if name.is_empty() { "(by kind)" } else { name },
+                        |(label, _)| *label,
+                    )
                 };
                 let shown = names.iter().enumerate().map(|(i, n)| label(i, n));
                 let tips: Vec<&str> = spec

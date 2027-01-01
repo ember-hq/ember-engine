@@ -3,6 +3,8 @@
 //! and `play --sound` can report it.
 
 use crate::backend::Mixed;
+use std::collections::BTreeSet;
+
 use ember_servers::{
     AudioClipId, AudioFeature, AudioServer, Mix, MockAudio, PlayOptions, ServerError, SoundId,
 };
@@ -47,6 +49,11 @@ pub struct Listening {
     /// Keep ended sounds too (the report wants them all).
     keep: bool,
     frame: u32,
+    /// Groups the Sound tab keeps quiet, and the one it plays alone.
+    muted: BTreeSet<String>,
+    solo: Option<String>,
+    /// The master volume to go back to, while hushed.
+    hushed: Option<f32>,
 }
 
 /// The most sounds kept for a report.
@@ -59,6 +66,9 @@ impl Listening {
             heard: Vec::new(),
             keep: false,
             frame: 0,
+            muted: BTreeSet::new(),
+            solo: None,
+            hushed: None,
         }
     }
 
@@ -71,6 +81,66 @@ impl Listening {
     pub fn keeping(mut self) -> Self {
         self.keep = true;
         self
+    }
+
+    /// Keep the groups of `muted` quiet, and all but `solo`'s when there
+    /// is one. The game does not see it: its volumes stay as they are.
+    pub fn hold(&mut self, muted: &BTreeSet<String>, solo: Option<&str>) {
+        if self.muted == *muted && self.solo.as_deref() == solo {
+            return;
+        }
+        self.muted.clone_from(muted);
+        self.solo = solo.map(str::to_string);
+        let volumes: Vec<(SoundId, f32)> = self
+            .heard
+            .iter()
+            .filter(|h| h.end.is_none())
+            .map(|h| (h.sound, self.let_through(&h.group, h.own)))
+            .collect();
+        for (sound, volume) in volumes {
+            self.server_mut().set_volume(sound, volume);
+        }
+    }
+
+    /// Silence everything while the game is held, and back.
+    pub fn hush(&mut self, hushed: bool) {
+        match (hushed, self.hushed) {
+            (true, None) => {
+                self.hushed = Some(self.master_volume());
+                self.server_mut().set_master_volume(0.0);
+            }
+            (false, Some(volume)) => {
+                self.server_mut().set_master_volume(volume);
+                self.hushed = None;
+            }
+            _ => {}
+        }
+    }
+
+    /// `volume`, or nothing when `group` is kept quiet.
+    fn let_through(&self, group: &str, volume: f32) -> f32 {
+        let mut chain = vec![group.to_string()];
+        if let Some(mix) = self.server().mix() {
+            let mut at = mix.group(group).and_then(|g| g.parent.clone());
+            while let Some(name) = at {
+                at = mix.group(&name).and_then(|g| g.parent.clone());
+                chain.push(name);
+            }
+        }
+        let muted = chain.iter().any(|g| self.muted.contains(g));
+        let other = self.solo.as_ref().is_some_and(|s| !chain.contains(s));
+        if muted || other { 0.0 } else { volume }
+    }
+
+    /// The group `options` plays in.
+    fn group_for(&self, options: &PlayOptions) -> String {
+        self.server()
+            .mix()
+            .map(|m| {
+                m.group_of(options.group, options.path, options.looped)
+                    .to_string()
+            })
+            .unwrap_or_default()
     }
 
     /// The muted server, when this is one.
@@ -139,14 +209,7 @@ impl Listening {
         if self.heard.len() >= KEPT {
             return;
         }
-        let group = self
-            .server()
-            .mix()
-            .map(|m| {
-                m.group_of(options.group, options.path, options.looped)
-                    .to_string()
-            })
-            .unwrap_or_default();
+        let group = self.group_for(options);
         let (far, pan) = options.placement.unwrap_or((1.0, 0.0));
         let own = options.volume.clamp(0.0, 1.0);
         let level = own * self.gain(&group) * far;
@@ -195,7 +258,9 @@ impl AudioServer for Listening {
     }
 
     fn play_with(&mut self, clip: AudioClipId, options: &PlayOptions) -> SoundId {
-        let sound = self.server_mut().play_with(clip, options);
+        let mut sent = *options;
+        sent.volume = self.let_through(&self.group_for(options), options.volume);
+        let sound = self.server_mut().play_with(clip, &sent);
         self.note(sound, options);
         sound
     }
@@ -226,7 +291,9 @@ impl AudioServer for Listening {
     }
 
     fn set_volume(&mut self, sound: SoundId, volume: f32) {
-        self.server_mut().set_volume(sound, volume);
+        let held = self.heard.iter().find(|h| h.sound == sound);
+        let sent = held.map_or(volume, |h| self.let_through(&h.group, volume));
+        self.server_mut().set_volume(sound, sent);
         self.change(sound, |h| h.own = volume.clamp(0.0, 1.0));
     }
 
@@ -245,11 +312,14 @@ impl AudioServer for Listening {
     }
 
     fn set_master_volume(&mut self, volume: f32) {
-        self.server_mut().set_master_volume(volume);
+        match self.hushed.as_mut() {
+            Some(held) => *held = volume.clamp(0.0, 1.0),
+            None => self.server_mut().set_master_volume(volume),
+        }
     }
 
     fn master_volume(&self) -> f32 {
-        self.server().master_volume()
+        self.hushed.unwrap_or_else(|| self.server().master_volume())
     }
 
     fn flush(&mut self) {

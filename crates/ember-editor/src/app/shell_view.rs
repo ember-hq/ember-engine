@@ -229,6 +229,7 @@ pub struct StripTabs {
     pub shell: NodeId,
     pub profiler: NodeId,
     pub timeline: NodeId,
+    pub sound: NodeId,
 }
 
 impl StripTabs {
@@ -240,6 +241,7 @@ impl StripTabs {
             (self.shell, BottomTab::Shell),
             (self.profiler, BottomTab::Profiler),
             (self.timeline, BottomTab::Timeline),
+            (self.sound, BottomTab::Sound),
         ]
         .into_iter()
         .find(|(b, _)| *b == button)
@@ -388,14 +390,14 @@ pub fn dock_frame(tree: &mut NodeTree, ui_root: NodeId, shown: BottomTab) -> Doc
     }
 }
 
-/// The dock's chips, Output, Console, Shell, Profiler, `shown` lit:
-/// each as wide as its name and some room.
+/// The dock's chips, Output to Sound, `shown` lit: each as wide as its
+/// name and a little room, so that six fit beside the shells.
 pub fn bottom_tabs(tree: &mut NodeTree, row: NodeId, shown: BottomTab) -> StripTabs {
     let tab = |t: BottomTab| {
         Button::new(t.title())
             .with_style(ButtonStyle::Tab)
             .with_selected(t == shown)
-            .with_padding(Vec2::new(space::MD, 0.0))
+            .with_padding(Vec2::new(space::XS + space::XXS, 0.0))
     };
     StripTabs {
         output: add(tree, row, tab(BottomTab::Output)),
@@ -403,6 +405,7 @@ pub fn bottom_tabs(tree: &mut NodeTree, row: NodeId, shown: BottomTab) -> StripT
         shell: add(tree, row, tab(BottomTab::Shell)),
         profiler: add(tree, row, tab(BottomTab::Profiler)),
         timeline: add(tree, row, tab(BottomTab::Timeline)),
+        sound: add(tree, row, tab(BottomTab::Sound)),
     }
 }
 

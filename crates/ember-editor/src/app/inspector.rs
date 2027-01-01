@@ -140,6 +140,8 @@ const PROCESS_DOC: &str = "Whether it runs while the game is paused, or at all. 
 /// worked out by `EditorApp` each sync.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Extras {
+    /// `""` and the volume groups of `sound.emix`.
+    pub sound_groups: &'static [&'static str],
     /// An instance root's properties that differ from its scene's.
     pub overridden: Vec<&'static str>,
     /// The node can take a script and groups (not inside an instance).
@@ -1149,7 +1151,11 @@ impl Inspector {
             .into_iter()
             .filter(|(k, _)| !SECTION_KEYS.contains(k))
             .map(|(k, v)| {
-                let hint = selected.map_or(PropertyHint::None, |id| doc.property_hint(id, k));
+                let hint = match k {
+                    // The project's volume groups, to pick from.
+                    "volume_group" => PropertyHint::Enum(extras.sound_groups),
+                    _ => selected.map_or(PropertyHint::None, |id| doc.property_hint(id, k)),
+                };
                 (k, v, hint)
             })
             .collect();
@@ -1237,7 +1243,14 @@ impl Inspector {
             && self.mode_row.is_some() == selected.is_some()
             && self.rows.len() == props.len()
             && self.rows.iter().zip(&props).all(|(r, (k, v, h))| {
+                let listed = match (&r.editor, h) {
+                    (Some(prop_row::RowEditor::Cycle(_, shown)), PropertyHint::Enum(now)) => {
+                        shown == now
+                    }
+                    _ => true,
+                };
                 r.key == *k
+                    && listed
                     && r.editor.as_ref().map(prop_row::editor_kind)
                         == Some(prop_row::kind_of(v, *h))
             });
