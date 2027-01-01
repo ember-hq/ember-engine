@@ -14,6 +14,10 @@ fn main() {
         // Third-party code, and far too slow to use unoptimized.
         .opt_level(2)
         .warnings(false)
+        // MSVC: C++ exceptions, and room for Analysis's large objects.
+        .flag_if_supported("/EHsc")
+        .flag_if_supported("/bigobj")
+        .flag_if_supported("/utf-8")
         // As mlua builds the libraries this one calls.
         .define("LUA_API", "extern \"C\"")
         .define("LUA_VECTOR_SIZE", "3")

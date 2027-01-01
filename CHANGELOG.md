@@ -9,6 +9,12 @@ the starter kit.
 
 ### Added
 
+- **Type checking and completion** (ADR-162): the Script view underlines
+  mistakes as you type, completes names, shows signatures and types. `check`
+  fails on a script's errors, the new `check_scripts` MCP tool and
+  `editor.check()` report them, and `ember-editor types` writes
+  `ember.d.luau` for other editors. Help lists a game's own `---` comments.
+  A script that calls something that does not exist now fails `check`.
 - **Replays** (ADR-161): Play records each run. Hold the game, drag the
   time bar back, play from there; save a run and open it again. A shipped
   game can save one (`replay.record()`, `replay.save()`), a test scene can

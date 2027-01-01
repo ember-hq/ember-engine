@@ -1,7 +1,7 @@
 # ADR-162: Help with writing game code
 
-Status: proposed 2027-01-01. Round 4 of 0.6.4 ("AI and developer
-together").
+Status: accepted and built 2027-01-01. Round 4 of 0.6.4 ("AI and
+developer together").
 
 ## Context
 
@@ -31,9 +31,9 @@ A new crate, `ember-luau-analysis`, builds `Analysis` from Luau 0.748's
 sources (MIT, about 4 MB, vendored). Only the editor depends on it: a
 game, native or web, does not get bigger.
 
-The build starts with a trial, because the editor would then hold Luau's
-parser twice (once inside mlua). If the two clash, the checker becomes a
-small program of its own that the editor starts.
+Only `Analysis` is compiled. The parser, compiler and VM it stands on are
+the ones `mlua` already builds at the same version, so the editor holds one
+Luau. A test fails if the two versions part.
 
 ### What you get
 
@@ -52,15 +52,35 @@ functions, next to the engine's reference.
 
 ### How strict
 
-Non-strict by default, so scripts that run today stay quiet. `--!strict`
-at the top of a file, or the game's `.luaurc`, asks for more: the
-standard Luau file, not a setting of our own.
+Non-strict by default. `--!strict` at the top of a file, or the `.luaurc`
+in the game's folder (not in folders under it), asks for more: the standard
+Luau file, not a setting of our own.
+
+Luau's non-strict errors were too many for real games (177 in one), most
+about ordinary Lua: a script adding a field to its own table, a value that
+may be `nil`. So in a non-strict script only what would break is an error: a
+syntax error, an unknown name, a key the engine or Luau's libraries do not
+have, a plain type where another goes. Other findings are warnings or
+silent. "Unused function" is off, as the engine calls `ready` by name.
+
+A node a script holds is `any`: a script keeps fields of its own on it,
+which no declaration knows. So a method or property misspelled on `self` is
+not caught.
 
 ## Nothing released changes shape
 
 Underlines and the completion list are private to `TextEdit` and the
 script view, behind new methods. No public type gains a field or a
 variant.
+
+## Measured
+
+On an Apple silicon Mac, release: the editor grows from 31.7 MB to 37.9 MB,
+and a clean build of the checker takes 28 s (168 s of processor time). Games
+are unchanged.
+
+The engine's example games and one of our own check clean. Another reports
+six unknown names, all real mistakes.
 
 ## Not in this round
 

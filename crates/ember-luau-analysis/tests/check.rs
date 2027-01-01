@@ -49,3 +49,12 @@ fn a_scripts_own_table_may_grow_unless_it_is_strict() {
     checker.set_file("a.luau", &format!("--!strict\n{grows}"));
     assert!(checker.check("a.luau").len() > 1);
 }
+
+#[test]
+fn the_checker_and_the_vm_are_the_same_luau() {
+    let lock = include_str!("../../../Cargo.lock");
+    assert!(
+        lock.contains("+luau748"),
+        "luau0-src moved: update vendor/ (see its README)"
+    );
+}
