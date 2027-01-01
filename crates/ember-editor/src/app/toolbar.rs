@@ -137,7 +137,7 @@ const STOP_TIP: &str = "Stop the game and go back to the scene as it was (F5).";
 const MORE_TIP: &str = "Where to play: in the editor (F5), in a window (⇧F5), this scene (F6)";
 const PAUSE_TIP: &str = "Hold the game (F7)";
 const RESUME_TIP: &str = "Go on (F7)";
-const STEP_TIP: &str = "One frame, while the game is held (F8)";
+const STEP_TIP: &str = "One frame, while the game is held (F8); ten with Shift";
 /// The Play button's words, and while it reads Stop.
 const PLAY_TEXT: &str = "Play";
 const STOP_TEXT: &str = "Stop";

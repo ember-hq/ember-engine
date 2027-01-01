@@ -60,6 +60,7 @@ pub mod outline;
 pub mod output;
 pub mod pace;
 pub mod palette;
+mod play_control;
 pub mod plugin_rows;
 pub mod plugins_view;
 pub mod preview;
@@ -133,6 +134,7 @@ use ember_assets::AssetServer;
 use ember_assets::project::Project;
 use ember_assets::storage::{Storage, write_file};
 use ember_core::Variant;
+use ember_core::main_loop::FIXED_DT;
 use ember_core::math::Rect;
 use ember_input::{ActionMap, Input, Key};
 use ember_scene::{
@@ -475,6 +477,8 @@ pub type MapCell = (NodeId, (usize, usize));
 /// What `EditorApp` queued from the editor signals.
 #[derive(Debug, Clone, PartialEq)]
 enum Request {
+    /// A Run menu entry of `play_control`.
+    Play(play_control::PlayEntry),
     Select(NodeId),
     Edit {
         node: NodeId,
@@ -847,6 +851,7 @@ pub struct EditorApp {
     /// one step (F8).
     pub paused: bool,
     step_once: bool,
+    control: play_control::PlayControl,
     /// A frame of the game ran since the last of the editor's.
     ran_play: bool,
     /// The Scene tab paused the game (it goes on with the Game tab).
@@ -977,6 +982,7 @@ impl EditorApp {
             backstage: None,
             paused: false,
             step_once: false,
+            control: Default::default(),
             scene_paused: false,
             ran_play: false,
             play_window: None,
@@ -1198,6 +1204,7 @@ impl EditorApp {
                 self.paused = false;
                 self.scene_paused = false;
                 self.step_once = false;
+                self.control.reset();
                 self.fps = 0.0;
                 self.last_play = Some((crate::prefs::PlayDefault::Editor, current));
             }
@@ -1277,6 +1284,8 @@ impl EditorApp {
     /// Stop Play: drop the play tree (in front or held on the Scene tab)
     /// or end the game's window; the document is as it was.
     pub fn stop(&mut self, why: &str) {
+        self.finish_drive(Some(why));
+        self.control.reset();
         self.play_script = false;
         self.paused = false;
         self.scene_paused = false;
@@ -1625,10 +1634,9 @@ impl EditorApp {
         input: &Input,
         rendering: &mut dyn ember_servers::RenderingServer,
     ) {
-        self.sync_profiling();
-        let Some(play) = self.play.as_mut() else {
+        if self.play.is_none() {
             return;
-        };
+        }
         if dt > 0.0 {
             let now = 1.0 / dt;
             self.fps = if self.fps <= 0.0 {
@@ -1637,7 +1645,24 @@ impl EditorApp {
                 self.fps + (now - self.fps) * 0.1
             };
         }
-        play.set_input(canvas_input(input, self.viewport, &self.layout));
+        let input = canvas_input(input, self.viewport, &self.layout);
+        self.step_play(dt, Some(input), rendering);
+    }
+
+    /// `play_frame` with the input already the game's own, or none new.
+    fn step_play(
+        &mut self,
+        dt: f32,
+        input: Option<Input>,
+        rendering: &mut dyn ember_servers::RenderingServer,
+    ) {
+        self.sync_profiling();
+        let Some(play) = self.play.as_mut() else {
+            return;
+        };
+        if let Some(input) = input {
+            play.set_input(input);
+        }
         // The game lays out and centres its camera on its own canvas,
         // not the editor's window.
         let canvas = game_canvas(self.viewport, &self.layout);
@@ -1659,6 +1684,7 @@ impl EditorApp {
         );
         let scene = play.watch(dt, rendering);
         let lines = play.take_output();
+        self.control.collect(&lines);
         self.record_profile();
         self.output.extend(lines);
         if self.output.len() > output::OUTPUT_KEEP {
@@ -4552,6 +4578,7 @@ impl EditorApp {
                 self.status = "Edit a value, then press Enter".into();
             }
             Request::Edit { node, key, edit } => self.edit(node, key, edit),
+            Request::Play(entry) => self.play_entry(entry, ctx.tree()),
             Request::Command(command) => match command {
                 EditorCommand::Timeline(command) => self.timeline_command(command),
                 EditorCommand::Sound(command) => self.sound_command(command),
@@ -5991,6 +6018,15 @@ impl Node for EditorApp {
         ctx.connect::<CommandRequested>(me, |ctx, ev| {
             queue(ctx, Request::Command(ev.command.clone()));
         });
+        self.add_play_entries(ctx.tree());
+        ctx.connect::<ember_ui::ButtonClicked>(me, |ctx, ev| {
+            let me = ctx.current_id();
+            let entry =
+                node_mut::<EditorApp>(ctx.tree(), me).and_then(|app| app.control.entry(ev.button));
+            if let Some(entry) = entry {
+                queue(ctx, Request::Play(entry));
+            }
+        });
         self.ready_doc(ctx.render());
         self.sync(ctx);
     }
@@ -6027,6 +6063,7 @@ impl Node for EditorApp {
         self.fit_preview(ctx.tree(), panels);
         self.poll_shells();
         self.poll_bridge(ctx);
+        self.poll_play_control(ctx.tree());
         self.poll_window();
         self.write_dev_parts(ctx.tree());
         let input = ctx.input().clone();
@@ -6076,7 +6113,12 @@ impl Node for EditorApp {
         // Hold and step (F7, F8), playing here.
         if self.play.is_some() || self.backstage.is_some() {
             if input.is_key_pressed(Key::F7) || asked(EditorCommand::PauseGame) {
-                self.paused = !self.paused;
+                // F7 during a client's frames takes the game back, held.
+                if self.control.driving() {
+                    self.finish_drive(Some("the user pressed F7"));
+                } else {
+                    self.paused = !self.paused;
+                }
                 self.status = if self.paused {
                     "The game holds: F7 goes on, F8 steps one frame".into()
                 } else {
@@ -6084,7 +6126,13 @@ impl Node for EditorApp {
                 };
             }
             if self.paused && (input.is_key_pressed(Key::F8) || asked(EditorCommand::StepGame)) {
-                self.step_once = true;
+                // With Shift, ten.
+                let shift = input.is_key_down(Key::LeftShift) || input.is_key_down(Key::RightShift);
+                if shift {
+                    self.control.steps = 10;
+                } else {
+                    self.step_once = true;
+                }
             }
         }
         // The Scene and Game tabs while the game plays here: no Stop.
@@ -6200,7 +6248,10 @@ impl Node for EditorApp {
             // (D2).
             let strip: Vec<Request> = std::mem::take(&mut self.pending)
                 .into_iter()
-                .filter(|r| matches!(r, Request::Command(c) if is_strip_command(c)))
+                .filter(|r| match r {
+                    Request::Command(c) => is_strip_command(c),
+                    r => matches!(r, Request::Play(_)),
+                })
                 .collect();
             for request in strip {
                 self.apply(request, ctx, panels);
@@ -6219,9 +6270,30 @@ impl Node for EditorApp {
                 if self.pick_frame(&input, ctx.render()) {
                     input = without_buttons(&input);
                 }
-                // Held (F7): no frame, unless one step (F8) was asked.
-                if !self.paused || std::mem::take(&mut self.step_once) {
+                // Held (F7): no frame, unless steps were asked; a step is
+                // one fixed step (ADR-159). A client's frames use its
+                // input alone.
+                if self.control.driving() {
+                    self.drive_play(dt, ctx.render());
+                } else if !self.paused {
                     self.play_frame(dt, &input, ctx.render());
+                } else {
+                    let once = u32::from(std::mem::take(&mut self.step_once));
+                    let steps = std::mem::take(&mut self.control.steps).max(once);
+                    if steps > 0 {
+                        self.play_frame(FIXED_DT, &input, ctx.render());
+                        // A press is seen by the first step alone.
+                        for _ in 1..steps {
+                            self.step_play(FIXED_DT, None, ctx.render());
+                        }
+                        if let Some(play) = &self.play {
+                            self.status = format!(
+                                "The game holds at step {}: F7 goes on, F8 steps, \
+                                 Shift+F8 ten",
+                                play.steps()
+                            );
+                        }
+                    }
                 }
                 self.live_frame(dt, ctx);
                 // The game's copies and saves go through; going
@@ -6276,7 +6348,7 @@ impl Node for EditorApp {
         } else if self.backstage.is_some() {
             if std::mem::take(&mut self.step_once) {
                 std::mem::swap(&mut self.play, &mut self.backstage);
-                self.play_frame(dt, &Input::default(), ctx.render());
+                self.play_frame(FIXED_DT, &Input::default(), ctx.render());
                 std::mem::swap(&mut self.play, &mut self.backstage);
             } else {
                 self.backstage_frame(dt, ctx.render());

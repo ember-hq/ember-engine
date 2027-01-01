@@ -117,6 +117,35 @@ before `test.pass()`, and after `--frames` frames (600, ten seconds) with
 neither call. `test(name, fn)` is refused in a test scene. `storage` is
 in memory here too.
 
+### Pressing buttons
+
+A test scene can play the game, not only watch it:
+
+| Call | |
+|---|---|
+| `test.press(name)`, `test.release(name)` | Down, up |
+| `test.tap(name)` | Down for one frame |
+| `test.hold(name, frames)` | Down for that many frames |
+| `test.click(x, y)` | A left click, in the game's pixels |
+
+`name` is an action of the game or a key (`"jump"`, `"Space"`). The input
+starts at the next frame:
+
+```luau
+function ready(self)
+    self.frames = 0
+    test.hold("right", 60)
+end
+
+function physics_process(self, dt)
+    self.frames += 1
+    if self.frames == 70 then
+        check(self:get_node("Player").position.x > 80, "the player ran")
+        test.pass()
+    end
+end
+```
+
 Other scenes (`forest_test.escene`, a scene to try things by hand) are
 not test scenes: only the `.test.escene` ending counts.
 
@@ -152,6 +181,15 @@ tests, is one failure. Then the counts.
 
 Exit code: **0** every test passed, **1** a test failed or none was found,
 **2** a bad command (an unknown option, not a game folder).
+
+## In the editor
+
+**Run > Run Tests** runs them on the saved files and lists one line per
+test in Output; a click on a failure opens its line. An AI on the editor
+bridge has `test_game` for the same.
+
+While a game plays, **F7** holds it and **F8** moves it one step of
+1/60 s; **Shift+F8** (or Run > Step Ten Frames) moves it ten.
 
 ## In CI
 

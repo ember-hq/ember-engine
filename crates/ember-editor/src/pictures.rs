@@ -679,6 +679,32 @@ impl Hands {
         })
     }
 
+    /// Take in `more`'s lines, its frames counted after frame `at` here.
+    pub fn add_at(&mut self, at: u32, more: Hands) {
+        for (frame, changes) in more.changes {
+            self.changes
+                .entry(at.saturating_add(frame))
+                .or_default()
+                .extend(changes);
+        }
+    }
+
+    /// Start counting frames again from 1, after `played` frames. What is
+    /// held stays held; a tap or hold that had not let go yet lets go on
+    /// the first frame.
+    pub fn restart(&mut self, played: u32) {
+        let later = std::mem::take(&mut self.changes);
+        let ups: Vec<Change> = later
+            .into_iter()
+            .filter(|(frame, _)| *frame > played)
+            .flat_map(|(_, changes)| changes)
+            .filter(|c| matches!(c, Change::Up(_)))
+            .collect();
+        if !ups.is_empty() {
+            self.changes.insert(1, ups);
+        }
+    }
+
     /// Frame `frame`'s input (call once per frame, in order): what is
     /// held, and what was pressed or let go on this frame.
     pub fn input(&mut self, frame: u32) -> Input {

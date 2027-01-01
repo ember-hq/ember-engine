@@ -26,12 +26,12 @@
 //! command.
 
 use crate::backend::{Backend, Which};
-use crate::pictures::{GameSetup, build_game};
+use crate::pictures::{GameSetup, Hands, InputScript, build_game};
 use ember_assets::AssetServer;
 use ember_assets::project::{PROJECT_FILE, Project};
 use ember_core::main_loop::FIXED_DT;
 use ember_core::{ClassDB, FrameStepper, MainLoop};
-use ember_input::ActionMap;
+use ember_input::{ActionMap, InputSink};
 use ember_scene::{PackedScene, SceneLoop};
 use ember_script::LuaHost;
 use ember_script::testing::Tests;
@@ -73,6 +73,8 @@ test.fail(msg). A script error fails it, and so does reaching --frames.
   test(name, fn)               a test of this file
   test.all(t)                  each function of the table t is a test
   test.pass(), test.fail(msg)  a test scene passed, failed
+  test.press(name), release(name), tap(name), hold(name, frames),
+  click(x, y)                  a test scene's hands, from the next frame
   check(cond, msg?)            fails at this line unless cond
   check.equal(actual, expected, msg?)   the same values (tables key by key)
   check.near(actual, expected, within?, msg?)   numbers or vec2s (1e-6)
@@ -497,6 +499,8 @@ struct Playing<B: Backend> {
     frame: u32,
     printed: Rc<RefCell<Vec<String>>>,
     output: Vec<String>,
+    /// What the scene's scripts press (`test.press` and its like).
+    hands: Option<Hands>,
 }
 
 /// Plays the test scenes, frame by frame, inside the off-screen run.
@@ -538,6 +542,10 @@ impl<B: Backend> ScenePlayer<B> {
             return true;
         };
         playing.frame += 1;
+        if let Err(e) = playing.press(self.actions.as_ref()) {
+            self.finish(playing, Err(e));
+            return true;
+        }
         let going = playing.stepper.frame(&mut playing.game, FIXED_DT);
         let mut end = playing.check(!going);
         if end.is_none() && playing.frame >= self.frames {
@@ -594,6 +602,7 @@ impl<B: Backend> ScenePlayer<B> {
             frame: 0,
             printed,
             output: Vec::new(),
+            hands: None,
         })
     }
 
@@ -617,6 +626,25 @@ impl<B: Backend> ScenePlayer<B> {
 }
 
 impl<B: Backend> Playing<B> {
+    /// Before a frame: take what the scripts asked to press, and give
+    /// the game this frame's input. Nothing until a script asks.
+    fn press(&mut self, actions: Option<&ActionMap>) -> Result<(), String> {
+        let lines = self.tests.take_input();
+        if !lines.is_empty() {
+            let text: String = lines.iter().map(|l| format!("1 {l}\n")).collect();
+            let more = InputScript::parse(&text).and_then(|s| Hands::new(&s, actions));
+            let more = more.map_err(|e| format!("frame {}: {e}", self.frame))?;
+            self.hands
+                .get_or_insert_with(Hands::default)
+                .add_at(self.frame - 1, more);
+        }
+        if let Some(hands) = &mut self.hands {
+            let input = hands.input(self.frame);
+            self.game.set_input(input);
+        }
+        Ok(())
+    }
+
     /// After a frame (or the start): log what happened, and say whether
     /// the scene is over and how.
     fn check(&mut self, quit: bool) -> Option<Result<(), String>> {

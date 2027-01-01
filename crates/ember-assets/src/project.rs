@@ -827,6 +827,7 @@ mod tests {
             fullscreen: true,
             orientation: Orientation::Portrait,
             safe_area_preview: SafeAreaPreview::Insets(40.0, 0.0, 20.0, 0.0),
+            picture_scale: 2,
         };
         p.actions = Some("actions.ron".into());
         p.icon = Some("assets/icon.png".into());

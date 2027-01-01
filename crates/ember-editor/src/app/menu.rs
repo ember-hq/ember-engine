@@ -411,6 +411,31 @@ impl MenuBar {
         self.place(tree, layout);
     }
 
+    /// Add an item after those of the menu titled `title`, for the
+    /// editor to answer itself. Its button.
+    pub(super) fn add_entry(
+        &self,
+        tree: &mut NodeTree,
+        title: &str,
+        text: &str,
+        hint: &str,
+    ) -> Option<NodeId> {
+        let menu = self.menus.iter().find(|m| m.title == title)?;
+        Some(add(
+            tree,
+            menu.list,
+            Button::new(text)
+                .flat()
+                .with_hint(hint.to_string())
+                .with_min_size(Vec2::new(0.0, ROW_H)),
+        ))
+    }
+
+    /// Close the open dropdown, if any.
+    pub(super) fn close(&mut self, tree: &mut NodeTree) {
+        self.set_open(tree, None);
+    }
+
     /// List what the game's plugins add in the Plugins menu; it shows
     /// only with a command in it.
     pub fn set_plugins(
