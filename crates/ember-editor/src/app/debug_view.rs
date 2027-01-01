@@ -662,7 +662,7 @@ impl EditorApp {
             let line = add(
                 tree,
                 column,
-                HBox::new().with_padding(space::xy(space::MD, 0.0)),
+                HBox::new().with_padding(space::xy(space::SM, 0.0)),
             );
             add(
                 tree,

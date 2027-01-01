@@ -460,14 +460,14 @@ fn the_play_groups_parts_share_one_height_and_say_their_keys() {
         // As high as the bar's other buttons, give or take its edge.
         let undo = e.tree.get_as::<Button>(t.undo).unwrap().rect();
         assert_eq!(rects[0].h, undo.h);
-        // A chip while playing, the track's height and level.
+        // A chip while playing, level with the track.
         if let Some(chip) = e
             .tree
             .get_as::<Panel>(t.pill)
             .filter(|c| c.base().visible)
             .map(|c| c.rect())
         {
-            assert_eq!((chip.y, chip.h), (track.y, track.h));
+            assert_eq!(chip.y - track.y, track.y + track.h - (chip.y + chip.h));
             assert!(chip.x > track.x + track.w);
         }
     };

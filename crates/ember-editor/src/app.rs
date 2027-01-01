@@ -5248,6 +5248,7 @@ impl EditorApp {
             m.sync(tree, state, &file);
         }
         let scene_front = !self.game_here()
+            && !self.reviewing()
             && self.settings.is_none()
             && !text.script_view
             && !text.sprite_view

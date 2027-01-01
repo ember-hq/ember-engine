@@ -165,6 +165,8 @@ const GROUP_GAP: f32 = space::XXS;
 pub const GROUP_W: f32 =
     PLAY_W + CREASE_W + MORE_W + 2.0 * SMALL_W + 3.0 * GROUP_GAP + 2.0 * GROUP_PAD;
 /// The track's height.
+/// The playing pill's height.
+const PILL_H: f32 = 22.0;
 pub const TRACK_H: f32 = GROUP_H + 2.0 * GROUP_PAD;
 /// The Play menu's width.
 const PLAY_MENU_W: f32 = 270.0;
@@ -411,16 +413,16 @@ impl Toolbar {
         };
         let pause = add(tree, group, small("Pause", PAUSE_TIP));
         let step = add(tree, group, small("Step", STEP_TIP));
-        // The chip: a soft green pill, the group's height.
+        // The chip: a soft green pill, lower than the group.
         let pill = add(
             tree,
             ui_root,
             Panel::new()
                 .with_background(ember_ui::with_alpha(p.playing_frame, 0.14))
-                .with_border(1.0, Some(ember_ui::with_alpha(p.playing_frame, 0.40)))
-                .with_corner_radius(TRACK_H / 2.0)
-                .with_padding(Margins::new(space::MD, 0.0, space::MD, 0.0))
-                .with_min_size(Vec2::new(0.0, TRACK_H))
+                .with_border(0.0, None)
+                .with_corner_radius(PILL_H / 2.0)
+                .with_padding(space::xy(space::SM, 0.0))
+                .with_min_size(Vec2::new(0.0, PILL_H))
                 .hidden(),
         );
         let pill_row = add(
@@ -428,7 +430,7 @@ impl Toolbar {
             pill,
             HBox::new()
                 .with_spacing(space::SM)
-                .with_min_size(Vec2::new(0.0, TRACK_H)),
+                .with_min_size(Vec2::new(0.0, PILL_H)),
         );
         let pill_dot = add(
             tree,
@@ -436,7 +438,7 @@ impl Toolbar {
             Label::new("●")
                 .with_size(9.0)
                 .with_color(p.playing_frame)
-                .with_min_size(Vec2::new(0.0, TRACK_H)),
+                .with_min_size(Vec2::new(0.0, PILL_H)),
         );
         let pill_text = add(
             tree,
@@ -444,7 +446,7 @@ impl Toolbar {
             Label::new("Playing")
                 .with_size(12.0)
                 .with_color(p.playing_text)
-                .with_min_size(Vec2::new(0.0, TRACK_H)),
+                .with_min_size(Vec2::new(0.0, PILL_H)),
         );
 
         let tabs = add(
@@ -699,8 +701,8 @@ impl Toolbar {
         place::<Panel>(
             tree,
             self.pill,
-            Vec2::new(x + GROUP_W + space::SM, y),
-            Vec2::new(0.0, TRACK_H),
+            Vec2::new(x + GROUP_W + space::SM, ((TOP_H - PILL_H) / 2.0).round()),
+            Vec2::new(0.0, PILL_H),
         );
         // The open Play menu stays under the group as it moves.
         if let Some(menu) = self.play_menu.as_ref().filter(|_| self.play_menu_open)
@@ -784,6 +786,7 @@ impl Toolbar {
         set_label(tree, self.status, text.status.as_str());
         set_label(tree, self.summary, text.summary.as_str());
         set_label(tree, self.view_info, text.view_info.as_str());
+        set_visible(tree, self.view_info, !text.script_view);
         let running = text.run.running();
         let in_editor = matches!(text.run, RunState::InEditor { .. });
         set_button(tree, self.play, if running { STOP_TEXT } else { PLAY_TEXT });

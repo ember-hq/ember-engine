@@ -84,6 +84,13 @@ def states(args):
                ["left-dock"])
     yield ("play", "Playing in the editor", {"EMBER_EDITOR_PLAY": "1"},
            ["window", "top-bar", "left-dock", "right-dock"])
+    yield ("debug", "Debug, nothing running", {"EMBER_EDITOR_TOOL": "debug"}, ["window"])
+    yield ("review", "AI changes", {"EMBER_EDITOR_TOOL": "review"}, ["window"])
+    yield ("held", "The game held: the time bar",
+           {"EMBER_EDITOR_PLAY": "1", "EMBER_EDITOR_TOOL": "held"}, ["window"])
+    if args.stop_at:
+        yield ("debug-stopped", f"Debug, stopped at {args.stop_at}",
+               {"EMBER_EDITOR_PLAY": "1", "EMBER_EDITOR_BREAKPOINT": args.stop_at}, ["window"])
     yield ("play-menu", "The Play menu", {"EMBER_EDITOR_PLAY_MENU": "1"}, ["window"])
     if args.select:
         yield ("option-list", "Inspector: a dropdown's list (pause setting)",
@@ -310,6 +317,7 @@ def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("game", help="a game folder (with game.eproject)")
     ap.add_argument("--scene", default=None, help="the scene to open (default: the game's main scene)")
+    ap.add_argument("--stop-at", help="a script line to stop at, scripts/a.luau:12")
     ap.add_argument("--select", default=None, help="a node to select, e.g. Player")
     ap.add_argument("--file", default=None, help="a file to show in the Project tab, e.g. art/hero.png")
     ap.add_argument("--out", default=str(ROOT / "target" / "ui-shots"))

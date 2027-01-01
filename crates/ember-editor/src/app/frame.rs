@@ -49,6 +49,8 @@ pub(super) struct FrameState {
     errors: Option<NodeId>,
     warnings: Option<NodeId>,
     icons: bool,
+    /// Frames until the game is held, for a picture.
+    pub(super) hold_in: u32,
 }
 
 /// Draws the ground between the panels, over them: so a panel is a
@@ -269,6 +271,14 @@ impl EditorApp {
                 };
                 only_icon(tree, *id, image, docks::RAIL_ICON);
             }
+            if let Some(chip) = self.review_chip()
+                && let Some(b) = node_mut::<Button>(tree, chip)
+            {
+                b.set_icon(Some(ButtonIcon {
+                    size: 12.0,
+                    ..ButtonIcon::new(sheet.more(More::Ai))
+                }));
+            }
         }
         if let Some(docks) = node_mut::<Docks>(tree, panels.docks).cloned() {
             let d = self.layout.docks;
@@ -308,8 +318,37 @@ impl EditorApp {
         if let Some(o) = node_mut::<Outline>(tree, panels.outline).map(|o| o.panel) {
             set_visible(tree, o, self.layout.docks.left_shown && tool.is_none());
         }
+        if self.frame.hold_in > 0 {
+            self.frame.hold_in -= 1;
+            if self.frame.hold_in == 0 {
+                self.request(EditorCommand::PauseGame);
+            }
+        }
+        self.sync_pill(tree, panels);
         self.sync_problems(tree);
         self.name_tabs(tree, panels, sheet);
+    }
+
+    /// The pill's colour, and its words at a breakpoint.
+    fn sync_pill(&self, tree: &mut NodeTree, panels: Panels) {
+        let Some(t) = node_mut::<Toolbar>(tree, panels.toolbar) else {
+            return;
+        };
+        let (pill, dot, text) = (t.pill, t.pill_dot, t.pill_text);
+        let stopped = self.debug_stop().is_some();
+        let held = stopped || self.paused;
+        let tone = style::palette().tone(if held { Tone::Held } else { Tone::Live });
+        if let Some(panel) = node_mut::<Panel>(tree, pill) {
+            panel.background = Some(tone.tint);
+        }
+        for id in [dot, text] {
+            if let Some(l) = node_mut::<Label>(tree, id) {
+                l.color = Some(tone.ink);
+            }
+        }
+        if stopped {
+            set_label(tree, text, "Stopped");
+        }
     }
 
     fn sync_problems(&self, tree: &mut NodeTree) {

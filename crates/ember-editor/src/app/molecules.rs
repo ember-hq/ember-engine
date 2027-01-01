@@ -324,7 +324,14 @@ impl Control for ListRow {
         let mut x = r.x + space::XS + INDENT * self.depth as f32;
         if let Some(open) = self.fold {
             let centre = Vec2::new(x + FOLD / 2.0, mid);
-            ui.draw_chevron(centre, 7.0, p.text_muted, open);
+            // Pointing at the name while closed, down at what it holds.
+            let mark = if open {
+                [(-3.5, -1.75), (0.0, 1.75), (3.5, -1.75)]
+            } else {
+                [(-1.75, -3.5), (1.75, 0.0), (-1.75, 3.5)]
+            };
+            let points = mark.map(|(x, y)| centre + Vec2::new(x, y));
+            ui.draw_stroke(&points, 1.5, p.text_muted);
         }
         x += FOLD + space::XS;
         if let Some((icon, tint)) = self.icon {

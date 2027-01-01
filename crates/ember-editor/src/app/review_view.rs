@@ -3,10 +3,14 @@
 //! at over the view. Only the user ends a task:
 //! no tool does.
 
+use super::debug_view::DebugAction;
 use super::frame::{self, SideTool};
 use super::molecules::{self, ChangeRow};
 use super::style::{self, Tone, space};
-use super::{EditorApp, MenuBar, Toolbar, add, atoms, node_mut, pin_panel, set_visible};
+use super::{
+    EditorApp, EditorCommand, MenuBar, Request, Toolbar, add, atoms, node_mut, pin_panel,
+    set_visible,
+};
 use crate::bridge::{Call, Reply, SessionAt};
 use crate::icons::{Icon, IconSheet, More};
 use crate::play::OutputLine;
@@ -158,6 +162,21 @@ impl EditorApp {
         self.review.changes.clear();
         self.review.stale = true;
         Ok(())
+    }
+
+    /// A tool to picture (`EMBER_EDITOR_TOOL`).
+    pub(crate) fn dev_tool(&mut self, tool: &str) {
+        match tool {
+            "debug" => self.pending.push(Request::Debug(DebugAction::Show)),
+            // Once the game runs.
+            "held" => self.frame.hold_in = 8,
+            "review" => {
+                let _ = self.begin_task("Claude", "Make the title breathe");
+                self.request(EditorCommand::Rename("Title by Claude".into()));
+                self.pending.push(Request::Review(ReviewAction::Open));
+            }
+            _ => {}
+        }
     }
 
     /// The task's changes now: the files that differ, and the open scene
@@ -488,6 +507,11 @@ impl EditorApp {
         self.show_side(None);
     }
 
+    /// The chip in the top bar.
+    pub(super) fn review_chip(&self) -> Option<NodeId> {
+        self.review.chip
+    }
+
     /// How many files an AI changed and nobody judged yet.
     pub(super) fn review_count(&self) -> usize {
         self.review
@@ -559,7 +583,7 @@ impl EditorApp {
                 column,
                 VBox::new()
                     .with_spacing(space::XXS)
-                    .with_padding(space::xy(space::MD, space::SM)),
+                    .with_padding(space::xy(space::SM, space::SM)),
             );
             // The reason as given, a line for each.
             for line in task.reason.lines() {
