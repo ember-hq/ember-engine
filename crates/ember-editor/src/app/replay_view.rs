@@ -11,9 +11,11 @@ use ember_scene::{NodeId, NodeTree};
 use ember_servers::RenderingServer;
 use ember_ui::prelude::*;
 use glam::Vec2;
+use serde_json::{Value, json};
 
 use super::style::{self, space};
 use super::{EditorApp, MenuBar, add, node_mut, place, set_visible};
+use crate::bridge::Reply;
 use crate::play::OutputLine;
 use crate::{Document, PlaySession};
 
@@ -78,11 +80,7 @@ impl EditorApp {
     /// The time bar (hidden) and the Run menu's entries.
     pub(super) fn add_replay_controls(&mut self, tree: &mut NodeTree) {
         let Some(panels) = self.panels else { return };
-        let panel = add(
-            tree,
-            panels.ui_root,
-            style::popup().blocking().hidden(),
-        );
+        let panel = add(tree, panels.ui_root, style::popup().blocking().hidden());
         let row = add(
             tree,
             panel,
@@ -92,7 +90,12 @@ impl EditorApp {
                 .with_anchors(Anchors::FULL_RECT),
         );
         let progress = add(tree, row, ProgressBar::new(0.0, 1.0).expanding());
-        let words = add(tree, row, Label::new(""));
+        // A fixed width: the bar must not move under the pointer.
+        let words = add(
+            tree,
+            row,
+            Label::new("").with_min_size(Vec2::new(130.0, 0.0)),
+        );
         let take = add(
             tree,
             row,
@@ -248,14 +251,9 @@ impl EditorApp {
             None => None,
         };
         let doc = opened.as_ref().unwrap_or(&self.doc);
-        let mut play = PlaySession::start_replay(
-            doc,
-            self.action_map.as_ref(),
-            rendering,
-            recording,
-            unsaved,
-        )
-        .map_err(|e| e.to_string())?;
+        let mut play =
+            PlaySession::start_replay(doc, self.action_map.as_ref(), rendering, recording, unsaved)
+                .map_err(|e| e.to_string())?;
         play.take_output();
         play.set_mouse_touch(self.mouse_touch);
         Ok(play)
@@ -445,13 +443,86 @@ impl EditorApp {
         }
     }
 
+    /// The run, for a client: where it is and how long it is.
+    fn replay_report(&self) -> Reply {
+        let play = self
+            .play
+            .as_ref()
+            .ok_or("the game is not playing in the editor")?;
+        let (frame, frames) = self.replay_at().unwrap_or_default();
+        Ok(json!({
+            "step": play.steps(),
+            "frame": frame,
+            "frames": frames,
+            "replaying": play.replay_position().is_some(),
+            "held": self.paused,
+            "differs_at_seconds": play.replay_differs(),
+            "not_recording": play.recording_stopped(),
+        }))
+    }
+
+    /// `save_replay`.
+    pub(super) fn bridge_save_replay(&mut self, args: &Value) -> Reply {
+        let path = self.save_replay_as(args["name"].as_str())?;
+        Ok(json!({ "saved": path }))
+    }
+
+    /// `open_replay`: the game holds at the recording's start. Without a
+    /// name, the replays there are.
+    pub(super) fn bridge_open_replay(
+        &mut self,
+        args: &Value,
+        rendering: &mut dyn RenderingServer,
+    ) -> Reply {
+        let Some(name) = args["name"].as_str() else {
+            return Ok(json!({ "replays": self.replay_files() }));
+        };
+        self.open_replay(name, rendering)?;
+        self.replay_report()
+    }
+
+    /// `seek`: the run held at the first frame that reaches `step`.
+    pub(super) fn bridge_seek(
+        &mut self,
+        args: &Value,
+        rendering: &mut dyn RenderingServer,
+    ) -> Reply {
+        let step = args["step"]
+            .as_u64()
+            .ok_or("`step` is the physics step to go to, from 0")?;
+        let Some(play) = &self.play else {
+            return Err("no game or replay is running in the editor".into());
+        };
+        let all = self
+            .replay
+            .timeline
+            .clone()
+            .unwrap_or_else(|| play.recording());
+        let mut steps = 0;
+        let frame = all
+            .frames
+            .iter()
+            .position(|f| {
+                let there = steps >= step;
+                steps += u64::from(f.steps);
+                there
+            })
+            .unwrap_or(all.frames.len());
+        self.seek_replay(frame);
+        while self.replay.target.is_some() {
+            self.poll_seek(rendering);
+        }
+        self.poll_replay_differs();
+        self.replay_report()
+    }
+
     fn close_replays(&mut self, tree: &mut NodeTree) {
         if let Some(window) = self.replay.list.take() {
             tree.remove(window);
         }
-        self.replay.actions.retain(|(_, a)| {
-            !matches!(a, ReplayAction::Open(_) | ReplayAction::CloseList)
-        });
+        self.replay
+            .actions
+            .retain(|(_, a)| !matches!(a, ReplayAction::Open(_) | ReplayAction::CloseList));
     }
 
     fn show_replays(&mut self, tree: &mut NodeTree) {
@@ -485,11 +556,7 @@ impl EditorApp {
         let list = add(tree, scroll, VBox::new().with_spacing(space::XXS));
         let files = self.replay_files();
         if files.is_empty() {
-            add(
-                tree,
-                list,
-                Label::new("No replays yet: Run > Save Replay."),
-            );
+            add(tree, list, Label::new("No replays yet: Run > Save Replay."));
         }
         for name in files {
             let b = add(tree, list, Button::new(name.clone()).flat());

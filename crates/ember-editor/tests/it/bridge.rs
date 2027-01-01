@@ -273,6 +273,9 @@ fn the_tools_are_described_and_none_reaches_a_shell_or_a_file() {
             "stop_game",
             "start_task",
             "review_changes",
+            "save_replay",
+            "open_replay",
+            "seek",
             "pause_game",
             "play_frames",
             "test_game",
@@ -1212,11 +1215,31 @@ fn a_held_game_is_rewound_replayed_saved_and_opened_again() {
     drag(&mut e, bar.x + 1.0, bar);
     let play = app(&e).play_session().unwrap();
     assert!(play.replay_position().unwrap().0 < 3, "rewound");
-    drag(&mut e, bar.x + bar.w - 1.0, bar);
+    drag(&mut e, bar.x + bar.w - 0.1, bar);
+    // A slow machine takes several editor frames to get there.
+    for _ in 0..500 {
+        let at = app(&e).play_session().and_then(|p| p.replay_position());
+        if at == Some((run, run)) {
+            break;
+        }
+        step(&mut e);
+    }
     let play = app(&e).play_session().unwrap();
     assert_eq!(play.replay_position(), Some((run, run)));
     assert_eq!(play.replay_differs(), None);
     assert_eq!(player(&e), end, "the same places again");
+    // A client saves, seeks in it and opens it again.
+    let saved = answer(&mut e, &sessions, "save_replay", json!({ "name": "mine" }));
+    assert_eq!(saved["saved"], "replays/mine.ereplay", "{saved}");
+    let half = answer(&mut e, &sessions, "seek", json!({ "step": 40 }));
+    assert_eq!(half["step"], 40, "{half}");
+    let listed = answer(&mut e, &sessions, "open_replay", json!({}));
+    assert_eq!(listed["replays"][0], "mine.ereplay", "{listed}");
+    let opened = answer(&mut e, &sessions, "open_replay", json!({ "name": "mine" }));
+    assert_eq!(opened["frame"], 0, "{opened}");
+    let there = answer(&mut e, &sessions, "seek", json!({ "step": 100000 }));
+    assert_eq!(there["frame"], run, "{there}");
+    assert_eq!(player(&e), end);
     click(&mut e, "Play From Here");
     let play = app(&e).play_session().unwrap();
     assert_eq!(play.replay_position(), None);
@@ -1253,4 +1276,11 @@ fn drag(e: &mut Editor, x: f32, bar: Rect) {
         e.draw();
     }
     settle(e);
+}
+
+/// A tool's answer, as the JSON it wrote.
+fn answer(e: &mut Editor, sessions: &Path, name: &str, args: Value) -> Value {
+    let reply = tool(e, sessions, name, args);
+    let text = reply["content"][0]["text"].as_str().unwrap_or_default();
+    serde_json::from_str(text).unwrap_or_else(|_| panic!("{reply}"))
 }

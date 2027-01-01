@@ -85,8 +85,14 @@ fn a_saved_run_replays_to_the_same_places() {
     drop(first);
 
     let mut out = MockRenderer::new();
-    let mut again =
-        PlaySession::start_replay(&doc, Some(&map), &mut out, recording.clone(), Default::default()).unwrap();
+    let mut again = PlaySession::start_replay(
+        &doc,
+        Some(&map),
+        &mut out,
+        recording.clone(),
+        Default::default(),
+    )
+    .unwrap();
     let mut frames = 0;
     while again.replay_step(&mut out, doc.classes()).is_some() {
         frames += 1;
@@ -112,7 +118,9 @@ fn a_changed_script_makes_the_replay_say_where_it_differs() {
     std::fs::write(&script, text.replace("speed = 120.5", "speed = 60.5")).unwrap();
 
     let mut out = MockRenderer::new();
-    let mut again = PlaySession::start_replay(&doc, Some(&map), &mut out, recording, Default::default()).unwrap();
+    let mut again =
+        PlaySession::start_replay(&doc, Some(&map), &mut out, recording, Default::default())
+            .unwrap();
     while again.replay_step(&mut out, doc.classes()).is_some() {}
     let at = again.replay_differs().expect("it went another way");
     assert!((0.9..1.2).contains(&at), "{at}");
@@ -121,5 +129,56 @@ fn a_changed_script_makes_the_replay_say_where_it_differs() {
     again.set_input(held(Key::Right, true));
     again.frame(1.0 / 60.0, &mut out, doc.classes());
     assert_eq!(again.recorded_frames(), 181);
+    let _ = std::fs::remove_dir_all(game);
+}
+
+#[test]
+fn a_recording_becomes_a_test_scene() {
+    let game = game("scene-test");
+    let (doc, map) = open(&game);
+    let recording = play(&doc, &map).recording();
+    std::fs::create_dir_all(game.join("replays")).unwrap();
+    std::fs::write(game.join("replays/walk.ereplay"), recording.to_text()).unwrap();
+    std::fs::create_dir_all(game.join("tests")).unwrap();
+    std::fs::write(
+        game.join("tests/walk.test.escene"),
+        r#"(format: 1, uid: "uid://walktest", nodes: [
+            (name: "Test", class: "Node2D", script: "tests/walk.luau"),
+            (name: "Level", parent: ".", instance: "scenes/main.escene"),
+        ])"#,
+    )
+    .unwrap();
+    std::fs::write(
+        game.join("tests/walk.luau"),
+        r#"
+        function ready(self)
+          test.replay("replays/walk.ereplay")
+        end
+
+        function process(self, dt)
+          if test.replayed() then
+            local player = self:get_node("Level/Player")
+            if player.position.x ~= player.start.x then
+              test.pass()
+            else
+              test.fail("the player did not move")
+            end
+          end
+        end
+        "#,
+    )
+    .unwrap();
+    let out = std::process::Command::new(env!("CARGO_BIN_EXE_ember-editor"))
+        .arg("test")
+        .arg(&game)
+        .arg("--json")
+        .output()
+        .unwrap();
+    let said = String::from_utf8_lossy(&out.stdout);
+    assert!(
+        out.status.success(),
+        "{said}{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
     let _ = std::fs::remove_dir_all(game);
 }

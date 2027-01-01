@@ -106,6 +106,7 @@ pub enum PlayStep {
 }
 
 mod replaying;
+pub(crate) use replaying::Scratch;
 
 /// A running Play: the play tree and the servers it runs against.
 pub struct PlaySession {

@@ -27,7 +27,7 @@ pub(super) struct Replaying {
 }
 
 /// The copy of a recording's saves: removed with the session.
-pub(super) struct Scratch(pub(super) PathBuf);
+pub(crate) struct Scratch(pub(crate) PathBuf);
 
 impl Drop for Scratch {
     fn drop(&mut self) {
@@ -36,7 +36,7 @@ impl Drop for Scratch {
 }
 
 impl Scratch {
-    pub(super) fn holding(recording: &Recording) -> std::io::Result<Self> {
+    pub(crate) fn holding(recording: &Recording) -> std::io::Result<Self> {
         static NEXT: AtomicU64 = AtomicU64::new(0);
         let dir = std::env::temp_dir().join(format!(
             "ember-replay-{}-{}",

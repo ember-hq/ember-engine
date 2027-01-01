@@ -18,6 +18,11 @@
 //! `test.release(name)`, `test.tap(name)`, `test.hold(name, frames)` and
 //! `test.click(x, y)`, applied from the next frame (ADR-159).
 //!
+//! `test.replay(file)` plays a recording in the test scene (ADR-161):
+//! the scene starts again with the recording's random seed and saves,
+//! then takes its input frame by frame. `test.replayed()` is true once
+//! it has all been played.
+//!
 //! A failed check is an error at the line that called it:
 //! `tests/forest.test.luau:12: expected 3, got 4`. The rest of the engine
 //! API is the game's (`require`, `storage` in memory, `procgen`, `vec2`,
@@ -40,7 +45,7 @@ pub(crate) const GLOBALS: &[&str] = &["test", "check"];
 /// The checks and `test`'s table, in Luau: they find what to say, and
 /// the engine's functions passed in raise it at the caller's line.
 const PRELUDE: &str = r#"
-local register, raise, scene_pass, scene_fail, send = ...
+local register, raise, scene_pass, scene_fail, send, replay, replayed = ...
 
 local function show(v, depth)
     depth = depth or 0
@@ -224,6 +229,17 @@ function test.click(x, y)
     send("click " .. tostring(x) .. " " .. tostring(y))
 end
 
+function test.replay(file)
+    if type(file) ~= "string" or file == "" then
+        raise("test.replay(file) takes a replay of the game (\"replays/stuck.ereplay\")")
+    end
+    replay(file)
+end
+
+function test.replayed()
+    return replayed()
+end
+
 return test, check
 "#;
 
@@ -242,6 +258,10 @@ pub(crate) struct TestState {
     outcome: RefCell<Option<Result<(), String>>>,
     /// Input lines a test scene asked for and the runner has not taken.
     input: RefCell<Vec<String>>,
+    /// The recording a test scene asked for (`test.replay`).
+    replay: RefCell<Option<String>>,
+    /// The runner has played all of it.
+    replayed: Cell<bool>,
 }
 
 /// Add `test` and `check` to the VM (before it is sealed).
@@ -297,9 +317,22 @@ pub(crate) fn register(lua: &Lua, state: &Rc<TestState>) -> mlua::Result<(Table,
         s.input.borrow_mut().push(line);
         Ok(())
     })?;
-    lua.load(PRELUDE)
-        .set_name("=test")
-        .call((register, raise, scene_pass, scene_fail, send))
+    let s = state.clone();
+    let replay = lua.create_function(move |lua, file: String| {
+        if !s.scene.get() {
+            return Err(located(
+                lua,
+                "a test scene plays a replay: test files run no game".into(),
+            ));
+        }
+        s.replay.borrow_mut().get_or_insert(file);
+        Ok(())
+    })?;
+    let s = state.clone();
+    let replayed = lua.create_function(move |_, ()| Ok(s.replayed.get()))?;
+    lua.load(PRELUDE).set_name("=test").call((
+        register, raise, scene_pass, scene_fail, send, replay, replayed,
+    ))
 }
 
 /// One test's result.
@@ -385,6 +418,15 @@ impl Tests {
 
     /// The input lines a test scene asked for since the last call, in the
     /// form of an `.input` file's lines without their frame.
+    pub fn take_replay(&self) -> Option<String> {
+        self.state.replay.borrow_mut().take()
+    }
+
+    /// Tell the scripts the replay has all been played.
+    pub fn set_replayed(&self) {
+        self.state.replayed.set(true);
+    }
+
     pub fn take_input(&self) -> Vec<String> {
         std::mem::take(&mut self.state.input.borrow_mut())
     }
