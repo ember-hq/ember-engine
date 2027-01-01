@@ -455,3 +455,25 @@ fn the_free_camera_ends_with_the_game() {
     key(&mut e, Key::F6);
     assert!(app(&e).free_camera().is_none(), "the next run starts plain");
 }
+
+#[test]
+fn in_a_narrow_window_the_buttons_over_the_game_stay_in_view() {
+    let (mut e, _dir) = editor_on(SHAPES);
+    // A long size, as most games have.
+    app_mut(&mut e).viewport = Some(Vec2::new(1920.0, 1080.0));
+    key(&mut e, Key::F6);
+    let right = app(&e).layout.viewport();
+    let right = right.x + right.w;
+    for text in ["Shapes", "Free camera", "Pick"] {
+        let b = e.tree.iter().find_map(|(_, n)| {
+            let b = n.as_any().downcast_ref::<Button>()?;
+            (b.text == text && b.base().visible).then_some(b.base().rect)
+        });
+        let r = b.unwrap_or_else(|| panic!("no {text}"));
+        assert!(
+            r.x + r.w <= right,
+            "{text} ends at {} of {right}",
+            r.x + r.w
+        );
+    }
+}

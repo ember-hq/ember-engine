@@ -460,6 +460,7 @@ impl Toolbar {
             tree,
             tabs,
             HBox::new()
+                .collapsing_hidden()
                 .with_padding(Margins::new(space::STRIP_PAD, 0.0, space::PANEL_PAD, 0.0))
                 .with_anchors(Anchors::FULL_RECT),
         );
@@ -779,6 +780,28 @@ impl Toolbar {
         .map(|(_, c)| c)
     }
 
+    /// Whether the view's size fits at the end of its tabs: in a narrow
+    /// window it gives way to the buttons before it.
+    fn room_for_info(&self, tree: &mut NodeTree, info: &str) -> bool {
+        let Some(row) = tree.parent(self.view_info) else {
+            return true;
+        };
+        let wide = |tree: &mut NodeTree, id| node_mut::<HBox>(tree, id).map(|r| r.base().rect.w);
+        let Some(room) = wide(tree, row).filter(|w| *w > 0.0) else {
+            return true;
+        };
+        let mut taken = space::STRIP_PAD + space::PANEL_PAD;
+        for id in tree.children(row).to_vec() {
+            if let Some(b) = node_mut::<Button>(tree, id)
+                && b.base().visible
+            {
+                taken += b.base().rect.w;
+            }
+        }
+        // About a small digit's width each.
+        taken + info.chars().count() as f32 * 7.0 <= room
+    }
+
     /// Buttons enabled for the document and play state; Play reads Stop
     /// while a game runs (in the editor or a window); the Scene / Game
     /// tab follows; the status bar shows `status` and `summary`.
@@ -786,7 +809,8 @@ impl Toolbar {
         set_label(tree, self.status, text.status.as_str());
         set_label(tree, self.summary, text.summary.as_str());
         set_label(tree, self.view_info, text.view_info.as_str());
-        set_visible(tree, self.view_info, !text.script_view);
+        let room = self.room_for_info(tree, &text.view_info);
+        set_visible(tree, self.view_info, !text.script_view && room);
         let running = text.run.running();
         let in_editor = matches!(text.run, RunState::InEditor { .. });
         set_button(tree, self.play, if running { STOP_TEXT } else { PLAY_TEXT });

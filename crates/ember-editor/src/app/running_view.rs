@@ -345,7 +345,10 @@ impl EditorApp {
         let world = tree.world_camera(size).map_or(preview, |c| c.then(preview));
         let r = ctx.render();
         let before = r.camera();
-        r.push_clip_rect(self.layout.preview());
+        // Inside the game's picture, as the game itself is drawn.
+        let corner = preview.world_to_screen(Vec2::ZERO);
+        let picture = size * preview.zoom;
+        r.push_clip_rect(Rect::new(corner.x, corner.y, picture.x, picture.y));
         r.set_camera(world);
         // The same width on screen at any zoom.
         let width = preview::screen_unit(world, glam::Affine2::IDENTITY);
