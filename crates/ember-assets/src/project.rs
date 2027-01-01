@@ -135,6 +135,10 @@ impl ProjectExport {
     }
 }
 
+fn is_one(n: &u32) -> bool {
+    *n == 1
+}
+
 /// How the game's window opens.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
@@ -151,6 +155,11 @@ pub struct ProjectWindow {
     /// pixel sharp: pixel art (v0.4 L1). Needs a `virtual_resolution`.
     #[serde(skip_serializing_if = "is_default")]
     pub sharp_pixels: bool,
+    /// With `sharp_pixels`: how many pixels of the canvas's picture go to
+    /// one unit, each way. 2 keeps the detail of art drawn at half scale;
+    /// positions and sizes in the game stay the same.
+    #[serde(skip_serializing_if = "is_one")]
+    pub picture_scale: u32,
     /// What a window of another shape shows (v0.4 H2). Needs a
     /// `virtual_resolution`.
     #[serde(skip_serializing_if = "is_default")]
@@ -328,6 +337,7 @@ impl Default for ProjectWindow {
             high_dpi: false,
             resizable: true,
             sharp_pixels: false,
+            picture_scale: 1,
             fit: CanvasFit::Bars,
             scale: CanvasScale::Fit,
             max_canvas: None,

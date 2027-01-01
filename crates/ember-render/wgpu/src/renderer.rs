@@ -2316,7 +2316,23 @@ impl RenderingServer for WgpuRenderer {
         height: u32,
         clear: Color,
     ) -> bool {
+        self.begin_scaled_picture(picture, width, height, 1, clear)
+    }
+
+    fn begin_scaled_picture(
+        &mut self,
+        picture: ember_servers::Picture,
+        width: u32,
+        height: u32,
+        scale: u32,
+        clear: Color,
+    ) -> bool {
         self.draw_queued();
+        // A picture the graphics card cannot take is drawn one to one.
+        let scale = match width.max(height).checked_mul(scale) {
+            Some(most) if most <= self.gpu.most() => scale.max(1),
+            _ => 1,
+        };
         if self.inside.is_some()
             || !self.layers.is_empty()
             || width == 0
@@ -2331,8 +2347,8 @@ impl RenderingServer for WgpuRenderer {
         sized(
             &self.gpu,
             &mut self.canvas,
-            width,
-            height,
+            width * scale,
+            height * scale,
             TextureFilter::Nearest,
             FORMAT,
         );
@@ -2345,8 +2361,8 @@ impl RenderingServer for WgpuRenderer {
             clip: std::mem::take(&mut self.clip),
             camera: self.camera,
         });
-        // One picture pixel to a unit.
-        (self.width, self.height, self.scale) = (width, height, 1.0);
+        // `scale` picture pixels to a unit: the size here is in pixels.
+        (self.width, self.height, self.scale) = (width * scale, height * scale, scale as f32);
         self.clear = clear;
         self.cleared = false;
         self.set_camera(Camera2d::IDENTITY);

@@ -361,6 +361,22 @@ impl<R: RenderingServer> RenderingServer for Tap<R> {
         }
         on
     }
+    fn begin_scaled_picture(
+        &mut self,
+        picture: Picture,
+        width: u32,
+        height: u32,
+        scale: u32,
+        clear: Color,
+    ) -> bool {
+        let on = self
+            .inner
+            .begin_scaled_picture(picture, width, height, scale, clear);
+        if on {
+            self.in_picture = true;
+        }
+        on
+    }
     fn end_picture(&mut self) {
         self.in_picture = false;
         self.inner.end_picture();
