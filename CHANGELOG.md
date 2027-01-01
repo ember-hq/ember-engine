@@ -7,17 +7,6 @@ the starter kit.
 
 ## [Unreleased]
 
-## [0.6.3] — 2027-01-01
-
-Living worlds and animation: matter made of live pixels, loose grains, a
-timeline with state machines, bones, and sound in groups and places. No
-game has to change anything.
-
-Rust code that builds or matches the editor's own types may have to: enums
-such as `EditorCommand`, `Command`, `BottomTab` and `Handle` have new
-variants, and structs such as `Panels` and `Shoot` new fields.
-`ember_physics::World` has a new field, `ground_tops`.
-
 ### Added
 
 - **Rename and reorder in the Timeline tab**: rename a state, put a
@@ -34,6 +23,17 @@ variants, and structs such as `Panels` and `Shoot` new fields.
   nothing, with no warning.
 - An animation that a state machine plays can no longer be removed, which
   left the machine broken.
+
+## [0.6.3] — 2027-01-01
+
+Living worlds and animation: matter made of live pixels, loose grains, a
+timeline with state machines, bones, and sound in groups and places. No
+game has to change anything.
+
+Rust code that builds or matches the editor's own types may have to: enums
+such as `EditorCommand`, `Command`, `BottomTab` and `Handle` have new
+variants, and structs such as `Panels` and `Shoot` new fields.
+`ember_physics::World` has a new field, `ground_tops`.
 
 ### Added
 
