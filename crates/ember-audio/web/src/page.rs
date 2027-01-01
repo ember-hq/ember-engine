@@ -1,6 +1,6 @@
 //! What the server asks of a browser.
 
-use ember_servers::{AudioClipId, SoundId};
+use ember_servers::{AudioClipId, Graph, SoundId};
 
 use crate::ramp::Ramp;
 
@@ -59,6 +59,19 @@ pub trait Page {
     fn stop_at(&mut self, sound: SoundId, time: f64);
     /// Cut `sound` if it still plays, and let go of it.
     fn release(&mut self, sound: SoundId);
+
+    /// What `sound`'s left and right are multiplied by, 0 to 1 each:
+    /// at once, or `smooth`ly over a moment.
+    fn place(&mut self, _sound: SoundId, _left: f32, _right: f32, _smooth: bool) {}
+
+    /// Build the buses of a mix's effects and ducking, in place of those
+    /// there were; an empty graph: none. Sounds go straight to the master
+    /// until [`route`](Self::route) says otherwise.
+    fn wire(&mut self, _graph: &Graph) {}
+    /// Send `sound` through a bus.
+    fn route(&mut self, _sound: SoundId, _bus: usize) {}
+    /// Move what ducking leaves of a bus along `ramp`.
+    fn duck(&mut self, _bus: usize, _ramp: Ramp) {}
 
     /// Tell the developer.
     fn warn(&mut self, line: &str);

@@ -262,7 +262,7 @@ impl Tween {
 
 /// The value of `property` (or of a material parameter, by its path)
 /// on `node`.
-fn read(node: &dyn Node, property: &str) -> Result<Variant, String> {
+pub(crate) fn read(node: &dyn Node, property: &str) -> Result<Variant, String> {
     match param_of_path(property) {
         Some(name) => match material_param(node, name)? {
             Variant::Nil => Err(format!(
@@ -289,6 +289,23 @@ fn write(node: &mut dyn Node, property: &str, value: &Variant) -> bool {
             None => false,
         },
         None => node.set_property(property, value),
+    }
+}
+
+/// [`write`], with `value` taken as the kind the property has now: a whole
+/// number is rounded to, and a material's parameter is checked.
+pub(crate) fn write_like(node: &mut dyn Node, property: &str, value: &Variant) -> bool {
+    if let Some(name) = param_of_path(property) {
+        return check_param(node, name, value).is_ok() && write(node, property, value);
+    }
+    match (node.get_property(property), value) {
+        (Some(Variant::Int(_)), Variant::Float(f)) => {
+            write(node, property, &Variant::Int(f.round() as i64))
+        }
+        (Some(Variant::Float(_)), Variant::Int(i)) => {
+            write(node, property, &Variant::Float(*i as f64))
+        }
+        _ => write(node, property, value),
     }
 }
 

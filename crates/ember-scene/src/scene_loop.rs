@@ -234,8 +234,13 @@ impl<R: RenderingServer, A: AudioServer> SceneLoop<R, A> {
 
     /// The `AssetServer` scene changes load with: `ctx.change_scene(
     /// "levels/2.escene")`, and `instance:` entries in a changed-to scene.
+    ///
+    /// The project's volume groups (`sound.emix`, ADR-157) are read here
+    /// and given to the `AudioServer`.
     pub fn with_assets(mut self, assets: impl Into<Arc<AssetServer>>) -> Self {
-        self.assets = Some(assets.into());
+        let assets = assets.into();
+        self.audio.set_mix(&crate::sound_mix::project_mix(&assets));
+        self.assets = Some(assets);
         self
     }
 
@@ -695,6 +700,10 @@ impl<R: RenderingServer, A: AudioServer> SceneLoop<R, A> {
 
     pub fn audio(&self) -> &A {
         &self.audio
+    }
+
+    pub fn audio_mut(&mut self) -> &mut A {
+        &mut self.audio
     }
 
     /// Make the next `process` return `false`.

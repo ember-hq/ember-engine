@@ -39,6 +39,7 @@ pub mod add_node;
 pub mod alert;
 pub mod atlas;
 pub mod autosave;
+mod bones;
 pub mod bridge_view;
 pub mod console_view;
 pub mod dev_parts;
@@ -52,6 +53,8 @@ pub mod image_view;
 pub mod inspector;
 pub mod layout;
 pub mod live_view;
+mod machine;
+pub mod machine_view;
 pub mod menu;
 pub mod outline;
 pub mod output;
@@ -68,11 +71,15 @@ pub mod script_view;
 pub mod setting_row;
 pub mod settings_panel;
 pub mod shell_view;
+mod sound;
+pub mod sound_view;
 pub mod sprite_view;
 pub mod start;
 pub mod style;
 pub mod themes;
 pub mod tile_view;
+mod timeline;
+pub mod timeline_view;
 pub mod tool_strip;
 pub mod toolbar;
 pub mod zoom;
@@ -92,6 +99,8 @@ pub use inspector::{
 };
 pub use layout::{EditorLayout, MENU_H, MIN_PREVIEW_H, MIN_PREVIEW_W, STATUS_H, TAB_H, TOP_H};
 pub use live_view::{KeepSummary, LiveAsk, LiveInspector};
+pub use machine::{read_conditions, write_conditions};
+pub use machine_view::{Graph, GraphCommand, GraphShow, Picked};
 pub use menu::{Menu, MenuBar, MenuState};
 pub use outline::{DockTab, Outline};
 pub use output::{OutputPanel, output_rect};
@@ -106,8 +115,12 @@ pub use prop_row::{PropRow, RowEditor};
 pub use script_view::ScriptPanel;
 pub use settings_panel::{ActionEdit, Listen, SettingsPage, SettingsPanel};
 pub use shell_view::{OpenShell, ShellPanel, ShellTabs, TerminalView, shell_rect};
+pub use sound::Sound;
+pub use sound_view::{SoundCommand, SoundPanel, Strips};
 pub use sprite_view::{FramePreview, SpriteField, SpritePanel, SpriteShow};
 pub use tile_view::{AutotileGrid, SlotPicked, TileField, TilePanel, TileShow};
+pub use timeline::Timeline;
+pub use timeline_view::{Lanes, TimelineCommand, TimelinePanel, timeline_rect};
 pub use tool_strip::ToolStrip;
 pub use toolbar::{ChromeText, RunState, Toolbar};
 pub use zoom::{SceneView, ViewCommand};
@@ -174,6 +187,20 @@ pub struct CommandRequested {
 
 #[derive(Debug, Clone, PartialEq)]
 pub enum EditorCommand {
+    /// Keep the selected bones' pose, and all under them, as their rest.
+    SetRestPose,
+    /// Put them back in their rest pose.
+    ResetPose,
+    /// Write the pictures the selected skeleton shows as its skin.
+    SaveSkin,
+    /// Turn the selected `Sprite` into a `Mesh2D`, or remake a mesh.
+    MakeMesh,
+    /// Start or stop painting the selected mesh's weights.
+    PaintWeights,
+    /// The Timeline tab (ADR-155).
+    Timeline(TimelineCommand),
+    /// The Sound tab (ADR-157).
+    Sound(SoundCommand),
     Save,
     Undo,
     Redo,
@@ -472,6 +499,8 @@ pub struct Panels {
     pub shell: NodeId,
     pub console: NodeId,
     pub profiler: NodeId,
+    pub timeline: NodeId,
+    pub sound: NodeId,
     pub sprites: NodeId,
     pub tiles: NodeId,
     /// The zoom control over the edit view (D7.4).
@@ -712,6 +741,10 @@ pub struct EditorApp {
     pub also: Vec<NodeId>,
     /// A drag of the selection or one of its handles.
     pub gizmo_drag: Option<gizmo::Drag>,
+    /// The undo mark of a bone being drawn from another's tip.
+    bone_mark: Option<usize>,
+    /// Weight painting, while it is on.
+    mesh_paint: Option<bones::MeshPaint>,
     /// What the pointer is over in the scene view (D7.5b).
     pub gizmo_hover: Option<gizmo::Hover>,
     /// The last hover worked out, and from what (v0.5): the pointer
@@ -790,6 +823,10 @@ pub struct EditorApp {
     /// The sprite sheet open in the Sprites tab, and whether it is in
     /// front (F1).
     pub sprites: Option<SpriteDraft>,
+    /// The Timeline tab's state.
+    pub timeline: Timeline,
+    /// The Sound tab's state.
+    pub sound: Sound,
     pub sprite_view: bool,
     sprite_close_armed: bool,
     /// The tile set open in the Tiles tab, and whether it is in front
@@ -810,6 +847,8 @@ pub struct EditorApp {
     /// one step (F8).
     pub paused: bool,
     step_once: bool,
+    /// A frame of the game ran since the last of the editor's.
+    ran_play: bool,
     /// The Scene tab paused the game (it goes on with the Game tab).
     scene_paused: bool,
     /// The game playing in its own window (⇧F5).
@@ -886,6 +925,8 @@ impl EditorApp {
             mode: gizmo::Mode::Move,
             also: Vec::new(),
             gizmo_drag: None,
+            bone_mark: None,
+            mesh_paint: None,
             gizmo_hover: None,
             hover_memo: None,
             cursor: ember_core::CursorIcon::Default,
@@ -924,6 +965,8 @@ impl EditorApp {
             shell_selecting: false,
             shell_wheel: 0.0,
             sprites: None,
+            timeline: Timeline::default(),
+            sound: Sound::default(),
             sprite_view: false,
             sprite_close_armed: false,
             tiles: None,
@@ -935,6 +978,7 @@ impl EditorApp {
             paused: false,
             step_once: false,
             scene_paused: false,
+            ran_play: false,
             play_window: None,
             last_play: None,
             fps: 0.0,
@@ -1607,6 +1651,7 @@ impl EditorApp {
             })
         };
         play.set_safe_area(phone);
+        self.ran_play = true;
         let step = play.frame(
             dt,
             &mut ember_servers::Canvas::new(rendering, canvas),
@@ -1907,6 +1952,7 @@ impl EditorApp {
         }
         let plugins = self.plugin_sections(id);
         inspector::Extras {
+            sound_groups: self.sound.listed,
             overridden,
             editable: !self.doc.is_locked(id),
             script,
@@ -1989,7 +2035,16 @@ impl EditorApp {
         let mut defaults = std::collections::BTreeMap::new();
         let code = m.code();
         if let Some(code) = &code {
-            for p in &code.params {
+            // A dissolve sets these two itself (ADR-158).
+            let own: &[&str] = match node.as_any().is::<ember_scene::Dissolve2D>() {
+                true => &["progress", "inverse"],
+                false => &[],
+            };
+            for p in code
+                .params
+                .iter()
+                .filter(|p| !own.contains(&p.name.as_str()))
+            {
                 if let Some(r) = p.range {
                     ranges.insert(p.name.clone(), r);
                 }
@@ -4171,6 +4226,15 @@ impl EditorApp {
                 *slot = pr;
             }
         }
+        if let Some(mut tl) = node_mut::<TimelinePanel>(tree, p.timeline).cloned() {
+            tl.set_icons(tree, sheet);
+            if let Some(slot) = node_mut::<TimelinePanel>(tree, p.timeline) {
+                *slot = tl;
+            }
+        }
+        if let Some(s) = node_mut::<SoundPanel>(tree, p.sound).cloned() {
+            s.set_icons(tree, sheet);
+        }
         if let Some(z) = node_mut::<ZoomBar>(tree, p.zoom).cloned() {
             z.set_icons(tree, sheet);
         }
@@ -4475,6 +4539,13 @@ impl EditorApp {
 
     /// Apply one request; `false` means quit.
     fn apply(&mut self, request: Request, ctx: &mut NodeContext, panels: Panels) -> bool {
+        // A command (save, play, copy) works on the scene, not on the pose
+        // the timeline shows.
+        if let Request::Command(c) = &request
+            && !matches!(c, EditorCommand::Timeline(_))
+        {
+            self.doc.end_preview();
+        }
         match request {
             Request::Select(node) => {
                 self.select(Some(node));
@@ -4482,15 +4553,24 @@ impl EditorApp {
             }
             Request::Edit { node, key, edit } => self.edit(node, key, edit),
             Request::Command(command) => match command {
+                EditorCommand::Timeline(command) => self.timeline_command(command),
+                EditorCommand::Sound(command) => self.sound_command(command),
                 EditorCommand::Save => {
                     self.save();
                 }
+                EditorCommand::Undo if self.paint_undo(false) => {}
                 EditorCommand::Undo => self.undo(),
+                EditorCommand::Redo if self.paint_undo(true) => {}
                 EditorCommand::Redo => self.redo(),
                 EditorCommand::Delete => self.delete_selected(),
                 EditorCommand::Copy => self.copy_selected(),
                 EditorCommand::Paste => self.paste(),
                 EditorCommand::Duplicate => self.duplicate_selected(),
+                EditorCommand::SetRestPose => self.rest_pose(true),
+                EditorCommand::ResetPose => self.rest_pose(false),
+                EditorCommand::SaveSkin => self.save_skin(),
+                EditorCommand::MakeMesh => self.make_mesh(),
+                EditorCommand::PaintWeights => self.toggle_paint(),
                 EditorCommand::Mode(mode) => self.set_mode(mode),
                 EditorCommand::ResetOverride(_)
                 | EditorCommand::Pick(_)
@@ -5023,6 +5103,8 @@ impl EditorApp {
                 *slot = t;
             }
         }
+        let show = self.sound_shown().then(|| self.sound_show());
+        with_panel::<SoundPanel>(ctx, p.sound, |panel, ctx| panel.sync(ctx, show.as_ref()));
         let (doc, selected) = (&self.doc, self.selected);
         let tree = ctx.tree();
         if let Some(t) = node_mut::<Toolbar>(tree, p.toolbar).cloned() {
@@ -5157,7 +5239,9 @@ impl EditorApp {
         let errors = self.unseen_errors();
         let clearing = self.clears_output_on_play();
         with_panel::<OutputPanel>(ctx, p.output, |o, ctx| o.sync(ctx, open, &lines, clearing));
-        for id in [p.output, p.shell, p.console, p.profiler] {
+        for id in [
+            p.output, p.shell, p.console, p.profiler, p.timeline, p.sound,
+        ] {
             shell_view::badge_output_tab(ctx.tree(), id, errors);
         }
         let tabs = ShellTabs {
@@ -5195,6 +5279,8 @@ impl EditorApp {
             self.profile_history.picked = clicked;
             self.profile_history.paused = true;
         }
+        let show = self.timeline_shown().then(|| self.timeline_show());
+        with_panel::<TimelinePanel>(ctx, p.timeline, |panel, ctx| panel.sync(ctx, show.as_ref()));
         if let Some(d) = self.settings.clone() {
             with_panel::<SettingsPanel>(ctx, p.settings, |sp, ctx| sp.sync(ctx, &d));
         }
@@ -5741,6 +5827,8 @@ impl EditorApp {
                 if let Some(id) = drag.unselect {
                     self.toggle_selected(id);
                 }
+            } else if let Some(mark) = self.bone_mark.take() {
+                self.finish_bone(mark, drag.live);
             } else if self.doc.end_gesture() {
                 self.inspector_stale = true;
                 self.status = format!("{} (Ctrl+Z to undo)", drag.done_text());
@@ -5780,6 +5868,14 @@ impl EditorApp {
         if !input.mouse_left_pressed || !inside {
             return;
         }
+        // Ctrl or Cmd, dragging from a bone's tip: a new bone there.
+        if command_held(input)
+            && self.gizmo_hover == Some(gizmo::Hover::Handle(gizmo::Handle::BoneTip))
+            && let Some(parent) = self.selected
+        {
+            self.start_bone(parent, &camera, at);
+            return;
+        }
         // A node locked in the scene view is neither picked nor dragged.
         if let Some(id) = self.selected.filter(|&id| !self.is_edit_locked(id))
             && let Some(gizmo::Hover::Handle(handle)) = self.gizmo_hover
@@ -5816,12 +5912,32 @@ impl EditorApp {
         }
         let ids = self.unlocked_selection();
         if hit.is_some() && !ids.is_empty() {
-            let mut drag =
-                gizmo::Drag::new(&self.doc, gizmo::Handle::Body, self.mode, &ids, &camera, at);
+            // A bone taken by its shaft turns; by its joint it moves.
+            let shaft = matches!(ids.as_slice(), [id]
+                if gizmo::bone_segment(&self.doc, *id, &camera)
+                    .is_some_and(|(joint, _)| joint.distance(at) > gizmo::GRAB));
+            let handle = match shaft {
+                true => gizmo::Handle::Ring,
+                false => gizmo::Handle::Body,
+            };
+            let mut drag = gizmo::Drag::new(&self.doc, handle, self.mode, &ids, &camera, at);
             drag.unselect = unselect;
             self.gizmo_drag = Some(drag);
         }
     }
+}
+
+/// Whether Ctrl, or Cmd on a Mac, is down.
+fn command_held(input: &Input) -> bool {
+    use ember_input::Key;
+    [
+        Key::LeftControl,
+        Key::RightControl,
+        Key::LeftSuper,
+        Key::RightSuper,
+    ]
+    .into_iter()
+    .any(|k| input.is_key_down(k))
 }
 
 impl ember_core::Object for EditorApp {
@@ -5888,12 +6004,23 @@ impl Node for EditorApp {
     }
 
     fn process(&mut self, dt: f32, ctx: &mut NodeContext) {
+        // No frame of the game last time (paused, held by a tab): it
+        // makes no sound.
+        let ran = std::mem::take(&mut self.ran_play);
+        if let Some(play) = self.play.as_mut().or(self.backstage.as_mut()) {
+            play.hearing().hush(!ran || self.sound.quiet);
+        }
         // Draw less while nothing moves; a game playing here keeps it up.
         let busy = self.play.is_some() || self.backstage.is_some();
         if let Some(cap) = self.pace.step(dt, ctx.input(), self.output.len(), busy) {
             ctx.set_frame_cap(cap);
         }
         let Some(panels) = self.panels else { return };
+        // What the timeline shows is not the scene: nothing below sees it.
+        // A change being recorded is made on the pose, so that stays.
+        if !self.recording_change() {
+            self.doc.end_preview();
+        }
         self.watch_pictures(dt, ctx);
         self.autosave_frame(dt, ctx, panels);
         self.follow_window(ctx.viewport(), ctx.tree(), panels);
@@ -5903,6 +6030,8 @@ impl Node for EditorApp {
         self.poll_window();
         self.write_dev_parts(ctx.tree());
         let input = ctx.input().clone();
+        // A button just pressed has not dragged anything yet.
+        self.record_begin(input.mouse_left_down && !input.mouse_left_pressed);
         self.pointer = input.mouse_pos;
         let commands: Vec<EditorCommand> = self
             .pending
@@ -6198,7 +6327,22 @@ impl Node for EditorApp {
         let focused = node_mut::<UiRoot>(tree, panels.ui_root).and_then(|r| r.focused());
         let in_code =
             focused.is_some_and(|f| tree.get(f).is_some_and(|n| n.as_any().is::<TextEdit>()));
+        // The timeline has the keys from a click in it to one elsewhere.
+        if input.is_mouse_pressed(ember_input::MouseButton::Left) {
+            self.timeline.focused =
+                self.timeline_shown() && timeline_rect(&self.layout).contains(input.mouse_pos);
+        }
+        let in_field =
+            focused.is_some_and(|f| tree.get(f).is_some_and(|n| n.as_any().is::<TextInput>()));
+        let timelining = self.timeline.focused && !modal && !in_field;
+        // While recording, Undo is the recording's.
+        let undoing = (self.timeline.focused || self.timeline.recording) && !modal && !in_field;
+        if timelining && (pressed(Key::Delete) || pressed(Key::Backspace)) {
+            let command = EditorCommand::Timeline(TimelineCommand::Remove);
+            self.pending.push(Request::Command(command));
+        }
         let typing = modal
+            || self.timeline.focused
             || shelling
             || consoling
             || (self.sprite_view && self.sprites.is_some())
@@ -6226,6 +6370,10 @@ impl Node for EditorApp {
         self.poll_scripts(dt, tree);
         self.poll_plugins(dt);
         self.poll_plugin_job();
+        // Recording: edits are made on the pose that is shown.
+        if self.timeline.recording {
+            self.timeline_preview();
+        }
         // The script view's keys: Ctrl+S saves the script, Ctrl+Z / Y
         // undo its typing, Ctrl+F finds.
         let (save, undo, redo) = if modal {
@@ -6252,6 +6400,15 @@ impl Node for EditorApp {
                 }
             }
             (false, false, false)
+        } else if undoing {
+            for (asked, command) in [(undo, TimelineCommand::Undo), (redo, TimelineCommand::Redo)] {
+                if asked {
+                    let command = EditorCommand::Timeline(command);
+                    self.pending.push(Request::Command(command));
+                }
+            }
+            // Only undo and redo are the timeline's: saving is the scene's.
+            (save, false, false)
         } else if scripting {
             let code = panel_of::<ScriptPanel>(tree, panels.script).map(|v| (v.editor, v.find));
             if let Some((editor, find)) = code {
@@ -6394,7 +6551,7 @@ impl Node for EditorApp {
             typing,
         };
         self.gizmo_hover = None;
-        if scripting || modal || spriting || tiling {
+        if scripting || modal || spriting || tiling || self.timeline.focused {
             // The script or sprite view covers the preview; a dialog
             // takes it.
         } else if self.scene_view_input(&input, keys, tree, panels) {
@@ -6407,7 +6564,11 @@ impl Node for EditorApp {
             self.brush(&input, tree, panels);
         } else {
             self.hover = None;
-            self.preview_click(&input, shift, tree, panels);
+            let inside = self.layout.preview().contains(input.mouse_pos)
+                && !self.covered(tree, panels, input.mouse_pos);
+            if !self.paint_input(&input, inside, escape) {
+                self.preview_click(&input, shift, tree, panels);
+            }
         }
         for request in std::mem::take(&mut self.pending) {
             if request != Request::Command(EditorCommand::Quit) {
@@ -6463,7 +6624,11 @@ impl Node for EditorApp {
                 .stream_chunks(Rect::new(lo.x, lo.y, hi.x - lo.x, hi.y - lo.y));
         }
         self.preview_procgen();
+        self.timeline_frame(dt, ctx.input().mouse_left_down);
+        self.sound_frame(dt);
         self.sync(ctx);
+        self.timeline_preview();
+        self.bones_preview();
     }
 
     fn draw(&self, ctx: &mut DrawContext) {
@@ -6504,7 +6669,9 @@ impl Node for EditorApp {
                 drag: self.gizmo_drag.as_ref(),
                 font: self.shell_font,
             };
-            gizmo::draw(ctx, &self.doc, &view, self.viewport, &self.layout);
+            if !self.draw_paint(ctx) {
+                gizmo::draw(ctx, &self.doc, &view, self.viewport, &self.layout);
+            }
         }
         if let Some((map, rect)) = self
             .hover
@@ -6560,6 +6727,8 @@ fn is_strip_command(c: &EditorCommand) -> bool {
             | C::TogglePick
             | C::PauseProfiler
             | C::PickProfilerFrame(_)
+            | C::Sound(_)
+            | C::Timeline(TimelineCommand::Graph(_))
             | C::ToggleBridge
             | C::PlayDemo(_)
             | C::ToggleDock(_)
@@ -6691,6 +6860,10 @@ pub(crate) fn set_visible(tree: &mut NodeTree, id: NodeId, visible: bool) {
         any.downcast_mut::<VBox>().map(|c| c.base_mut())
     } else if any.is::<ScrollContainer>() {
         any.downcast_mut::<ScrollContainer>().map(|c| c.base_mut())
+    } else if any.is::<Lanes>() {
+        any.downcast_mut::<Lanes>().map(|c| c.base_mut())
+    } else if any.is::<Graph>() {
+        any.downcast_mut::<Graph>().map(|c| c.base_mut())
     } else if any.is::<Label>() {
         any.downcast_mut::<Label>().map(|c| c.base_mut())
     } else if any.is::<Button>() {
@@ -6794,6 +6967,9 @@ pub fn attach_editor(tree: &mut NodeTree, app: EditorApp) -> NodeId {
             .register::<ConsoleInput>()
             .register::<console_view::ModeChip>()
             .register::<profiler_view::FrameGraph>()
+            .register::<Lanes>()
+            .register::<Graph>()
+            .register::<Strips>()
             .register::<profiler_view::ShareBar>()
             .register::<shell_view::DockHead>()
             .register::<shell_view::ClipBox>()
@@ -6827,6 +7003,8 @@ pub fn attach_editor(tree: &mut NodeTree, app: EditorApp) -> NodeId {
     let shell = ShellPanel::build(tree, ui_root, &layout);
     let console = ConsolePanel::build(tree, ui_root, &layout);
     let profiler = ProfilerPanel::build(tree, ui_root, &layout);
+    let timeline = TimelinePanel::build(tree, ui_root, &layout);
+    let sound = SoundPanel::build(tree, ui_root, &layout);
     let live = LiveInspector::build(tree, ui_root, &layout);
     let docks = Docks::build(tree, ui_root, &layout);
     let zoom = ZoomBar::build(tree, ui_root);
@@ -6855,6 +7033,8 @@ pub fn attach_editor(tree: &mut NodeTree, app: EditorApp) -> NodeId {
         shell: add(tree, root, shell),
         console: add(tree, root, console),
         profiler: add(tree, root, profiler),
+        timeline: add(tree, root, timeline),
+        sound: add(tree, root, sound),
         sprites: add(tree, root, sprites),
         tiles: add(tree, root, tiles),
         zoom: add(tree, root, zoom),
@@ -6966,6 +7146,7 @@ pub const BUILTIN_SIGNALS: &[(&str, &[&str])] = &[
     ("Timer", &["timeout"]),
     ("AnimatedSprite", &["animation_finished"]),
     ("Tween", &["tween_finished"]),
+    ("AnimationPlayer", &["animation_finished"]),
     ("PathFollow2D", &["path_ended"]),
     ("Particles2D", &["particles_finished"]),
     ("Area2D", &["body_entered", "body_exited"]),
@@ -6973,6 +7154,7 @@ pub const BUILTIN_SIGNALS: &[(&str, &[&str])] = &[
     ("HingeJoint2D", &["broken"]),
     ("WeldJoint2D", &["broken"]),
     ("SurfaceLayer2D", &["surface_needed", "surface_changed"]),
+    ("Matter2D", &["matter_needed", "ice_creaked", "ice_broke"]),
 ];
 
 /// The line (from 0) a Luau error names: `file:12: …` or

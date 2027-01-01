@@ -19,8 +19,8 @@ use ember_servers::{CollisionMask, PhysicsServer};
 use glam::{Affine2, Vec2};
 use std::collections::{HashMap, HashSet};
 
-/// A node whose cells collide: `TileMap`, `ChunkedTileMap`, and the
-/// columns of a `SurfaceLayer2D` (v0.5 W2).
+/// A node whose cells collide: `TileMap`, `ChunkedTileMap`, the columns
+/// of a `SurfaceLayer2D` (v0.5 W2) and a `Matter2D` near bodies (ADR-153).
 pub(crate) trait TileCollider {
     /// The layers its colliding cells are on; `0` for none.
     fn collision_layer(&self) -> u32;
@@ -62,6 +62,16 @@ pub(crate) struct RowPiece {
     pub joined: [bool; 2],
     /// Stops kinematic bodies only from above (a one-way tile).
     pub one_way: bool,
+    /// Register it as a [`Shape::Ramp`] even where it is flat, so `joined`
+    /// counts.
+    pub ramp: bool,
+    /// Where it is one of many pieces of solid ground: how far the surface
+    /// is lowered one cell past each side, as `drop`. Rigid bodies then slide
+    /// over the joined sides; an open side is a wall.
+    pub past: Option<[f32; 2]>,
+    /// How far down from the box's top the ground past each side goes: lower
+    /// down a joined side is a wall.
+    pub under: [f32; 2],
 }
 
 impl RowPiece {
@@ -71,11 +81,23 @@ impl RowPiece {
             drop: [0.0; 2],
             joined: [false; 2],
             one_way: false,
+            ramp: false,
+            past: None,
+            under: [rect.h; 2],
         }
     }
 
     /// The piece's shape and centre after `global` (whose scale only is
     /// used for the size: tile colliders do not turn).
+    /// How far under a placed ramp's top the ground past each side ends;
+    /// `None`: it goes all the way down.
+    fn ends_under(&self, global: Affine2) -> Option<[f32; 2]> {
+        let ramp = self.drop != [0.0; 2] || self.ramp;
+        let ends = ramp && self.under.iter().any(|u| *u < f32::MAX);
+        let scale = global.matrix2.y_axis.length();
+        ends.then(|| self.under.map(|u| u * scale))
+    }
+
     pub(crate) fn placed(&self, global: Affine2) -> (Shape, Vec2) {
         let r = self.rect;
         let scale = Vec2::new(
@@ -84,7 +106,7 @@ impl RowPiece {
         );
         let center = global.transform_point2(Vec2::new(r.x + r.w / 2.0, r.y + r.h / 2.0));
         let half_size = (Vec2::new(r.w, r.h) * scale / 2.0).abs();
-        let shape = if self.drop == [0.0; 2] {
+        let shape = if self.drop == [0.0; 2] && !self.ramp {
             Shape::Aabb { half_size }
         } else {
             Shape::Ramp {
@@ -117,6 +139,9 @@ pub(crate) fn as_collider(node: &dyn crate::Node) -> Option<&dyn TileCollider> {
     }
     if let Some(layer) = any.downcast_ref::<crate::SurfaceLayer2D>() {
         return Some(layer);
+    }
+    if let Some(matter) = any.downcast_ref::<crate::Matter2D>() {
+        return Some(matter);
     }
     any.downcast_ref::<crate::ChunkedTileMap>()
         .map(|m| m as &dyn TileCollider)
@@ -209,6 +234,9 @@ impl TileBodies {
                 .map(|piece| {
                     let (shape, center) = piece.placed(global);
                     let h = physics.register(shape, center, CollisionMask::from_bits(layer));
+                    if let Some(under) = piece.ends_under(global) {
+                        physics.set_ramp_under(h, under);
+                    }
                     owners.insert(h, id);
                     if piece.one_way {
                         self.one_way.insert(h);

@@ -2,8 +2,10 @@
 
 use std::collections::HashSet;
 
-use ember_servers::mixer::{MAX_VOICES, RAMP_SECONDS, playable_pitch, unit};
-use ember_servers::{AudioClipId, AudioFeature, AudioServer, ServerError, SoundId};
+use ember_servers::mixer::{MAX_VOICES, RAMP_SECONDS, playable_pitch, sides, unit};
+use ember_servers::{
+    AudioClipId, AudioFeature, AudioServer, Graph, Levels, Mix, PlayOptions, ServerError, SoundId,
+};
 
 use crate::page::{Decoding, Page, Volume};
 use crate::ramp::Ramp;
@@ -22,7 +24,13 @@ const KEPT: f64 = 0.25;
 struct Voice {
     sound: SoundId,
     clip: AudioClipId,
+    /// What the page plays it at: its own volume times its group's.
     volume: Ramp,
+    /// Its own volume.
+    own: f32,
+    group: String,
+    /// For how far away it is.
+    far: f32,
     looped: bool,
     /// When it is over; never, for a loop nobody stopped.
     ends: Option<f64>,
@@ -60,6 +68,12 @@ pub struct WebAudio<P: Page> {
     next_sound: u64,
     /// A sound the browser refused was told of.
     refusal_told: bool,
+    /// The volume groups.
+    levels: Levels,
+    /// The effects and ducking the page was last given.
+    graph: Graph,
+    /// Where ducking has each bus, and is taking it.
+    ducks: Vec<Ramp>,
 }
 
 impl<P: Page> WebAudio<P> {
@@ -74,12 +88,92 @@ impl<P: Page> WebAudio<P> {
             next_clip: 0,
             next_sound: 0,
             refusal_told: false,
+            levels: Levels::default(),
+            graph: Graph::default(),
+            ducks: Vec::new(),
         }
     }
 
     /// Clips still decoding, as of the last `flush`.
     pub fn pending_clips(&self) -> usize {
         self.waiting.len()
+    }
+
+    /// Give every sound its group's volume again: one moved.
+    fn follow_levels(&mut self) {
+        let Some(page) = &mut self.page else { return };
+        for v in &mut self.voices {
+            let to = v.own * self.levels.gain(&v.group) * v.far;
+            move_to(page, v, to);
+        }
+    }
+
+    /// Give the page the mix's buses, when they are not the ones it has.
+    fn wire(&mut self) {
+        let graph = self.levels.mix().graph();
+        if graph == self.graph {
+            return;
+        }
+        self.graph = graph;
+        self.ducks = vec![Ramp::held(1.0); self.graph.buses.len()];
+        let Some(page) = &mut self.page else { return };
+        page.wire(&self.graph);
+        if !self.graph.buses.is_empty() {
+            for v in &self.voices {
+                page.route(v.sound, self.levels.mix().bus_of(&v.group));
+            }
+        }
+    }
+
+    /// Turn down what something sounds over, and bring back what nothing
+    /// does.
+    fn duck(&mut self) {
+        let Some(page) = &mut self.page else { return };
+        if self.graph.ducks.is_empty() {
+            return;
+        }
+        let now = page.now();
+        // Which rules something sounds under: a sound nobody can hear
+        // ducks nothing.
+        let mut active = vec![false; self.graph.ducks.len()];
+        for v in &self.voices {
+            if v.ending || v.over(now) || v.volume.to <= 0.0 {
+                continue;
+            }
+            let bus = self.levels.mix().bus_of(&v.group);
+            for (rule, active) in self.graph.ducks.iter().zip(&mut active) {
+                *active |= self.graph.inside(bus, rule.under);
+            }
+        }
+        for (bus, ramp) in self.ducks.iter_mut().enumerate() {
+            let rules = || {
+                let on_bus = self.graph.ducks.iter().zip(&active);
+                on_bus.filter(move |(rule, _)| rule.lower == bus)
+            };
+            let to: f32 = rules().filter(|(_, on)| **on).map(|(r, _)| r.to).product();
+            if to == ramp.to {
+                continue;
+            }
+            // As fast as the desktop goes: the whole way down takes
+            // `attack`, the whole way back `release`.
+            let down = to < ramp.to;
+            let whole = 1.0 - rules().map(|(r, _)| r.to).product::<f32>();
+            let seconds = rules()
+                .filter(|(_, on)| **on == down)
+                .map(|(r, _)| if down { r.attack } else { r.release })
+                .fold(f32::MAX, f32::min);
+            let start = now + AHEAD;
+            let from = ramp.at(start);
+            let part = ((to - from).abs() / whole.max(f32::EPSILON)).min(1.0);
+            let seconds = (seconds.min(60.0) * part).max(RAMP_SECONDS);
+            *ramp = Ramp {
+                from,
+                to,
+                start,
+                end: start + f64::from(seconds),
+            };
+            page.duck(bus, *ramp);
+        }
     }
 
     /// Let go of the sounds that are over.
@@ -118,7 +212,17 @@ impl<P: Page> WebAudio<P> {
         true
     }
 
-    fn start(&mut self, clip: AudioClipId, volume: f32, pitch: f32, looped: bool) -> SoundId {
+    fn start(&mut self, clip: AudioClipId, options: &PlayOptions) -> SoundId {
+        let looped = options.looped;
+        let pitch = if looped { 1.0 } else { options.pitch };
+        let own = unit(options.volume);
+        let group = self
+            .levels
+            .mix()
+            .group_of(options.group, options.path, looped)
+            .to_string();
+        let far = options.placement.map_or(1.0, |(gain, _)| unit(gain));
+        let volume = own * self.levels.gain(&group) * far;
         self.next_sound += 1;
         let sound = SoundId::new(self.next_sound);
         let seconds = match &self.page {
@@ -136,15 +240,28 @@ impl<P: Page> WebAudio<P> {
         };
         let (volume, pitch) = (unit(volume), playable_pitch(pitch));
         match page.start(sound, clip, volume, pitch, looped) {
-            Ok(()) => self.voices.push(Voice {
-                sound,
-                clip,
-                volume: Ramp::held(volume),
-                looped,
-                ends: (!looped).then(|| page.now() + seconds / f64::from(pitch)),
-                ending: false,
-                new: true,
-            }),
+            Ok(()) => {
+                if !self.graph.buses.is_empty() {
+                    page.route(sound, self.levels.mix().bus_of(&group));
+                }
+                if let Some((_, pan)) = options.placement {
+                    let (left, right) = sides(pan);
+                    page.place(sound, left, right, false);
+                }
+                self.voices.push(Voice {
+                    sound,
+                    clip,
+                    volume: Ramp::held(volume),
+                    own,
+                    group,
+                    far,
+                    looped,
+                    ends: (!looped).then(|| page.now() + seconds / f64::from(pitch)),
+                    ending: false,
+                    new: true,
+                });
+                self.duck();
+            }
             Err(why) => {
                 page.release(sound);
                 if !self.refusal_told {
@@ -180,6 +297,7 @@ impl<P: Page> WebAudio<P> {
             }
             true
         });
+        self.duck();
     }
 }
 
@@ -197,6 +315,20 @@ fn turn(page: &mut impl Page, volume: Volume, was: Ramp, to: f32) -> Ramp {
     ramp
 }
 
+/// Move a voice's volume to `to`. A game may say the same volume every
+/// frame: said once.
+fn move_to(page: &mut impl Page, v: &mut Voice, to: f32) {
+    if v.ending || v.volume.to == to {
+        return;
+    }
+    let of = Volume::Of(v.sound);
+    v.volume = if v.new || !page.running() {
+        put(page, of, to)
+    } else {
+        turn(page, of, v.volume, to)
+    };
+}
+
 /// Put `volume` at `to` at once: nobody hears it move.
 fn put(page: &mut impl Page, volume: Volume, to: f32) -> Ramp {
     page.set(volume, to);
@@ -205,11 +337,50 @@ fn put(page: &mut impl Page, volume: Volume, to: f32) -> Ramp {
 
 impl<P: Page> AudioServer for WebAudio<P> {
     fn play(&mut self, clip: AudioClipId, volume: f32, pitch: f32) -> SoundId {
-        self.start(clip, volume, pitch, false)
+        self.start(clip, &PlayOptions::new().volume(volume).pitch(pitch))
     }
 
     fn play_looped(&mut self, clip: AudioClipId, volume: f32) -> SoundId {
-        self.start(clip, volume, 1.0, true)
+        self.start(clip, &PlayOptions::new().volume(volume).looped(true))
+    }
+
+    fn play_with(&mut self, clip: AudioClipId, options: &PlayOptions) -> SoundId {
+        self.start(clip, options)
+    }
+
+    fn set_mix(&mut self, mix: &Mix) {
+        self.levels.set_mix(mix.clone());
+        self.wire();
+        self.follow_levels();
+        self.duck();
+    }
+
+    fn set_placement(&mut self, sound: SoundId, gain: f32, pan: f32) {
+        let Some(v) = self.voices.iter_mut().find(|v| v.sound == sound) else {
+            return;
+        };
+        v.far = unit(gain);
+        let to = v.own * self.levels.gain(&v.group) * v.far;
+        if let Some(page) = &mut self.page {
+            move_to(page, v, to);
+            let (left, right) = sides(pan);
+            page.place(sound, left, right, !v.new && page.running());
+        }
+        self.duck();
+    }
+
+    fn mix(&self) -> Option<&Mix> {
+        Some(self.levels.mix())
+    }
+
+    fn set_group_volume(&mut self, group: &str, volume: f32) {
+        self.levels.set_player(group, volume);
+        self.follow_levels();
+        self.duck();
+    }
+
+    fn group_volume(&self, group: &str) -> f32 {
+        self.levels.player(group)
     }
 
     /// Whether the browser is done with `clip`. One it could not decode
@@ -224,21 +395,15 @@ impl<P: Page> AudioServer for WebAudio<P> {
     }
 
     fn set_volume(&mut self, sound: SoundId, volume: f32) {
-        let Some(page) = &mut self.page else { return };
-        let to = unit(volume);
-        let voice = self.voices.iter_mut().find(|v| v.sound == sound);
-        // A game may say the same volume every frame: said once.
-        if let Some(v) = voice
-            && !v.ending
-            && v.volume.to != to
-        {
-            let of = Volume::Of(sound);
-            v.volume = if v.new || !page.running() {
-                put(page, of, to)
-            } else {
-                turn(page, of, v.volume, to)
-            };
+        let Some(v) = self.voices.iter_mut().find(|v| v.sound == sound) else {
+            return;
+        };
+        v.own = unit(volume);
+        let to = v.own * self.levels.gain(&v.group) * v.far;
+        if let Some(page) = &mut self.page {
+            move_to(page, v, to);
         }
+        self.duck();
     }
 
     fn is_playing(&self, sound: SoundId) -> bool {
@@ -283,6 +448,7 @@ impl<P: Page> AudioServer for WebAudio<P> {
     /// browser could not decode.
     fn flush(&mut self) {
         self.tidy();
+        self.duck();
         for v in &mut self.voices {
             v.new = false;
         }
@@ -358,6 +524,9 @@ mod tests {
         ramps: usize,
         refuses: bool,
         warned: Vec<String>,
+        graph: Graph,
+        routes: HashMap<SoundId, usize>,
+        ducks: HashMap<usize, Ramp>,
     }
 
     #[derive(Clone)]
@@ -463,6 +632,16 @@ mod tests {
         fn warn(&mut self, line: &str) {
             self.edit().warned.push(line.into());
         }
+        fn wire(&mut self, graph: &Graph) {
+            self.edit().graph = graph.clone();
+        }
+        fn route(&mut self, sound: SoundId, bus: usize) {
+            assert!(self.get().nodes.contains_key(&sound), "a sound");
+            self.edit().routes.insert(sound, bus);
+        }
+        fn duck(&mut self, bus: usize, ramp: Ramp) {
+            self.edit().ducks.insert(bus, ramp);
+        }
     }
 
     /// Longer than any change of volume takes.
@@ -479,6 +658,9 @@ mod tests {
             ramps: 0,
             refuses: false,
             warned: Vec::new(),
+            graph: Graph::default(),
+            routes: HashMap::new(),
+            ducks: HashMap::new(),
         })));
         (WebAudio::over(Some(page.clone())), page)
     }
@@ -548,6 +730,61 @@ mod tests {
         page.edit().running = true;
         assert_eq!(page.heard(music), 0.25);
         assert_eq!(page.get().nodes[&music].started, 0.0);
+    }
+
+    #[test]
+    fn a_group_is_heard_on_what_plays_and_on_what_comes() {
+        let (mut audio, page) = audio(true);
+        let clip = clip(&mut audio, &page, 9.0);
+        let cave = ember_servers::SoundGroup::new("cave").volume(0.5);
+        audio.set_mix(&Mix::new(vec![cave], vec![]).unwrap());
+        let music = audio.play_looped(clip, 1.0);
+        let drip = audio.play_with(clip, &PlayOptions::new().group("cave"));
+        assert_eq!((page.heard(music), page.heard(drip)), (1.0, 0.5));
+        frame(&mut audio, &page);
+        audio.set_group_volume("music", 0.5);
+        audio.set_group_volume("cave", 0.5);
+        frame(&mut audio, &page);
+        assert_eq!((page.heard(music), page.heard(drip)), (0.5, 0.25));
+        audio.set_volume(music, 0.5);
+        frame(&mut audio, &page);
+        assert_eq!(page.heard(music), 0.25);
+    }
+
+    #[test]
+    fn effects_route_a_sound_and_ducking_follows_what_sounds() {
+        use ember_servers::{Ducking, SoundEffect, SoundGroup};
+        let (mut audio, page) = audio(true);
+        let clip = clip(&mut audio, &page, 1.0);
+        let music = audio.play_looped(clip, 1.0);
+        let cave = SoundGroup::new("cave").effect(SoundEffect::LowPass { hertz: 900.0 });
+        let mix = Mix::new(vec![cave], vec![])
+            .unwrap()
+            .ducked(vec![Ducking::new("music", "voice", 0.25).times(0.2, 0.4)])
+            .unwrap();
+        // What plays already is sent its way.
+        audio.set_mix(&mix);
+        let (bus_music, bus_cave) = (mix.bus_of("music"), mix.bus_of("cave"));
+        assert_eq!(page.get().graph, mix.graph());
+        assert_eq!(page.get().routes[&music], bus_music);
+        let drip = audio.play_with(clip, &PlayOptions::new().group("cave"));
+        assert_eq!(page.get().routes[&drip], bus_cave);
+        assert!(page.get().ducks.is_empty());
+        frame(&mut audio, &page);
+        let talk = audio.play_with(clip, &PlayOptions::new().group("voice"));
+        let duck = page.get().ducks[&bus_music];
+        assert_eq!((duck.from, duck.to), (1.0, 0.25));
+        assert!((duck.end - duck.start - 0.2).abs() < 1e-6);
+        // It ends by itself, and the music comes back.
+        page.wait(1.1);
+        audio.flush();
+        let duck = page.get().ducks[&bus_music];
+        assert_eq!((duck.from, duck.to), (0.25, 1.0));
+        assert!((duck.end - duck.start - 0.4).abs() < 1e-6);
+        audio.stop(talk);
+        // No effect and no ducking: the page is told there are no buses.
+        audio.set_mix(&Mix::default());
+        assert_eq!(page.get().graph, Graph::default());
     }
 
     #[test]

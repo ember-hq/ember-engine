@@ -68,9 +68,11 @@ def states(args):
         ("help-search", "Help: a search"),
     ]:
         yield (f"dialog-{d}", title, {"EMBER_EDITOR_DIALOG": d}, ["dialog"])
-    for tab in ["output", "console", "shell", "profiler"]:
+    for tab in ["output", "console", "shell", "profiler", "timeline", "sound"]:
         yield (f"bottom-{tab}", f"Bottom dock: {tab.title()}",
                {"EMBER_EDITOR_BOTTOM": tab}, ["bottom-dock"])
+    yield ("bottom-states", "Bottom dock: a state machine",
+           {"EMBER_EDITOR_BOTTOM": "states"}, ["bottom-dock"])
     yield ("bottom-console-lines", "Bottom dock: Console with lines",
            {"EMBER_EDITOR_BOTTOM": "console", "EMBER_EDITOR_CONSOLE": CONSOLE_LINES},
            ["bottom-dock"])

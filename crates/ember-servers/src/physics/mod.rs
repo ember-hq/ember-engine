@@ -13,10 +13,11 @@ mod linear;
 pub mod rigid;
 pub mod shape;
 
+pub use ember_physics::grains;
 pub use linear::LinearPhysics;
 pub use rigid::{
-    EmberRigid, MAX_POLYGON_CORNERS, PieceShape, RigidBodyDef, RigidEvent, RigidJointDef,
-    RigidJointKind, RigidKind, RigidPiece, RigidServer, RigidState,
+    EmberRigid, GroundEdge, MAX_POLYGON_CORNERS, PieceShape, RigidBodyDef, RigidEvent,
+    RigidJointDef, RigidJointKind, RigidKind, RigidPiece, RigidServer, RigidState,
 };
 pub use shape::{
     Collider, Contact, Shape, collide_contact, collides, contact, overlaps, segment_hit,
@@ -62,6 +63,10 @@ pub trait PhysicsServer {
     fn unregister(&mut self, handle: u64);
     /// Moves or reshapes a registered shape. Unknown handles are ignored.
     fn update(&mut self, handle: u64, shape: Shape, center: Vec2);
+    /// How far down from its top the ground past each side of the
+    /// registered [`Shape::Ramp`] goes. A body whose middle is lower is
+    /// under it, in a cave: there a joined side is a wall.
+    fn set_ramp_under(&mut self, _handle: u64, _under: [f32; 2]) {}
     /// The handles whose shapes overlap `shape` at `center` ([`overlaps`]).
     fn query_overlaps(&self, shape: &Shape, center: Vec2, mask: CollisionMask) -> Vec<u64>;
     /// Like [`query_overlaps`](Self::query_overlaps), with each hit's
@@ -75,6 +80,17 @@ pub trait PhysicsServer {
         mask: CollisionMask,
     ) -> Vec<(u64, Contact)>;
     fn raycast(&self, from: Vec2, to: Vec2, mask: CollisionMask) -> Option<RayHit>;
+    /// Like [`raycast`](Self::raycast), through the shapes whose handles
+    /// `skip` names. A server that cannot skip meets them all.
+    fn raycast_except(
+        &self,
+        from: Vec2,
+        to: Vec2,
+        mask: CollisionMask,
+        _skip: &dyn Fn(u64) -> bool,
+    ) -> Option<RayHit> {
+        self.raycast(from, to, mask)
+    }
     fn rebuild(&mut self);
 
     /// The rigid-body world (v0.5 P1, ADR-118), made on first use. `None`

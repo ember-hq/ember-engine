@@ -95,12 +95,17 @@ pub struct NodeTree {
     /// stops moving the world.
     view: Option<WorldView>,
     view_set: bool,
+    /// The sounds that have a place (ADR-157).
+    pub(crate) places: crate::sound_places::Places,
     /// Sounds of removed nodes, stopped by the next `flush`.
     orphan_sounds: Vec<SoundId>,
     /// Textures a node made for itself (`own_texture`, v0.5 C1), and those
     /// of removed nodes, destroyed by the next `flush`.
     owned_textures: std::collections::HashMap<NodeId, Vec<ember_servers::TextureId>>,
     orphan_textures: Vec<ember_servers::TextureId>,
+    /// The same for shaders (`own_shader`).
+    owned_shaders: std::collections::HashMap<NodeId, Vec<ember_servers::ShaderId>>,
+    orphan_shaders: Vec<ember_servers::ShaderId>,
     /// Body shapes registered with the `PhysicsServer`, and what each
     /// `Area2D` held after the last step (ADR-070).
     physics: crate::physics_world::PhysicsWorld,
@@ -154,6 +159,10 @@ pub struct NodeTree {
     /// this frame, what zones said during it, and the shared list.
     winds: Vec<(NodeId, crate::library::Wind)>,
     winds_next: Vec<(NodeId, Option<crate::library::Wind>)>,
+    /// The `Spring2D`s and `Reach2D`s to solve once the pass is done.
+    springs: Vec<NodeId>,
+    reaches: Vec<NodeId>,
+    meshes: Vec<NodeId>,
     wind_list: Arc<[crate::library::Wind]>,
     /// The pass's step before the time scale (v0.5 E1): what
     /// `NodeContext::real_delta` reads, so a hit-stop does not freeze
@@ -305,6 +314,9 @@ impl NodeTree {
             if let Some(textures) = self.owned_textures.remove(&nid) {
                 self.orphan_textures.extend(textures);
             }
+            if let Some(shaders) = self.owned_shaders.remove(&nid) {
+                self.orphan_shaders.extend(shaders);
+            }
             self.process_modes.remove(&nid);
             if let Some(instance) = self.scripts.remove(&nid).and_then(|s| s.instance()) {
                 self.freed_scripts.push(instance);
@@ -336,6 +348,9 @@ impl NodeTree {
         self.root = None;
         self.winds.clear();
         self.winds_next.clear();
+        self.springs.clear();
+        self.reaches.clear();
+        self.meshes.clear();
         self.wind_list = Arc::from([]);
         self.shape += 1;
     }
@@ -1238,6 +1253,17 @@ impl NodeTree {
         true
     }
 
+    /// Tie `shader` to `id`: one the node made for itself. When the node
+    /// leaves the tree, the next `flush` destroys it. `false` for an unknown
+    /// node.
+    pub fn own_shader(&mut self, id: NodeId, shader: ember_servers::ShaderId) -> bool {
+        if !self.nodes.contains_key(id) {
+            return false;
+        }
+        self.owned_shaders.entry(id).or_default().push(shader);
+        true
+    }
+
     /// Untie a texture [`own_texture`](Self::own_texture) tied: the node
     /// destroyed it itself.
     pub fn release_texture(&mut self, id: NodeId, texture: ember_servers::TextureId) {
@@ -1284,6 +1310,8 @@ impl NodeTree {
         }
         self.flush(servers);
         self.catch_up(servers);
+        self.solve_bones(servers);
+        self.update_sounds(servers.audio, servers.rendering);
         self.profiler
             .pass_done(mark, crate::profiler::Part::Process);
         if !self.view_set {
@@ -1291,6 +1319,36 @@ impl NodeTree {
         }
         self.settle_winds();
         self.frame += 1;
+    }
+
+    pub(crate) fn queue_spring(&mut self, id: NodeId) {
+        self.springs.push(id);
+    }
+
+    pub(crate) fn queue_reach(&mut self, id: NodeId) {
+        self.reaches.push(id);
+    }
+
+    pub(crate) fn queue_mesh(&mut self, id: NodeId) {
+        self.meshes.push(id);
+    }
+
+    /// Springs, then reaches, then the meshes over the bones (ADR-156):
+    /// after everything that poses.
+    fn solve_bones(&mut self, servers: &mut Servers) {
+        if self.springs.is_empty() && self.reaches.is_empty() && self.meshes.is_empty() {
+            return;
+        }
+        for id in std::mem::take(&mut self.springs) {
+            crate::library::Spring2D::apply(self, id);
+        }
+        for id in std::mem::take(&mut self.reaches) {
+            crate::library::Reach2D::apply(self, id);
+        }
+        self.catch_up(servers);
+        for id in std::mem::take(&mut self.meshes) {
+            crate::library::Mesh2D::pose(self, id, servers.assets);
+        }
     }
 
     /// A `WindZone2D` says what it blows this frame (`None`: nothing).
@@ -1377,6 +1435,7 @@ impl NodeTree {
             return;
         }
         self.flush(servers);
+        self.touch_matter(servers, fixed_dt);
         self.sync_physics(servers);
         let hook = Some(crate::script::Callback::PhysicsProcess(fixed_dt));
         self.run_pass(servers, fixed_dt, hook, |node, ctx| {
@@ -1479,9 +1538,30 @@ impl NodeTree {
     /// Bring the server's body shapes in step with the tree (ADR-070).
     fn sync_physics(&mut self, servers: &mut Servers) {
         let order = self.pass_lists().bodies.clone();
+        crate::matter_bodies::follow(self, &order);
         let mut world = std::mem::take(&mut self.physics);
         world.sync(self, &order, &mut *servers.physics);
         self.physics = world;
+    }
+
+    /// Bodies and matter push each other (ADR-153).
+    fn touch_matter(&mut self, servers: &mut Servers, dt: f32) {
+        if dt <= 0.0 {
+            // A hit-stop: nothing pushes in no time.
+            return;
+        }
+        let order = self.pass_lists().bodies.clone();
+        let ice = crate::matter_touch::touch(self, &order, dt);
+        if ice.is_empty() {
+            return;
+        }
+        let mut ctx = NodeContext::new(self, servers, NodeId::default(), 0.0);
+        for ice in ice {
+            match ice {
+                crate::matter_touch::Ice::Creaked(s) => ctx.emit(s),
+                crate::matter_touch::Ice::Broke(s) => ctx.emit(s),
+            }
+        }
     }
 
     /// Areas' overlaps, stored on each `Area2D` and emitted as signals.
@@ -1534,7 +1614,9 @@ impl NodeTree {
                 any.is::<crate::TileMap>()
                     || any.is::<crate::ChunkedTileMap>()
                     || any.is::<crate::SurfaceLayer2D>()
+                    || any.is::<crate::Matter2D>()
                     || any.is::<crate::CarvableSprite>()
+                    || any.is::<crate::Grains2D>()
                     || any.is::<crate::library::physics::CollisionShape2D>()
                     || any.is::<crate::library::physics::Area2D>()
                     || any.is::<crate::library::physics::StaticBody2D>()
@@ -1602,7 +1684,7 @@ impl NodeTree {
                 Affine2::IDENTITY,
                 0.0,
                 (0, false, false),
-                None,
+                Blocks::default(),
                 &walk,
                 &mut items,
             );
@@ -1618,6 +1700,11 @@ impl NodeTree {
                 .cmp(&b.layer)
                 .then(a.band_z().total_cmp(&b.band_z()))
                 .then(a.band_seq().cmp(&b.band_seq()))
+                .then(a.look_key().0.total_cmp(&b.look_key().0))
+                .then(a.look_key().1.cmp(&b.look_key().1))
+                .then(a.look_side().cmp(&b.look_side()))
+                .then(a.group_key().0.total_cmp(&b.group_key().0))
+                .then(a.group_key().1.cmp(&b.group_key().1))
                 .then(a.z.total_cmp(&b.z))
                 .then(a.seq.cmp(&b.seq))
         };
@@ -1634,6 +1721,11 @@ impl NodeTree {
         // open (A6).
         let mut band: Option<NodeId> = None;
         let mut fogged: Option<Band> = None;
+        // The dissolve's look being drawn, whether it is on a layer, and
+        // the look not to draw where there are no layers (ADR-158).
+        let mut look: Option<(NodeId, usize)> = None;
+        let mut laid: Option<Look> = None;
+        let mut left_out: Option<(NodeId, usize)> = None;
         let pass = ctx.pass();
         let drawn = |item: &DrawItem| {
             self.get(item.id).is_some_and(|node| {
@@ -1683,6 +1775,14 @@ impl NodeTree {
                     }
                 };
             let item_band = item.band.map(|b| b.id);
+            let item_look = item.look.map(|l| (l.id, l.side));
+            // A look's layer closes before the fog's around it does.
+            if item_look != look || item_band != band {
+                if let Some(open) = laid.take() {
+                    self.end_look(ctx, open);
+                }
+                look = None;
+            }
             if item_band != band {
                 if let Some(open) = fogged.take() {
                     end_fog(ctx, &open);
@@ -1697,6 +1797,25 @@ impl NodeTree {
                     fogged = Some(b);
                 }
                 band = item_band;
+            }
+            if item_look != look {
+                left_out = None;
+                if let Some(open) = item.look {
+                    let mut buf = [[0.0; 4]; ember_servers::shader::MAX_PARAMS];
+                    let can = self.look_values(open, ctx.time(), &mut buf).is_some();
+                    if can && ctx.render().begin_layer(shown) {
+                        laid = Some(open);
+                    } else if let Some(d) = self.get_as::<crate::Dissolve2D>(open.id) {
+                        left_out = (open.side != d.nearer()).then_some((open.id, open.side));
+                    }
+                }
+                look = item_look;
+            }
+            if item_look.is_some() && item_look == left_out {
+                continue;
+            }
+            if laid.is_some() && ctx.render().blend() != ember_servers::BlendMode::Alpha {
+                ctx.render().set_blend(ember_servers::BlendMode::Alpha);
             }
             keep_out_lights(ctx, &mut pushed, in_screen);
             if item.screen != in_screen {
@@ -1753,6 +1872,9 @@ impl NodeTree {
                 self.profiler.add_ui_draw(end - start);
             }
         }
+        if let Some(open) = laid.take() {
+            self.end_look(ctx, open);
+        }
         if let Some(open) = fogged.take() {
             end_fog(ctx, &open);
         }
@@ -1778,6 +1900,42 @@ impl NodeTree {
         }
     }
 
+    /// The shader's values for one look of the dissolve `look`, in
+    /// `buf`, and how many; `None` when it cannot draw (no material, a
+    /// shader that is no dissolve).
+    fn look_values<'a>(
+        &self,
+        look: Look,
+        time: f64,
+        buf: &'a mut [[f32; 4]; ember_servers::shader::MAX_PARAMS],
+    ) -> Option<ember_servers::Material<'a>> {
+        let node = self.get_as::<crate::Dissolve2D>(look.id)?;
+        let m = crate::Node::material(node)?;
+        let code = m.code()?;
+        let at = |name| code.params.iter().position(|p| p.name == name);
+        let (progress, inverse) = (at("progress")?, at("inverse")?);
+        let resolved = m.resolve(time, buf)?;
+        let (shader, time, n) = (resolved.shader, resolved.time, resolved.values.len());
+        buf[progress] = [node.progress, 0.0, 0.0, 0.0];
+        buf[inverse] = [look.side as f32, 0.0, 0.0, 0.0];
+        Some(ember_servers::Material {
+            shader,
+            values: &buf[..n],
+            time,
+        })
+    }
+
+    /// Lay a look's layer through its dissolve's shader.
+    fn end_look(&self, ctx: &mut DrawContext, look: Look) {
+        let mut buf = [[0.0; 4]; ember_servers::shader::MAX_PARAMS];
+        if ctx.render().blend() != ember_servers::BlendMode::Alpha {
+            ctx.render().set_blend(ember_servers::BlendMode::Alpha);
+        }
+        if let Some(material) = self.look_values(look, ctx.time(), &mut buf) {
+            ctx.render().end_layer(&material);
+        }
+    }
+
     /// The lights on the same canvas as `dark`, a darkness drawn there,
     /// and what casts each one's shadows there (ADR-101): nothing for a
     /// light without `shadows`, when they are all off, or on a renderer
@@ -1791,11 +1949,12 @@ impl NodeTree {
         let here = |i: &&DrawItem| {
             matches!(i.kind, DrawKind::Node) && (i.layer, i.screen) == (dark.layer, dark.screen)
         };
-        let lights: Vec<_> = items
-            .iter()
-            .filter(here)
-            .filter_map(|i| self.get(i.id)?.light(i.space))
-            .collect();
+        let mut lights = Vec::new();
+        for i in items.iter().filter(here) {
+            if let Some(node) = self.get(i.id) {
+                node.lights(i.space, &mut lights);
+            }
+        }
         let shaded = !self.shadows_off
             && lights.iter().any(|l| l.shadows)
             && ctx.render().supports(ember_servers::RenderFeature::Shadows);
@@ -1895,6 +2054,9 @@ impl NodeTree {
         }
         for texture in std::mem::take(&mut self.orphan_textures) {
             servers.rendering.destroy_texture(texture);
+        }
+        for shader in std::mem::take(&mut self.orphan_shaders) {
+            servers.rendering.destroy_shader(shader);
         }
         let freed = std::mem::take(&mut self.freed_scripts);
         if let Some(host) = servers.scripts {
@@ -2369,7 +2531,7 @@ impl NodeTree {
         space: Affine2,
         base_z: f32,
         canvas: (i32, bool, bool),
-        band: Option<Band>,
+        blocks: Blocks,
         walk: &Walk,
         out: &mut Vec<DrawItem>,
     ) {
@@ -2386,6 +2548,16 @@ impl NodeTree {
             None => (space, base_z, canvas),
         };
         let z = base_z + node.z();
+        let Blocks { band, group, look } = blocks;
+        // A canvas layer under a dissolve is not part of its looks.
+        let look = look.filter(|_| node.canvas_layer().is_none());
+        // A group starts here, unless this is inside one already. A
+        // canvas layer under a group is its own again.
+        let group = match node.canvas_layer() {
+            Some(_) => None,
+            None => group,
+        };
+        let group = group.or_else(|| node.draws_as_group().then_some((z, out.len())));
         let item = |space, kind, band| DrawItem {
             z,
             layer,
@@ -2396,6 +2568,8 @@ impl NodeTree {
             band,
             unlit,
             seq: 0,
+            group,
+            look,
         };
         if node.draws_with_children() {
             out.push(item(space, DrawKind::Subtree, band));
@@ -2435,14 +2609,45 @@ impl NodeTree {
             _ => ((0, 0), (0, 0)),
         };
         let repeat = parallax.map_or(Vec2::ZERO, |p| p.repeat);
+        // A dissolve's first two children are its looks (ADR-158): one
+        // of them alone at either end, both in between.
+        let dissolve = node.as_any().downcast_ref::<crate::Dissolve2D>().map(|d| {
+            let only = match d.progress {
+                p if p <= 0.0 => Some(0),
+                p if p >= 1.0 => Some(1),
+                // Inside another's look: no blend, the nearer one.
+                _ => look.is_some().then(|| d.nearer()),
+            };
+            // In a group, its looks stay with the group.
+            let (z, seq) = group.unwrap_or((z, out.len()));
+            (only, z, seq)
+        });
         for ky in y0..=y1 {
             for kx in x0..=x1 {
                 let copy = match (kx, ky) {
                     (0, 0) => own,
                     _ => own * Affine2::from_translation(Vec2::new(kx as f32, ky as f32) * repeat),
                 };
-                for child in self.children(id) {
-                    self.collect_draws(*child, copy, z, (layer, screen, unlit), band, walk, out);
+                for (index, child) in self.children(id).iter().enumerate() {
+                    let look = match dissolve {
+                        Some((Some(only), ..)) if index < 2 && index != only => continue,
+                        Some((None, z, seq)) if index < 2 => Some(Look {
+                            id,
+                            side: index,
+                            z,
+                            seq,
+                        }),
+                        _ => look,
+                    };
+                    self.collect_draws(
+                        *child,
+                        copy,
+                        z,
+                        (layer, screen, unlit),
+                        Blocks { band, group, look },
+                        walk,
+                        out,
+                    );
                 }
             }
         }
@@ -2537,18 +2742,60 @@ struct DrawItem {
     unlit: bool,
     /// Its place in tree order, before sorting.
     seq: usize,
+    /// The group it is drawn in, if any: the `z` and the place in tree
+    /// order of the outermost node that draws as a group.
+    group: Option<(f32, usize)>,
+    /// The dissolve's look it is drawn in, if any (ADR-158).
+    look: Option<Look>,
+}
+
+/// What the nodes above a node make it part of, as the draws are
+/// collected.
+#[derive(Debug, Clone, Copy, Default)]
+struct Blocks {
+    band: Option<Band>,
+    group: Option<(f32, usize)>,
+    look: Option<Look>,
+}
+
+/// One of a `Dissolve2D`'s two looks: its subtree is drawn as one block.
+#[derive(Debug, Clone, Copy)]
+struct Look {
+    id: NodeId,
+    /// 0 the look that leaves, 1 the one that comes.
+    side: usize,
+    /// Where the dissolve sorts.
+    z: f32,
+    seq: usize,
 }
 
 impl DrawItem {
-    /// The `z` it sorts by first: its parallax layer's, or its own.
+    /// The `z` it sorts by first: its parallax layer's, its group's, or
+    /// its own.
     fn band_z(&self) -> f32 {
-        self.band.map_or(self.z, |b| b.z)
+        self.band.map_or(self.look_key().0, |b| b.z)
     }
 
-    /// What keeps a parallax layer's draws together: the layer's place
-    /// in tree order, or the item's own.
+    /// What keeps a parallax layer's or a group's draws together: its
+    /// place in tree order, or the item's own.
     fn band_seq(&self) -> usize {
-        self.band.map_or(self.seq, |b| b.seq)
+        self.band.map_or(self.look_key().1, |b| b.seq)
+    }
+
+    /// What keeps a dissolve's draws together: its `z` and place, else
+    /// the item's group's.
+    fn look_key(&self) -> (f32, usize) {
+        self.look.map_or(self.group_key(), |l| (l.z, l.seq))
+    }
+
+    /// The leaving look before the coming one.
+    fn look_side(&self) -> usize {
+        self.look.map_or(0, |l| l.side)
+    }
+
+    /// The `z` and place its group sorts by, or its own.
+    fn group_key(&self) -> (f32, usize) {
+        self.group.unwrap_or((self.z, self.seq))
     }
 }
 

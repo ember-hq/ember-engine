@@ -16,7 +16,8 @@ the table it reads is `xtask/src/check_layers.rs`.
 | Layer | Crate | Owns |
 |---|---|---|
 | L1 | `ember-core` | Maths, colour, time, `Object`, `Variant`, `MainLoop` and the requests a game makes of its window (`PlatformRequest`); `perf`, the profiler's clock; `log`, the lines a game prints or warns (stdout and stderr natively, the page's console on the web) [104]; `store`, where a web game's saves go: the host gives it |
-| L1 | `ember-physics` | The rigid-body library, a fork of box2d-rust. It depends on nothing of ours; only `ember-servers` uses it [118] |
+| L1 | `ember-physics` | The rigid-body library, a fork of box2d-rust, and the solver for loose grains, `grains`. It depends on nothing of ours; only `ember-servers` uses it [118, 154] |
+| L1 | `ember-matter` | A world of live pixels: snow, water, heat and fire. It depends on nothing; `ember-scene`'s `Matter2D` steps and draws it, `ember-script` names it [153] |
 | L1 | `ember-aseprite` | Reads `.ase` and `.aseprite` files, without the Aseprite program |
 | L1 | `ember-macros` | `#[derive(Node)]`, `#[export]` (its `///` comment is the property's description, `property_doc` [108]), `#[signal]` |
 | L2 | `ember-servers` | The `RenderingServer` and `AudioServer` traits, with a plain default for every look (`looks.rs`) [090]; the `.eshader` language, its built-ins, and its translation for the GPU (`shader.rs`, `shader/`) [097, 138]; text and its glyphs (`text.rs`) [137]; the triangles of every shape and light (`mesh/`); `FrameDriver`, which steps a game for its host (`host.rs`) [136]; shadow outlines (`Outlines`) [101]; rounded and soft rects (`rounded.rs`); physics shapes, queries and rigid bodies; `MockRenderer` and `MockAudio` for tests |
@@ -124,6 +125,20 @@ Around it:
 | Docks | `app/docks.rs`, `app/layout.rs`, `prefs.rs`, `ember-ui/src/widgets/splitter.rs` | Left, right and bottom docks: `DockLayout` (sizes, shown, tabs) drives `EditorLayout`, whose rects never overlap and keep `MIN_PREVIEW_W`; `Splitter`s resize, rails and the bottom strip stand in for hidden docks. Saved per user under `"layout"` in the editor's `settings.json` (`config_dir`, ADR-058), written atomically and read leniently, other keys kept. A splitter's resize arrows come from `Control::cursor`; the editor's `UiRoot` does not send them itself (`set_drives_cursor(false)`): `EditorApp::show_cursor` lets them win over the scene view's gizmo shape and asks `NodeContext::set_cursor` once per change |
 | Export | `export.rs` | File > Export copies the release players found beside the editor (`make export-players` builds them) with the game's files, for the desktop or the web. The web build and `ember-player --index` use the same list (`shipped_files`): no `tools/`, earlier exports or what `leave_out` names. How to ship: [`docs/guides/export-desktop.md`](guides/export-desktop.md), [`docs/guides/export-web.md`](guides/export-web.md) |
 | Plugins | `ember-assets/src/plugins.rs`, `plugins.rs`, `app/plugins_view.rs` | A plugin is a folder of Luau, scenes and assets under the game's `plugins/<id>/` with a `plugin.ron`; `plugins.ron` says which are on and what the game set on them. `ProjectPlugins::open` is what a run knows (the player and every run in the editor), `require` and the `plugins` table read it, `shipped_files` leaves out what is off, what does not ship and every `editor/` and `tests/` folder. File > Plugins… and `ember-editor plugins` list, add from library folders, update, remove and set them [144]. How to: [`docs/guides/plugins.md`](guides/plugins.md) |
+
+## Tests
+
+Every file right in a crate's `tests/` folder is a program of its own, to
+link and to start. The large crates (scene, editor, player, UI, matter,
+script) keep their integration tests in `tests/it/`, one module a file,
+named in `tests/it/main.rs`. Run one with
+`cargo test -p ember-scene --test it tween::`.
+
+A file stays right in `tests/` only if it cannot share a program: it sets
+something for the whole process (an environment variable, the log, the
+theme), it measures time, or a command names it. The list, with the reason
+for each, is in `xtask/src/check_tests.rs`, and `make gates` fails on any
+other.
 
 ## Native and web
 

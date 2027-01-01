@@ -116,8 +116,10 @@ Sounds.
 
 | Call | |
 |---|---|
-| `audio.play(clip, volume?, pitch?) → sound` | Plays a sound file once and gives back that sound: `sound:stop()`, `sound:set_volume(v)` (0 to 1), `sound:is_playing()`. `pitch` is how fast and high (1 is normal). Clips load on first use and stay loaded. |
+| `audio.play(clip, volume?, pitch?, {group, at, near, reach}?) → sound` | Plays a sound file once and gives back that sound: `sound:stop()`, `sound:set_volume(v)` (0 to 1), `sound:is_playing()`. `pitch` is how fast and high (1 is normal). Clips load on first use and stay loaded. `group` is a volume group of `sound.emix`; without it the mix file says, else `effects`. `at` (a vec2 of the world) gives it a place: quieter farther from the listener and to the side it is on, full within `near` pixels and silent from `reach` on (else as its group says). `sound:set_position(v)` moves it. |
 | `audio.is_ready(clip) → bool` | Loads the clip and says whether it can play now. The web decodes in the background, and a `play` before that is skipped. |
+| `audio.set_group_volume(group, volume)` | The player's volume of a volume group (`music`, `effects`, `voice` or one of `sound.emix`), 0 to 1, over the level the mix gives it. What is playing follows. A game keeps it in its saves. |
+| `audio.group_volume(group) → number` | The player's volume of a group (1 until set). |
 | `audio.set_master_volume(volume)` | The volume of every sound and music, 0 to 1. |
 | `audio.master_volume() → number` | The volume of every sound and music (1 by default). |
 
@@ -316,6 +318,19 @@ On a node of that class only. A script's own field or function of the same name 
 | Tween | `tween:play()` | Plays it from the start. A `from` left empty starts where the property is now. Its `property` may name a material's parameter: `tween.property = "material_params/progress"`. |
 | Tween | `tween:stop()` | Stops it where it is; no `tween_finished`. |
 | Tween | `tween:is_playing() → bool` | Whether it is moving (or about to). |
+| AnimationPlayer | `player:play(name?, {blend?, from?, speed?, layer?, weight?}?)` | Plays an animation of its file from the start; the one already playing goes on, a paused one goes on where it is. `blend` crossfades over that many seconds. `from` is in seconds, `speed` is kept as its `speed`. `layer` (0 is the base) covers the layers below by `weight` (0 to 1), in the properties it keys. An error for a name the file does not have. |
+| AnimationPlayer | `player:stop({layer?, blend?}?)` | Stops everything and its sounds; values stay as they are. With `layer`, only that one; a layer above the base gives back what it covered, over `blend` seconds. |
+| AnimationPlayer | `player:pause(layer?)` | Holds where it is; `play` goes on. |
+| AnimationPlayer | `player:seek(seconds, layer?)` | Goes to a time in the current animation and shows it, calling no method and starting no sound. |
+| AnimationPlayer | `player:is_playing(layer?) → bool` | Whether the clock of that layer, or of any, is running. |
+| AnimationPlayer | `player:current(layer?) → string` | The animation playing or paused; `""` when stopped. |
+| AnimationPlayer | `player:time(layer?) → number` | Seconds into the current animation. |
+| AnimationPlayer | `player:start_machine(name, {layer?, blend?, weight?}?)` | Runs a state machine of its file: its first state, then whatever its transitions say. The one already running goes on; `play` on the same layer ends it. An error for a name the file does not have. |
+| AnimationPlayer | `player:state(layer?) → string` | The state that layer's machine is in; `""` without one. |
+| AnimationPlayer | `player:set_param(name, value)` | Sets what machine transitions ask about; `nil` unsets it. |
+| AnimationPlayer | `player:param(name) → any` | What `set_param` set, or `nil`. |
+| AnimationPlayer | `player:trigger(name)` | Pulls a trigger: it stays pulled until a transition takes it. |
+| Bone2D | `bone:reset_pose()` | Goes back to the rest pose, or without one to the pose it had when the game started. |
 | AnimatedSprite | `sprite:play(clip?)` | Plays a clip: another one from its start, the one playing goes on undisturbed. An error for a clip it does not have. |
 | AnimatedSprite | `sprite:restart()` | Plays the clip again from its first frame. |
 | AnimatedSprite | `sprite:stop()` | Stops on the clip's first frame. |
@@ -378,6 +393,18 @@ On a node of that class only. A script's own field or function of the same name 
 | SurfaceLayer2D | `layer:ground_y(x) → number?` | The world y of the ground under the snow at world x. |
 | SurfaceLayer2D | `layer:column_at(x) → number?` | The column under world x: a whole number that never moves (columns are `column_width` pixels from the map's first cell). |
 | SurfaceLayer2D | `layer:column_x(column) → number?` | The world x of a column's middle: to set depths in a `surface_needed` handler. |
+| Matter2D | `matter:put(name, at, size) → number` | Fills the box from world position `at`, `size` pixels wide and high, with the matter called `name`; what was there is gone. Returns how many pixels it wrote. Soil and stone are as cold as their depth makes them (`ground_temperature`, `frost_depth`). The names: air, smoke, steam, flame, soil, loose soil, turf, clay, gravel, mud, stone, dry wood, fresh wood, char, ember, ash, fresh snow, snow, packed snow, ice, water. |
+| Matter2D | `matter:pour(name, at, radius) → number` | Puts matter in the open pixels of a disc: a bucket of water, a shovel emptied. What is solid stays. Soil comes out loose and thawed: it heaps. Returns how many pixels it wrote. |
+| Matter2D | `matter:dig_circle(at, radius, hard?) → table` | Takes what is loose out of a disc: snow, slush, water, ash, thawed soil. With `hard` it takes ice, stone, wood and frozen soil too. Returns how many pixels of each came out, by name: `{ snow = 12, ash = 3 }`. |
+| Matter2D | `matter:press_snow(x, width, from?) → number` | Presses the top of the snow down, `width` pixels wide around world x: a boot, a sled's runner. Pressed snow is packed: it carries weight and melts slower. `from` is a world y: snow higher than that is left alone. Returns how many pixels packed. |
+| Matter2D | `matter:layer_soil(x?, width?) → number` | Gives the soil its layers by depth: a dark mat of roots, earth, lighter clay, then gravel, with stones from the clay down. All of it, or `width` pixels from world x on. Call it once, after the soil is put. Returns how many pixels of soil it found. |
+| Matter2D | `matter:matter_at(at) → table?` | What is at a world position: `name` (as in `put`, and also slush, frozen soil, frozen wood and tinder, laid wood that takes a spark), `water` (0 to 1), `degrees` (Celsius), `melted` (0 to 1) and, for soil, its `layer`: earth, turf, clay or gravel. `nil` outside the box. |
+| Matter2D | `matter:top_y(x, from?) → number?` | The world y of the first thing at world x that rests on something: the ground, snow, a log. Falling flakes do not count. A body does not count either, but snow that lies on one does: `from`, a world y, looks from there down, for what is under a tree. |
+| Matter2D | `matter:count_matter(name, at?, size?) → number` | How many pixels of a material there are. Dry and fresh wood are one material, as are fresh and settled snow. It looks at every pixel, so not every frame. With `at` and `size`, only in that box, and by the names of `matter_at`: `"ember"`, `"tinder"`. |
+| Matter2D | `matter:lay(sprite, water?, fuel?) → number` | Lays the wood of a `CarvableSprite` down as live pixels, where and as it is turned now: a log on a fire. It keeps its own colours till it burns, and falls as what is under it burns away. The sprite stays: free it. Where something solid is, nothing is laid. `water` is 0 (dry) to 1; 0.4 is a tree felled today, which only smokes. `fuel` is how long it burns, 0 to 1 (0.7); under 0.3 it is tinder, like bark: only that takes a spark. Returns how many pixels it laid. |
+| Matter2D | `matter:room_under(sprite) → number?` | How many pixels a `CarvableSprite` could go down from where it is before it meets something solid: 0 where it lies on something. `nil` where something is in its way now. To show where a piece will come to lie. |
+| Matter2D | `matter:spark(at, radius?) → bool` | A spark lands: one pixel of dry tinder or char within `radius` pixels (1) begins to glow. `false` when nothing there takes it: wet bark, a log. |
+| Matter2D | `matter:blow(at, radius, hard?)` | Blows on the embers in a disc, for this frame: they glow hotter, burn faster, light the wood beside them and flame up. `hard` is 0 to 1 (1). Call it each physics step for as long as somebody blows. |
 | RigidBody2D | `body:apply_impulse(impulse, at?)` | Pushes the body once at the next step. `impulse` is a `vector` in pixel units: 100 on a 1 kg body adds 100 pixels a second. `at` is a point in the world (pixels); without it the push goes through the centre of mass and does not spin the body. |
 | RigidBody2D | `body:apply_force(force, at?)` | Pushes the body during the next step (pixel units). Call it every physics step for a steady push, like wind or a rocket. |
 | RigidBody2D | `body:apply_torque(torque)` | Turns the body during the next step (pixel units, clockwise when positive). Call it every physics step for a steady turn. |
@@ -398,6 +425,12 @@ On a node of that class only. A script's own field or function of the same name 
 | Camera2D | `camera:shown_zoom() → number` | The zoom the view shows this frame: `zoom`, or what a `frame` pulled it back to, made whole with `whole_zoom`. The camera's `nudge` and `camera:shake` move the view after its limits; `offset` stays inside them. |
 | Decals2D | `decals:stamp(texture?, position, rotation?, scale?)` | Leaves a mark: the picture at `texture` (a path; `nil` or `""`, the layer's own) centred on a world point, turned `rotation` radians, `scale` times its size (a number or a `vec2`; 1 by default, a negative axis mirrors it). Past `max_stamps` the oldest goes. An error past 64 different pictures. |
 | Decals2D | `decals:clear()` | Forgets every mark. |
+| Grains2D | `grains:fill_grains(at, size, color?) → number` | Fills the box from world position `at`, `size` pixels wide and high, with grains side by side, whatever is there already. Without a colour they take the node's `color`. Returns how many went in: what is outside the node's box, or past `max_grains`, does not. |
+| Grains2D | `grains:pour_grains(at, radius, count, speed?, color?) → number` | Lets `count` grains out at random places in a disc, at `speed` (a `vec2`, pixels a second). Call it in every `physics_process` for a stream. Returns how many went in. |
+| Grains2D | `grains:push_grains(at, radius, speed)` | Adds `speed` (a `vec2`, pixels a second) to the grains in a disc, less and less towards its edge: wind, a hand. |
+| Grains2D | `grains:blast_grains(at, radius, speed)` | Throws the grains in a disc away from its middle, at up to `speed` pixels a second. A negative speed pulls them in. |
+| Grains2D | `grains:remove_grains(at?, radius?) → number` | Takes the grains out of a disc, or all of them without `at`. Returns how many are gone. |
+| Grains2D | `grains:count_grains(at?, size?) → number` | How many grains there are: in the box from `at`, `size` pixels wide and high, or in all. |
 | Sky2D | `sky:ambient() → color` | The light of the hour (`time_of_day`): what its `darkness` is set to. |
 
 ## Engine signals
@@ -408,6 +441,7 @@ Connect a script function to them by name: `self:connect("Start", "clicked", "on
 |---|---|---|
 | `timeout` | Timer | — |
 | `animation_finished` | AnimatedSprite | the clip's name |
+| `animation_finished` | AnimationPlayer | the animation's name |
 | `tween_finished` | Tween | — |
 | `path_ended` | PathFollow2D | — |
 | `particles_finished` | Particles2D | — |
@@ -418,12 +452,16 @@ Connect a script function to them by name: `self:connect("Start", "clicked", "on
 | `origin_shifted` | ChunkedTileMap | how far everything beside the map moved (a vector) |
 | `surface_needed` | SurfaceLayer2D | the chunk, its first column, how many columns, and the seed |
 | `surface_changed` | SurfaceLayer2D | the chunk, and the changed span's first and last world x |
+| `matter_needed` | Matter2D | the part to fill: its top left corner and its size in the world (vectors), and the seed |
 | `body_entered` | RigidBody2D | the body it touches |
 | `body_exited` | RigidBody2D | the body it no longer touches |
 | `broken` | HingeJoint2D | — |
 | `broken` | WeldJoint2D | — |
+| `matter_event` | Matter2D | what happened (caught, hissed, melted, froze, splashed, slumped or collapsed), where in the world (a vector), and how many pixels |
 | `carved` | CarvableSprite | the pixels cut since the last one |
 | `split` | CarvableSprite | a list of the new pieces |
+| `ice_creaked` | Matter2D | the body the ice gives way under, and how much too heavy it is: from 0.7; over 1 the ice breaks within a second |
+| `ice_broke` | Matter2D | the body that broke the ice |
 | `clicked` | Button | — |
 | `text_changed` | TextInput | the text |
 | `text_submitted` | TextInput | the text (Enter) |
@@ -452,10 +490,32 @@ Only in an **editor script**, run by `ember-editor run <project> <script.luau>`,
 | `editor.rename(node, name) -> path` | Renames a node; returns its new path. |
 | `editor.move(node, parent, index?) -> path` | Moves a node under `parent`, at `index` (1 is first; default last); returns its new path. |
 | `editor.script(node, path?)` | Attaches a script (`"scripts/door.luau"`), or detaches it with no path. |
+| `editor.set_rest(node) -> count` | Keeps the pose of the bones of `node` and under it as their rest pose. |
+| `editor.reset_pose(node) -> count` | Puts the bones of `node` and under it back in their rest pose. |
+| `editor.save_skin(node, name) -> count` | Writes the pictures the parts of a `Skeleton2D` show now into its `.eskin` file as the skin `name`. |
+| `editor.make_mesh(node, spacing?) -> count` | Makes the mesh of a `Sprite` or `Mesh2D` under a skeleton: triangles `spacing` pixels wide that follow the bones over the picture. Returns how many corners. |
+| `editor.paint_weight(node, bone, x, y, radius, amount) -> count` | Gives (`amount` up to 1) or takes (down to -1) a bone's hold on the mesh corners within `radius` of the picture pixel `x, y`. `bone` is a path from the skeleton. |
+| `editor.import_spine(json, folder?) -> report` | Makes a scene, its animations and skins from a Spine JSON export lying in the game folder, into `folder` (default `spine/<name>`). |
 | `editor.group(node, group, on?)` | Puts the node in a group, or takes it out with `on = false`. |
 | `editor.connect(from, signal, to, method)` | Connects a signal of `from` to a function of `to`, saved with the scene. |
 | `editor.undo() -> boolean` | Undoes the last change (one `editor` call is one change); false if there was none. |
 | `editor.redo() -> boolean` | Does again what `undo` undid; false if there was nothing. |
+| `editor.animation(file) -> table` | The animations of a `.eanim` file, by name: `{ length, repeat, tracks }`, each track with its `node`, `property` and `keys`. |
+| `editor.set_animation(file, name, { length?, repeat? }?)` | Makes an animation, and its file, or changes its length or `repeat` (`"Once"`, `"Loop"`, `"PingPong"`). Written at once, like every change to a `.eanim` file. |
+| `editor.remove_animation(file, name)` | Takes an animation out of its file. |
+| `editor.machines(file) -> table` | The state machines of a `.eanim` file, by name: `{ start, states, transitions }`. |
+| `editor.set_machine(file, name, { start, states, transitions? })` | Makes or replaces a state machine. `states` maps a name to an animation, or to `{ animation, speed? }`. A transition is `{ from, to, blend?, at_end?, when? }`; `from` may be `"*"`, and `when` lists `{ param }` (a trigger) or `{ param, "is"|"not"|"above"|"below", value }`. |
+| `editor.remove_machine(file, name)` | Takes a state machine out of its file. |
+| `editor.sound_mix() -> table` | The sound mix (`sound.emix`): `groups` by name (`volume`, `parent`, `near`, `reach`, `effects`), `ducking` and `clips`. |
+| `editor.set_group(name, { volume?, parent?, near?, reach?, effects? }?)` | Makes a volume group, or changes what is given. `parent = ""` is the master. `effects` is the whole list: `{ type = "Echo", seconds, feedback, mix }`, `{ type = "LowPass", hertz }`, `{ type = "HighPass", hertz }`. Written at once, like every change to the mix. |
+| `editor.remove_group(name)` | Takes a group out of the file; `music`, `effects` and `voice` go back to their plain selves. |
+| `editor.set_ducking(lower, under, { to?, attack?, release? }?)` | Turns `lower` down while anything sounds in `under`, or changes how. |
+| `editor.remove_ducking(lower, under)` | Takes a ducking rule away. |
+| `editor.set_clip(path, group)` | A sound file, or a folder ending in `/`, and the group it plays in. |
+| `editor.remove_clip(path)` | Takes a file or folder out of the list. |
+| `editor.set_key(file, name, at, key)` | A key at `at` seconds, in place of one there. `{ node, property, value, ease? }` moves a property, `{ node?, method, args? }` calls a script method, `{ clip, volume?, pitch? }` plays a sound. |
+| `editor.remove_key(file, name, at, track?)` | Takes a key away. `track` is `{ node, property }`, `{ node }` for calls, or nothing for sounds. |
+| `editor.move_key(file, name, from, to, track?)` | Moves the key at `from` seconds to `to`, on the same track. |
 
 ### In a plugin's `editor/main.luau`
 
@@ -524,6 +584,17 @@ What `h.name` reads and writes on each built-in class, with its kind, its defaul
 | `visible` | bool | `true` | Off hides the node and its children. They still run. |
 | `z` | number | `0` | Draw order: higher draws on top. It adds to the parent's z; nodes with the same z draw in tree order. |
 
+### AnimationPlayer
+
+| Property | Kind | Default | What it does |
+|---|---|---|---|
+| `file` | string | `""` | The animation file (.eanim) it plays from. |
+| `root` | string | `".."` | The node the paths of the tracks start from, as a path from the player (.. is its parent). |
+| `autoplay` | string | `""` | The animation it starts with. Empty: waits for play. |
+| `machine` | string | `""` | The state machine it runs from the start, in place of autoplay. |
+| `animation` | string | `""` | The animation it plays: setting it plays that one, empty stops. Key it on another player's timeline to run this one inside it. |
+| `speed` | number | `1` | Multiplies time: 1 is the file's pace, 0 holds. |
+
 ### Area2D
 
 | Property | Kind | Default | What it does |
@@ -536,6 +607,14 @@ What `h.name` reads and writes on each built-in class, with its kind, its defaul
 | `collision_mask` | integer | `1` | The layers it looks at, as bits: 1 is layer 1, 2 is layer 2, 4 is layer 3, and they add up. It meets what is there. |
 | `monitoring` | bool | `true` | On: it reports bodies coming in and going out. Off: every body counts as gone. |
 
+### AudioListener2D
+
+| Property | Kind | Default | What it does |
+|---|---|---|---|
+| `position` | vector | `vec2(0, 0)` | Where the node is, in pixels from its parent's origin. |
+| `rotation` | number | `0` | How far the node is turned, in radians. Positive turns clockwise. |
+| `scale` | vector | `vec2(1, 1)` | How big the node is drawn on each axis: 1 is its own size, -1 flips it. |
+
 ### AudioPlayer
 
 | Property | Kind | Default | What it does |
@@ -544,6 +623,23 @@ What `h.name` reads and writes on each built-in class, with its kind, its defaul
 | `volume` | number | `1` | How loud it plays: 0 is silent, 1 is the file's own level. |
 | `pitch` | number | `1` | How fast and high it plays: 1 is normal, 2 an octave up, 0.5 an octave down. |
 | `autoplay` | bool | `false` | Plays the sound once, as soon as it has loaded. |
+| `volume_group` | string | `""` | The volume group it plays in, from sound.emix. Empty: the file's, else effects. |
+| `sound_near` | number | `0` | How far, in pixels, it is heard at full volume. |
+| `sound_reach` | number | `0` | How far it is heard at all. 0: its group says, and with no word there it has no place. |
+
+### Bone2D
+
+| Property | Kind | Default | What it does |
+|---|---|---|---|
+| `position` | vector | `vec2(0, 0)` | Where the node is, in pixels from its parent's origin. |
+| `rotation` | number | `0` | How far the node is turned, in radians. Positive turns clockwise. |
+| `scale` | vector | `vec2(1, 1)` | How big the node is drawn on each axis: 1 is its own size, -1 flips it. |
+| `visible` | bool | `true` | Off: hidden with everything under it, in the game and the editor. It still runs, moves and collides. |
+| `z` | number | `0` | Draw order among the parts of its skeleton. |
+| `length` | number | `32` | From the joint to the tip, in pixels. |
+| `rest_position` | vector | `vec2(0, 0)` | The position of the rest pose, the one the character was built in. |
+| `rest_rotation` | number | `0` | The rotation of the rest pose. |
+| `rest_scale` | vector | `vec2(0, 0)` | The scale of the rest pose. Zero: no rest pose is kept. |
 
 ### Button
 
@@ -612,6 +708,7 @@ What `h.name` reads and writes on each built-in class, with its kind, its defaul
 | `texture` | string | `""` | The picture to cut: an image file from the project. The node keeps its own copy. |
 | `normal_map` | string | `""` | A normal map the size of texture (ADR-111), cut with it so lights still shade the cut faces. Empty: lit flat. |
 | `carved_mask` | string | `""` | Optional: a picture the size of texture whose clear pixels start cut, for a log already notched. Empty: the picture starts whole. |
+| `core_mask` | string | `""` | Optional: a picture the size of texture whose solid pixels carry weight, like a tree's trunk and limbs. Only they collide; the others (twigs, needles) snap on the hard ground of a Matter2D under a rigid body and leave litter. A piece with none of them collides whole. Empty: every pixel collides. |
 | `inner_texture` | string | `""` | Optional: a picture the size of texture with what is inside it, like the pale wood under a tree's bark. A cut shows it on the pixels around the hole, inner_depth deep. Empty: the cut keeps the picture's colours. |
 | `inner_depth` | number | `1` | How many pixels beside a cut show inner_texture. |
 | `centered` | bool | `true` | On: the picture is centred on the node. Off: its top-left corner is there. |
@@ -691,6 +788,38 @@ What `h.name` reads and writes on each built-in class, with its kind, its defaul
 | `visible` | bool | `true` | Off hides the node and its children. They still run. |
 | `z` | number | `1` | Draw order: higher draws on top. It adds to the parent's z; nodes with the same z draw in tree order. |
 
+### Dissolve2D
+
+| Property | Kind | Default | What it does |
+|---|---|---|---|
+| `progress` | number | `0` | How far along: 0 the first child alone, 1 the second alone. |
+| `material` | string | `"dissolve"` | The shader between the two: dissolve (built in) or a project .eshader file with the uniforms progress and inverse. |
+| `material_params` | table | `{}` | The shader's other values, by name. |
+| `visible` | bool | `true` | Off hides the node and its children. They still run. |
+| `z` | number | `0` | Where both looks sort among the other nodes, as one block. |
+
+### Grains2D
+
+| Property | Kind | Default | What it does |
+|---|---|---|---|
+| `position` | vector | `vec2(0, 0)` | Where the node is, in pixels from its parent's origin. |
+| `rotation` | number | `0` | How far the node is turned, in radians. Positive turns clockwise. |
+| `scale` | vector | `vec2(1, 1)` | How big the node is drawn on each axis: 1 is its own size, -1 flips it. |
+| `size` | vector | `vec2(320, 180)` | The box grains live in, in pixels, from the node's place. |
+| `grain_size` | number | `3` | How wide a grain is, in pixels. |
+| `density` | number | `1` | Weight for its size, as a RigidBody2D's: a body lighter than the grains stays on top. |
+| `friction` | number | `0.5` | 0 runs like water, 0.6 piles up like sand. |
+| `drag` | number | `0.05` | The share of its speed a grain loses to the air in a second. |
+| `sub_steps` | integer | `1` | Steps in one physics step. More keep fast grains and thin bodies apart, and cost as much more time. |
+| `collision_mask` | integer | `1` | The collision layers whose bodies the grains meet. |
+| `max_grains` | integer | `100000` | Pouring stops at this many. |
+| `color` | color | `{ r = 0.9300000071525574, g = 0.7400000095367432, b = 0.41999998688697815, a = 1 }` | The colour of grains poured without one. |
+| `color_variation` | number | `0.15` | How much lighter or darker one grain is than another, 0 to 1. |
+| `seed` | integer | `1` | The same seed gives the same shades and the same pour. |
+| `modulate` | color | `{ r = 1, g = 1, b = 1, a = 1 }` | Tints all grains, and its alpha fades them. |
+| `visible` | bool | `true` | Off hides the node and its children. They still run. |
+| `z` | number | `0` | Draw order: higher draws on top. It adds to the parent's z; nodes with the same z draw in tree order. |
+
 ### HBox
 
 | Property | Kind | Default | What it does |
@@ -753,6 +882,8 @@ What `h.name` reads and writes on each built-in class, with its kind, its defaul
 | `up_direction` | vector | `vec2(0, -1)` | Which way is up, to tell floors from walls and ceilings. (0, -1) is up the screen. |
 | `floor_max_angle` | number | `45` | How steep a slope can be and still count as a floor, in degrees from up. |
 | `max_slides` | integer | `4` | How many surfaces it may slide along in one move. 4 is plenty. |
+| `matter_wade_height` | number | `8` | How high an edge of a Matter2D it gets up by walking into it, in pixels: out of a hollow in the snow, over a log. Higher edges are walls. Only matter counts, not tiles or other bodies. |
+| `matter_mass` | number | `0` | What it weighs with all it carries, in kilograms: the ice of a Matter2D breaks under it when it is too thin. 0 weighs nothing. |
 
 ### Label
 
@@ -807,6 +938,56 @@ What `h.name` reads and writes on each built-in class, with its kind, its defaul
 | `z` | number | `0` | Where it is drawn among the others, for its glow: it brightens what has a lower z. |
 | `visible` | bool | `true` | Off hides the node and its children. They still run. |
 
+### Matter2D
+
+| Property | Kind | Default | What it does |
+|---|---|---|---|
+| `position` | vector | `vec2(0, 0)` | Where the node is, in pixels from its parent's origin. |
+| `rotation` | number | `0` | How far the node is turned, in radians. Positive turns clockwise. |
+| `scale` | vector | `vec2(1, 1)` | How big the node is drawn on each axis: 1 is its own size, -1 flips it. |
+| `size` | vector | `vec2(320, 180)` | How many pixels wide and high, 16 to 2048 a side. Changing it starts an empty world. Matter at rest costs nothing: what moves does. |
+| `scrolls` | bool | `false` | The box is a window onto a world without edges: it moves by blocks of 64 pixels to keep follow in its middle. New ground is asked for with the matter_needed signal, what it leaves is kept, and catches up with the clock when the box comes back. size is then a multiple of 64, at least the view and 128 pixels more each way; the outer 64 pixels left, right and below sleep. Off: a box with walls. |
+| `follow` | string | `""` | With scrolls: the node the box follows, as a path. Empty: the camera's view. |
+| `seed` | integer | `1` | The same seed and the same calls give the same world. Changing it starts an empty one. |
+| `temperature` | number | `-8` | The air's temperature, in degrees Celsius. Below 0 water freezes, above it snow melts. |
+| `ground_temperature` | number | `4` | How warm the earth is far below, in degrees Celsius: heat comes up from the bottom of the box. Below 0 the ground is frozen all through. |
+| `frost_depth` | number | `12` | How deep the frost reaches when a script puts ground in cold air, in pixels. From then on it grows on cold nights, more slowly under snow, and thaws. |
+| `sun` | number | `0` | Sun on what lies under the sky, in watts a square metre: about 400 on a winter's noon, -60 on a clear night. Snow throws most of it back. |
+| `snowfall` | number | `0` | How hard it snows, from 0 (none) to 1 (a blizzard). |
+| `wind` | number | `0` | How hard the wind pushes flakes, smoke and flames: -1 to the left, 1 to the right. |
+| `water_speed` | number | `4` | How many times faster than nature water freezes and melts. At 1, a night of a few minutes freezes nothing. |
+| `fire_speed` | number | `3` | How many times faster than nature wood dries, catches and burns. |
+| `snow_light` | color | `{ r = 1, g = 1, b = 1, a = 1 }` | Tints snow and ice where the sky shines on them, three pixels deep: white at noon, pink at dusk. Set it by the hour; no pixel is drawn again for it. |
+| `snow_shade` | color | `{ r = 1, g = 1, b = 1, a = 1 }` | Tints the body of snow and ice, in its own shade: bluer than snow_light. |
+| `glow_color` | color | `{ r = 1, g = 0.5799999833106995, b = 0.1599999964237213, a = 1 }` | The colour of the light its embers and flames give in the dark of a Darkness2D. |
+| `glow_energy` | number | `1.2` | How bright that light is: 1 shows things as painted near a good fire, more reaches further. 0: fires give no light. |
+| `glow_radius` | number | `130` | How far a good fire lights, in pixels. A lone ember lights a third of that. |
+| `glow_lights` | integer | `4` | The most fires that give light at a time, the brightest first. Embers near each other are one fire. |
+| `modulate` | color | `{ r = 1, g = 1, b = 1, a = 1 }` | Tints the matter: white keeps its colours, and its alpha fades it. |
+| `filter` | string | `"Nearest"` | Nearest keeps the pixels sharp when they grow. Linear smooths them. |
+| `collision_layer` | integer | `1` | The layers its solid matter is on, as bits (1, 2, 4…): soil, stone, wood, ice and lying snow hold bodies up. 0: bodies pass through. |
+| `collision_mask` | integer | `0` | The layers whose bodies hold its matter back, as bits: snow lies on them, they push it aside, and water carries them. 0: matter falls through every body. Leave the hero's layer out, or he wears a hat of snow. |
+| `stride` | number | `14` | How far a walking body goes between two prints in the snow, in pixels. 0: it leaves one long furrow. |
+| `visible` | bool | `true` | Off hides the node and its children. They still run. |
+| `z` | number | `0` | Draw order: higher draws on top. It adds to the parent's z; nodes with the same z draw in tree order. |
+| `edits` | table | `{}` | What was changed since it was filled, packed: what a game saves and gives back. With scrolls only the blocks that differ from what matter_needed filled in; without, all the matter in the box. |
+
+### Mesh2D
+
+| Property | Kind | Default | What it does |
+|---|---|---|---|
+| `position` | vector | `vec2(0, 0)` | Where the node is, in pixels from its parent's origin. |
+| `rotation` | number | `0` | How far the node is turned, in radians. Positive turns clockwise. |
+| `scale` | vector | `vec2(1, 1)` | How big the node is drawn on each axis: 1 is its own size, -1 flips it. |
+| `texture` | string | `""` | The picture. |
+| `mesh` | string | `""` | Its triangles and weights (.emesh). |
+| `centered` | bool | `true` | The picture's middle is on the node's place. |
+| `modulate` | color | `{ r = 1, g = 1, b = 1, a = 1 }` | Tints the picture: white keeps its colours, and its alpha fades it. |
+| `filter` | string | `"Linear"` | Nearest keeps pixel art sharp when it grows. Linear smooths it. |
+| `deform` | array | `{}` | How far each corner is moved from its place, for a timeline to key: a face that squashes, cloth that folds. |
+| `visible` | bool | `true` | Off hides the node and its children. They still run. |
+| `z` | number | `0` | Draw order: higher draws on top. It adds to the parent's z; nodes with the same z draw in tree order. |
+
 ### MusicPlayer
 
 | Property | Kind | Default | What it does |
@@ -817,6 +998,9 @@ What `h.name` reads and writes on each built-in class, with its kind, its defaul
 | `fade_out` | number | `0` | Seconds it takes to fade out when it stops. 0 cuts it at once. |
 | `autoplay` | bool | `false` | Starts the music as soon as it has loaded. |
 | `sync` | string | `""` | A name shared by the players of one piece. Players with the same name start together, so the layers stay in time. Empty: starts alone. |
+| `volume_group` | string | `""` | The volume group it plays in, from sound.emix. Empty: the file's, else music. |
+| `sound_near` | number | `0` | How far, in pixels, it is heard at full volume. |
+| `sound_reach` | number | `0` | How far it is heard at all. 0: it has no place, as music usually. |
 
 ### NinePatch
 
@@ -1018,6 +1202,18 @@ What `h.name` reads and writes on each built-in class, with its kind, its defaul
 | `expand` | bool | `false` | In a VBox or HBox: it takes a share of the room left over. |
 | `visible` | bool | `true` | Off hides it and its children; they take no input. |
 
+### Reach2D
+
+| Property | Kind | Default | What it does |
+|---|---|---|---|
+| `position` | vector | `vec2(0, 0)` | Where the node is, in pixels from its parent's origin. |
+| `rotation` | number | `0` | How far the node is turned, in radians. Positive turns clockwise. |
+| `scale` | vector | `vec2(1, 1)` | How big the node is drawn on each axis: 1 is its own size, -1 flips it. |
+| `bone` | string | `""` | The bone whose tip reaches, as a path from this node. |
+| `target` | string | `""` | The node it reaches for, as a path from this node. Empty: this node's own place. |
+| `flip` | bool | `false` | Bend the joint between the two bones the other way. |
+| `weight` | number | `1` | 0 keeps the pose, 1 reaches all the way. |
+
 ### RigidBody2D
 
 | Property | Kind | Default | What it does |
@@ -1123,6 +1319,18 @@ What `h.name` reads and writes on each built-in class, with its kind, its defaul
 | `visible` | bool | `true` | Off hides the node and its children. They still run. |
 | `z` | number | `0` | Draw order: higher draws on top. It adds to the parent's z; nodes with the same z draw in tree order. |
 
+### Skeleton2D
+
+| Property | Kind | Default | What it does |
+|---|---|---|---|
+| `position` | vector | `vec2(0, 0)` | Where the node is, in pixels from its parent's origin. |
+| `rotation` | number | `0` | How far the node is turned, in radians. Positive turns clockwise. |
+| `scale` | vector | `vec2(1, 1)` | How big the node is drawn on each axis: 1 is its own size, -1 flips it. |
+| `visible` | bool | `true` | Off: hidden with everything under it, in the game and the editor. It still runs, moves and collides. |
+| `z` | number | `0` | Draw order of the whole character: higher is drawn over lower. |
+| `skins` | string | `""` | The skin file (.eskin) its skins are in. |
+| `skin` | string | `""` | The skin it wears. Empty: the parts as the scene has them. |
+
 ### Sky2D
 
 | Property | Kind | Default | What it does |
@@ -1177,6 +1385,15 @@ What `h.name` reads and writes on each built-in class, with its kind, its defaul
 | `seed` | integer | `1` | Picks where the flakes are. The same seed falls the same way. |
 | `visible` | bool | `true` | Off hides the node and its children. They still run. |
 | `z` | number | `10` | Draw order: higher draws on top. It adds to the parent's z; nodes with the same z draw in tree order. |
+
+### Spring2D
+
+| Property | Kind | Default | What it does |
+|---|---|---|---|
+| `bone` | string | `".."` | The bone that swings, as a path from this node (.. is its parent). |
+| `stiffness` | number | `120` | How hard it pulls back to the pose. |
+| `damping` | number | `8` | How fast it stops swinging. |
+| `gravity` | number | `0` | A pull down on the tip, in pixels a second a second. |
 
 ### Sprite
 

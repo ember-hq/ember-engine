@@ -1446,3 +1446,45 @@ fn a_clip_with_no_end_reaches_the_edge() {
     assert_eq!(at(&p, 9, 4), BLACK_PX);
     assert_eq!(at(&p, 10, 3), BLACK_PX);
 }
+
+/// ADR-154: a batch of dots looks as the same sprites one by one do, in
+/// the order given, through the node's place and among other draws.
+#[test]
+fn dots_are_sprites_in_one_batch() {
+    let Some(mut r) = renderer() else { return };
+    let bytes = [RED_PX, [255; 4], [255; 4], [0, 255, 0, 255]].concat();
+    let picture = Image::from_rgba8(2, 2, bytes).unwrap();
+    let texture = r.create_texture(&picture).unwrap();
+    let dots = [
+        Circle::new(Vec2::new(10.0, 10.0), 6.0, WHITE),
+        Circle::new(Vec2::new(14.0, 12.0), 6.0, Color::new(1.0, 1.0, 1.0, 0.5)),
+        Circle::new(Vec2::new(40.0, 30.0), 3.0, BLUE),
+    ];
+    let place = Affine2::from_angle_translation(0.3, Vec2::new(6.0, -2.0));
+    for model in [None, Some(place)] {
+        let mut shot = |batch: bool| {
+            let image = frame(&mut r, |r| {
+                r.draw_rect(Rect::new(0.0, 0.0, 30.0, 30.0), GREEN);
+                if let Some(m) = model {
+                    r.push_transform(m);
+                }
+                if batch {
+                    r.draw_dots(texture, &dots);
+                } else {
+                    for d in dots {
+                        let at = d.center - Vec2::splat(d.radius);
+                        let side = d.radius * 2.0;
+                        let dst = Rect::new(at.x, at.y, side, side);
+                        r.draw_sprite(texture, dst, None, d.color);
+                    }
+                }
+                if model.is_some() {
+                    r.pop_transform();
+                }
+                r.draw_rect(Rect::new(12.0, 0.0, 4.0, 48.0), BLUE);
+            });
+            image.as_bytes().to_vec()
+        };
+        assert!(shot(true) == shot(false), "with {model:?}");
+    }
+}

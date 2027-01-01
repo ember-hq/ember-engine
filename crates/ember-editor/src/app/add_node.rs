@@ -110,6 +110,41 @@ pub fn class_info(class: &str) -> ClassInfo {
             "Counts down its wait time in seconds, then emits timeout. Once, or again and again; it can start by itself with the scene.",
             None,
         ),
+        "AnimationPlayer" => (
+            "Plays keyed animations on one clock",
+            "Plays the animations of an .eanim file on the nodes under its root: properties that move, script methods called and sounds, then emits animation_finished.",
+            None,
+        ),
+        "Skeleton2D" => (
+            "One character made of parts",
+            "The root of a character built on bones. Its parts are drawn together, ordered among themselves by their z.",
+            None,
+        ),
+        "AudioListener2D" => (
+            "Where the game is heard from",
+            "Sounds with a place are loud and to a side as heard from here. Without one, it is the middle of what the camera shows.",
+            None,
+        ),
+        "Reach2D" => (
+            "Two bones reaching for a point",
+            "Makes a bone and its parent reach for a point: a foot for the ground, a hand for a handle.",
+            None,
+        ),
+        "Spring2D" => (
+            "A bone that swings",
+            "Put it under a bone to make that bone lag behind and settle: a tail, ears, hair.",
+            None,
+        ),
+        "Mesh2D" => (
+            "A picture that bends",
+            "A picture cut into triangles that follow the bones of its skeleton. Edit > Make Mesh turns a Sprite into one.",
+            None,
+        ),
+        "Bone2D" => (
+            "A bone that carries pictures",
+            "A bone, from its joint to its tip. Put pictures and hitboxes under it, and turn it to pose them.",
+            None,
+        ),
         "Tween" => (
             "Animates one property of a node",
             "Moves one property of a node from one value to another over time, along an easing curve, then emits tween_finished.",
@@ -225,9 +260,19 @@ pub fn class_info(class: &str) -> ClassInfo {
             "Fills the view with a sky that turns through night, dawn, day and dusk by its time of day, with twinkling stars on clear nights. It can set a Darkness2D to the light of the hour.",
             None,
         ),
+        "Matter2D" => (
+            "A world of live pixels: snow, water, fire",
+            "A box where every pixel is simulated: snow falls, packs, melts and freezes, water runs, wood dries, burns and leaves embers. A script fills it, digs it and asks what is there. It can follow the player over a world without edges, and be saved.",
+            None,
+        ),
         "Snowfall2D" => (
             "Endless snow in layers of depth",
             "Snow everywhere the camera looks, in near and far layers, from light snow to a blizzard. The wind carries it, and it can thicken a whiteout pass.",
+            None,
+        ),
+        "Grains2D" => (
+            "Sand, corn, beads: up to 100,000 loose grains",
+            "A box of small round grains with mass and friction. They fall, pile up, run through gaps, turn wheels and carry crates. A script pours them in, pushes them and counts them.",
             None,
         ),
         "Decals2D" => (
@@ -253,6 +298,11 @@ pub fn class_info(class: &str) -> ClassInfo {
         "Occluder2D" => (
             "A shape that only stops light",
             "A polygon that casts Light2D shadows without colliding or being drawn.",
+            None,
+        ),
+        "Dissolve2D" => (
+            "One look of a place turning into another",
+            "Dissolves its first child and all under it into its second as progress goes from 0 to 1. Key progress on the timeline or tween it.",
             None,
         ),
         "ScreenEffect" => (
@@ -1699,7 +1749,7 @@ mod tests {
 
     fn all() -> Vec<Entry> {
         let groups: Vec<(&'static str, Vec<&'static str>)> = vec![
-            ("Node", vec!["Node", "Timer", "Tween"]),
+            ("Node", vec!["Node", "Timer", "Tween", "AnimationPlayer"]),
             ("Node2D", vec!["Node2D", "Camera2D"]),
             (
                 "CanvasItem",

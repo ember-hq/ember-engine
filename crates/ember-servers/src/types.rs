@@ -146,6 +146,22 @@ impl ColorVertex {
     }
 }
 
+/// One corner of a [`draw_mesh`](crate::RenderingServer::draw_mesh)
+/// triangle: where it is, which point of the picture it shows, in the
+/// picture's pixels, and its tint.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct MeshVertex {
+    pub pos: glam::Vec2,
+    pub uv: glam::Vec2,
+    pub color: ember_core::Color,
+}
+
+impl MeshVertex {
+    pub fn new(pos: glam::Vec2, uv: glam::Vec2, color: ember_core::Color) -> Self {
+        Self { pos, uv, color }
+    }
+}
+
 /// The plain average of `colors` (alpha too): what a backend without
 /// blended corners fills a triangle with.
 pub fn average_color(colors: &[ember_core::Color]) -> ember_core::Color {

@@ -23,6 +23,7 @@
 //!   (ADR-144).
 
 pub mod alloc_count;
+pub mod animations;
 pub mod app;
 pub mod backend;
 pub mod bridge;
@@ -39,6 +40,7 @@ pub mod game_test;
 pub mod help;
 pub mod icons;
 pub mod imports;
+pub mod listening;
 pub mod live;
 pub mod locks;
 pub mod mcp;
@@ -59,6 +61,8 @@ pub mod run;
 pub mod scripting;
 pub mod settings;
 pub mod shell;
+pub mod sounds;
+pub mod spine;
 pub mod sprites;
 pub mod tilesets;
 pub mod value;

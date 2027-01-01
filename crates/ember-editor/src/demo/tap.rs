@@ -12,9 +12,9 @@ use super::overlay::{self, Overlay};
 use ember_core::math::Rect;
 use ember_core::{Color, Image};
 use ember_servers::{
-    BlendMode, Camera2d, Circle, ColorVertex, FontId, Light, Material, Outlines, Picture,
-    RenderFeature, RenderingServer, ServerError, ShaderCode, ShaderId, SpriteFx, TextMetrics,
-    TextureFilter, TextureId,
+    BlendMode, Camera2d, Circle, ColorVertex, FontId, Light, Material, MeshVertex, Outlines,
+    Picture, RenderFeature, RenderingServer, ServerError, ShaderCode, ShaderId, SpriteFx,
+    TextMetrics, TextureFilter, TextureId,
 };
 use glam::{Affine2, Vec2};
 
@@ -81,6 +81,11 @@ pub struct Tap<R> {
     /// the window's.
     in_picture: bool,
     font: Option<FontId>,
+    /// Set to keep a copy of the next frame, overlay and all.
+    pub(crate) keep: bool,
+    /// The frame kept: read before it is sent to the window, after which
+    /// there is nothing to read.
+    pub(crate) kept: Option<Image>,
 }
 
 impl<R: RenderingServer> Tap<R> {
@@ -93,6 +98,8 @@ impl<R: RenderingServer> Tap<R> {
             seq: 0,
             in_picture: false,
             font: None,
+            keep: false,
+            kept: None,
         }
     }
 
@@ -187,6 +194,10 @@ impl<R: RenderingServer> RenderingServer for Tap<R> {
         self.seen = std::mem::take(&mut self.frame);
         if self.overlay.shows() {
             overlay::draw(&mut self.inner, &mut self.overlay);
+        }
+        if std::mem::take(&mut self.keep) {
+            let area = self.inner.viewport();
+            self.kept = self.inner.read_back(area);
         }
         self.inner.end_frame();
     }
@@ -320,6 +331,9 @@ impl<R: RenderingServer> RenderingServer for Tap<R> {
     }
     fn draw_triangles(&mut self, vertices: &[ColorVertex]) {
         self.inner.draw_triangles(vertices);
+    }
+    fn draw_mesh(&mut self, texture: TextureId, vertices: &[MeshVertex], indices: &[u16]) {
+        self.inner.draw_mesh(texture, vertices, indices);
     }
     fn draw_sprite(&mut self, texture: TextureId, dst: Rect, src: Option<Rect>, tint: Color) {
         self.inner.draw_sprite(texture, dst, src, tint);

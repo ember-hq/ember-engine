@@ -1,5 +1,7 @@
 //! `Document`: one opened scene, editable without a window.
 
+mod mesh;
+
 use crate::value;
 use ember_assets::AssetServer;
 use ember_core::math::Rect;
@@ -335,6 +337,7 @@ const RELOAD_KEYS: &[&str] = &[
     "texture",
     "normal_map",
     "carved_mask",
+    "core_mask",
     "inner_texture",
     "font",
     "stream",
@@ -386,6 +389,8 @@ pub struct Document {
     /// Counts every change to the history (an edit, undo, redo, a
     /// grouping): see [`Self::revision`].
     revision: u64,
+    /// What [`Self::preview`] wrote over, to be put back.
+    previewed: Vec<(NodeId, String, Variant)>,
     /// The brush stroke being painted, recorded on [`Self::end_stroke`].
     stroke: Option<Stroke>,
     /// The file ended with a line break: saving keeps it (a file made
@@ -493,6 +498,7 @@ impl Document {
             saved_at: Some(0),
             revision: 0,
             ids_memo: Default::default(),
+            previewed: Vec::new(),
             stroke: None,
             final_newline: false,
             gesture: Vec::new(),
@@ -624,6 +630,8 @@ impl Document {
         for id in ids {
             if let Some(s) = self.tree.get_as_mut::<ember_scene::AnimatedSprite>(id) {
                 s.refresh_aseprite();
+                s.follow_texture_reload(rendering);
+            } else if let Some(s) = self.tree.get_as_mut::<ember_scene::Mesh2D>(id) {
                 s.follow_texture_reload(rendering);
             } else if let Some(s) = self.tree.get_as_mut::<ember_scene::Sprite>(id) {
                 s.follow_texture_reload(rendering);
@@ -963,6 +971,164 @@ impl Document {
             self.saved_at = None;
         }
         Ok(())
+    }
+
+    /// The bones of `root` and under it.
+    fn bones_under(&self, root: NodeId) -> Vec<NodeId> {
+        let mut out = Vec::new();
+        let mut left = vec![root];
+        while let Some(id) = left.pop() {
+            if self.tree.get_as::<ember_scene::Bone2D>(id).is_some() {
+                out.push(id);
+            }
+            left.extend(self.tree.children(id).iter().rev());
+        }
+        out
+    }
+
+    /// Keep the pose of `root`'s bones as their rest pose, as one undo
+    /// step. How many bones.
+    pub fn keep_rest(&mut self, root: NodeId) -> Result<usize, EditorError> {
+        let bones = self.bones_under(root);
+        let mark = self.history_mark();
+        for &id in &bones {
+            for (from, to) in [
+                ("position", "rest_position"),
+                ("rotation", "rest_rotation"),
+                ("scale", "rest_scale"),
+            ] {
+                if let Some(value) = self.tree.get(id).and_then(|n| n.get_property(from))
+                    && let Err(e) = self.set_property(id, to, &value)
+                {
+                    self.rollback_to(mark)?;
+                    return Err(e);
+                }
+            }
+        }
+        self.group_since(mark);
+        Ok(bones.len())
+    }
+
+    /// Put `root`'s bones back in their rest pose, as one undo step. How
+    /// many had one to go back to.
+    pub fn reset_pose(&mut self, root: NodeId) -> Result<usize, EditorError> {
+        let poses: Vec<_> = self
+            .bones_under(root)
+            .into_iter()
+            .filter_map(|id| Some((id, self.tree.get_as::<ember_scene::Bone2D>(id)?.rest()?)))
+            .collect();
+        let mark = self.history_mark();
+        for (id, rest) in &poses {
+            let done = [
+                ("position", Variant::Vec2(rest.position)),
+                ("rotation", Variant::Float(rest.rotation.into())),
+                ("scale", Variant::Vec2(rest.scale)),
+            ]
+            .iter()
+            .try_for_each(|(key, value)| self.set_property(*id, key, value));
+            if let Err(e) = done {
+                self.rollback_to(mark)?;
+                return Err(e);
+            }
+        }
+        self.group_since(mark);
+        Ok(poses.len())
+    }
+
+    /// Write the pictures the parts of `skeleton` show now into its skin
+    /// file as the skin `name` (its `skin` when empty). A skeleton without
+    /// a file gets `<name>.eskin`. How many parts.
+    pub fn save_skin(&mut self, skeleton: NodeId, name: &str) -> Result<usize, EditorError> {
+        use ember_scene::{Skeleton2D, SkinFile};
+        let failed = |why: String| EditorError::Io(why);
+        self.end_preview();
+        let Some(node) = self.tree.get_as::<Skeleton2D>(skeleton) else {
+            return Err(failed("select a Skeleton2D".into()));
+        };
+        let name = match name.is_empty() {
+            true => node.skin.clone(),
+            false => name.to_string(),
+        };
+        if name.is_empty() {
+            return Err(failed("give the skin a name: set `skin` first".into()));
+        }
+        let mut file = node.skins.clone();
+        let fresh = file.is_empty();
+        if fresh {
+            let node_name = self.tree.get(skeleton).map_or("skins", |n| n.name());
+            file = format!("{}.eskin", node_name.to_lowercase());
+        }
+        let Some(root) = self.resource_assets().map(|a| a.root().to_path_buf()) else {
+            return Err(failed("this scene has no project folder".into()));
+        };
+        let parts = self.picture_parts(skeleton);
+        if parts.is_empty() {
+            return Err(failed("no pictures under that skeleton".into()));
+        }
+        let path = root.join(&file);
+        let mut skins = match std::fs::read_to_string(&path) {
+            Ok(text) => SkinFile::from_ron(&text).map_err(failed)?,
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => SkinFile::new(),
+            Err(e) => return Err(failed(e.to_string())),
+        };
+        let count = parts.len();
+        skins.skins.insert(name.clone(), parts);
+        std::fs::write(&path, skins.to_ron().map_err(failed)?)
+            .map_err(|e| failed(e.to_string()))?;
+        let mark = self.history_mark();
+        if fresh {
+            self.set_property(skeleton, "skins", &Variant::String(file))?;
+        }
+        self.set_property(skeleton, "skin", &Variant::String(name))?;
+        self.group_since(mark);
+        Ok(count)
+    }
+
+    /// The `texture`, `region`, `frames` and `visible` of every picture
+    /// under `skeleton`, by its path from there.
+    fn picture_parts(&self, skeleton: NodeId) -> ember_scene::Skin {
+        let mut out = ember_scene::Skin::new();
+        let mut left: Vec<(NodeId, String)> = vec![(skeleton, String::new())];
+        while let Some((id, path)) = left.pop() {
+            if let Some(node) = self.tree.get(id)
+                && !path.is_empty()
+            {
+                let held: std::collections::BTreeMap<_, _> = ["texture", "region", "frames"]
+                    .into_iter()
+                    .filter_map(|key| Some((key.to_string(), node.get_property(key)?)))
+                    .collect();
+                if !held.is_empty() {
+                    out.insert(path.clone(), held);
+                }
+            }
+            for &child in self.tree.children(id) {
+                let name = self.tree.get(child).map_or("", |n| n.name());
+                let below = match path.is_empty() {
+                    true => name.to_string(),
+                    false => format!("{path}/{name}"),
+                };
+                left.push((child, below));
+            }
+        }
+        out
+    }
+
+    /// The properties set since `mark`, in order; `None` when something
+    /// else was done too.
+    pub fn properties_since(&self, mark: usize) -> Option<Vec<(NodeId, &'static str)>> {
+        fn gather(command: &Command, out: &mut Vec<(NodeId, &'static str)>) -> bool {
+            match command {
+                Command::SetProperty { node, key, .. } => {
+                    out.push((*node, key));
+                    true
+                }
+                Command::Batch(steps) => steps.iter().all(|c| gather(c, out)),
+                _ => false,
+            }
+        }
+        let mut out = Vec::new();
+        let done = self.history.get(mark..self.cursor).unwrap_or_default();
+        done.iter().all(|c| gather(c, &mut out)).then_some(out)
     }
 
     /// Undo the last command; `false` if there is none.
@@ -1901,6 +2067,41 @@ impl Document {
     }
 
     /// The document as a scene (what `save` writes).
+    /// Write values the scene does not hold, to look at them (the
+    /// timeline's playhead): no undo step, nothing to save.
+    /// [`Self::end_preview`] puts back what was there, and must be called
+    /// before the scene is edited or written.
+    pub fn preview(&mut self, values: &[(NodeId, String, Variant)]) {
+        self.end_preview();
+        self.preview_more(values);
+    }
+
+    /// [`Self::preview`], on top of what is previewed already.
+    pub fn preview_more(&mut self, values: &[(NodeId, String, Variant)]) {
+        for (id, property, value) in values {
+            let Some(node) = self.tree.get_mut(*id) else {
+                continue;
+            };
+            let Some(before) = ember_scene::animation::read_property(node, property) else {
+                continue;
+            };
+            if ember_scene::animation::write_property(node, property, value) {
+                self.tree.touch(*id);
+                self.previewed.push((*id, property.clone(), before));
+            }
+        }
+    }
+
+    /// Put back what [`Self::preview`] wrote over.
+    pub fn end_preview(&mut self) {
+        while let Some((id, property, before)) = self.previewed.pop() {
+            if let Some(node) = self.tree.get_mut(id) {
+                ember_scene::animation::write_property(node, &property, &before);
+                self.tree.touch(id);
+            }
+        }
+    }
+
     pub fn to_scene(&self) -> Result<PackedScene, EditorError> {
         Ok(self.base.resave_with(
             &self.tree,
@@ -1964,6 +2165,7 @@ impl Document {
     /// another file than its own, the scene is a copy and gets a new uid
     /// there (two files with one uid cannot be placed in each other).
     pub fn save_as(&mut self, path: impl AsRef<Path>) -> Result<(), EditorError> {
+        self.end_preview();
         self.end_stroke();
         let path = path.as_ref();
         if self

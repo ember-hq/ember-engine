@@ -105,6 +105,18 @@ pub struct RigidPiece {
     pub mask: u32,
 }
 
+/// The top of a piece of ground, in the body's own space (metres).
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct GroundEdge {
+    /// Its ends, left to right as seen from above the ground.
+    pub ends: [Vec2; 2],
+    /// The next point of the surface past each end; `None`: an open side.
+    pub past: [Option<Vec2>; 2],
+    /// Where the ground past each end ends, straight under that end: lower
+    /// down the side is a wall.
+    pub under: [Vec2; 2],
+}
+
 impl RigidPiece {
     /// `shape` with density 1, friction 0.6, no bounce, layer and mask 1.
     pub fn new(shape: PieceShape) -> Self {
@@ -185,6 +197,13 @@ pub trait RigidServer {
     /// It keeps its place, turn and speed (no jump). Returns how many
     /// pieces were refused (too small, too thin, too many corners).
     fn replace_shapes(&mut self, body: u64, pieces: &[RigidPiece]) -> usize;
+    /// [`replace_shapes`](Self::replace_shapes) for solid ground: a box or
+    /// polygon that is one of many pieces of it comes with its top, so that
+    /// nothing catches where two pieces meet.
+    fn replace_ground(&mut self, body: u64, pieces: &[(RigidPiece, Option<GroundEdge>)]) -> usize {
+        let pieces: Vec<RigidPiece> = pieces.iter().map(|(p, _)| p.clone()).collect();
+        self.replace_shapes(body, &pieces)
+    }
     /// Change damping, gravity scale, sleep, CCD and fixed rotation (not
     /// kind, place or speed).
     fn set_settings(&mut self, body: u64, def: &RigidBodyDef);
@@ -199,6 +218,14 @@ pub trait RigidServer {
     fn set_velocity(&mut self, body: u64, linear: Vec2, angular: f32);
     fn set_awake(&mut self, body: u64, awake: bool);
     fn state(&self, body: u64) -> Option<RigidState>;
+    /// How hard it is to turn, about its centre of mass (kg·m²).
+    fn inertia(&self, _body: u64) -> f32 {
+        0.0
+    }
+    /// Its centre of mass in the world: what it turns about.
+    fn centre(&self, body: u64) -> Option<Vec2> {
+        self.state(body).map(|s| s.position)
+    }
     /// Newton seconds at `point` (world) or the centre of mass.
     fn apply_impulse(&mut self, body: u64, impulse: Vec2, point: Option<Vec2>);
     /// Newtons for the next step, at `point` (world) or the centre of mass.
@@ -360,6 +387,21 @@ impl RigidServer for EmberRigid {
         self.world.replace_shapes(body, &pieces)
     }
 
+    fn replace_ground(&mut self, body: u64, pieces: &[(RigidPiece, Option<GroundEdge>)]) -> usize {
+        let pieces: Vec<(phys::Piece, Option<phys::GroundEdge>)> = pieces
+            .iter()
+            .map(|(p, g)| {
+                let edge = g.map(|g| phys::GroundEdge {
+                    ends: g.ends.map(to_p),
+                    past: g.past.map(|p| p.map(to_p)),
+                    under: g.under.map(to_p),
+                });
+                (piece(p), edge)
+            })
+            .collect();
+        self.world.replace_ground_shapes(body, &pieces)
+    }
+
     fn set_settings(&mut self, body: u64, def: &RigidBodyDef) {
         self.world.set_settings(body, &body_settings(def));
     }
@@ -396,6 +438,14 @@ impl RigidServer for EmberRigid {
             angular_velocity: s.angular_velocity,
             awake: s.awake,
         })
+    }
+
+    fn inertia(&self, body: u64) -> f32 {
+        self.world.inertia(body)
+    }
+
+    fn centre(&self, body: u64) -> Option<Vec2> {
+        self.world.center_of_mass(body).map(from_p)
     }
 
     fn apply_impulse(&mut self, body: u64, impulse: Vec2, point: Option<Vec2>) {

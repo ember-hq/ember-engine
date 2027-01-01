@@ -177,6 +177,23 @@ impl<'a> NodeContext<'a> {
         &mut *self.audio
     }
 
+    /// Play `clip` from a place (ADR-157): see
+    /// [`NodeTree::play_sound`].
+    pub fn play_sound(
+        &mut self,
+        clip: ember_servers::AudioClipId,
+        options: ember_servers::PlayOptions,
+        hearing: crate::Hearing,
+    ) -> ember_servers::SoundId {
+        self.tree
+            .play_sound(self.audio, self.rendering, clip, options, hearing)
+    }
+
+    /// Move a placed sound ([`NodeTree::move_sound`]).
+    pub fn move_sound(&mut self, sound: ember_servers::SoundId, to: Vec2) -> bool {
+        self.tree.move_sound(sound, to)
+    }
+
     /// Stop `sound` when the current node leaves the tree
     /// (`NodeTree::own_sound`).
     pub fn own_sound(&mut self, sound: ember_servers::SoundId) {
@@ -187,6 +204,12 @@ impl<'a> NodeContext<'a> {
     /// when the node leaves the tree (`NodeTree::own_texture`).
     pub fn own_texture(&mut self, texture: ember_servers::TextureId) {
         self.tree.own_texture(self.current, texture);
+    }
+
+    /// Tie a shader the current node made for itself to it, as
+    /// [`own_texture`](Self::own_texture) does.
+    pub fn own_shader(&mut self, shader: ember_servers::ShaderId) {
+        self.tree.own_shader(self.current, shader);
     }
 
     /// Untie a texture [`own_texture`](Self::own_texture) tied (the node
@@ -234,8 +257,19 @@ impl<'a> NodeContext<'a> {
         to: Vec2,
         mask: u32,
     ) -> Option<(ember_servers::physics::RayHit, Option<NodeId>)> {
+        // Matter answers by its pixels, wherever it is; the ground it has
+        // round bodies is left out.
+        let matter = crate::matter_bodies::ray(self.tree, from, to, mask);
         let mask = ember_servers::CollisionMask::from_bits(mask);
-        let hit = self.physics.raycast(from, to, mask)?;
+        let world = self.tree.physics_world();
+        let hit = self
+            .physics
+            .raycast_except(from, to, mask, &|h| world.is_matter(h));
+        let hit = match (hit, matter) {
+            (Some(hit), Some((m, _))) if hit.distance <= m.distance => hit,
+            (_, Some((m, id))) => return Some((m, Some(id))),
+            (hit, None) => hit?,
+        };
         // The server does not say whose shape it was: ask what lies at
         // the point, a hair inside.
         let probe = ember_servers::physics::Shape::Circle { radius: 0.01 };
@@ -243,6 +277,7 @@ impl<'a> NodeContext<'a> {
             .physics
             .query_overlaps(&probe, hit.point - hit.normal * 0.005, mask)
             .into_iter()
+            .filter(|h| !self.tree.physics_world().is_matter(*h))
             .find_map(|h| self.tree.physics_world().body_of(h));
         Some((hit, body))
     }

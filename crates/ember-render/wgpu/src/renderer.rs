@@ -36,9 +36,10 @@ use ember_servers::mesh::shapes::Shape;
 use ember_servers::rounded::{self, RoundedMesh};
 use ember_servers::text::{Fonts, GlyphQuad};
 use ember_servers::{
-    BlendMode, Camera2d, Circle, ClipStack, ColorVertex, FontId, Light, Material, Outlines,
-    ParamKind, RenderFeature, RenderStats, RenderingServer, ServerError, ShaderCode, ShaderId,
-    ShaderTarget, SpriteFx, TextMetrics, TextureFilter, TextureId, TransformStack, shader,
+    BlendMode, Camera2d, Circle, ClipStack, ColorVertex, FontId, Light, Material, MeshVertex,
+    Outlines, ParamKind, RenderFeature, RenderStats, RenderingServer, ServerError, ShaderCode,
+    ShaderId, ShaderTarget, SpriteFx, TextMetrics, TextureFilter, TextureId, TransformStack,
+    shader,
 };
 use glam::{Affine2, Vec2};
 
@@ -863,10 +864,24 @@ impl WgpuRenderer {
         self.vertices.extend_from_slice(corners);
         self.indices
             .extend(indices.iter().map(|i| base + u32::from(*i)));
-        self.stats.vertices += corners.len() as u64;
+        self.emitted(source, look, scissor, corners.len(), first);
+    }
+
+    /// Say how to draw the indices from `first` on, just laid down with
+    /// `corners` vertices.
+    fn emitted(
+        &mut self,
+        source: Source,
+        look: Look,
+        scissor: Option<(u32, u32, u32, u32)>,
+        corners: usize,
+        first: u32,
+    ) {
+        let count = self.indices.len() as u32 - first;
+        self.stats.vertices += corners as u64;
         match self.calls.last_mut() {
             Some(c) if c.source == source && c.look == look && c.scissor == scissor => {
-                c.count += indices.len() as u32;
+                c.count += count;
             }
             last => {
                 if last.is_some_and(|c| c.source != source) {
@@ -875,7 +890,7 @@ impl WgpuRenderer {
                 self.stats.batches += 1;
                 self.calls.push(Call {
                     first,
-                    count: indices.len() as u32,
+                    count,
                     source,
                     look,
                     scissor,
@@ -2016,6 +2031,46 @@ impl RenderingServer for WgpuRenderer {
         self.circle_buffers = buffers;
     }
 
+    fn draw_dots(&mut self, texture: TextureId, dots: &[Circle]) {
+        self.begin_draw();
+        if dots.is_empty() || !self.textures.contains_key(&texture.raw()) {
+            return;
+        }
+        let (cam, model) = (self.draw_cam, self.model);
+        // Straight into the frame's lists: a hundred thousand are eight
+        // megabytes, not to be copied twice.
+        let base = self.vertices.len() as u32;
+        let first = self.indices.len() as u32;
+        self.vertices.reserve(dots.len() * 4);
+        self.indices.reserve(dots.len() * 6);
+        let turn = model.map_or(glam::Mat2::IDENTITY, |m| m.matrix2);
+        for (n, d) in dots.iter().enumerate() {
+            let at = cam.world_to_screen(d.center);
+            let at = model.map_or(at, |m| m.transform_point2(at));
+            let r = cam.length(d.radius);
+            let (x, y) = (turn.x_axis * r, turn.y_axis * r);
+            let color = bytes(d.color);
+            let corner = |p: Vec2, uv: [f32; 2]| Vertex {
+                position: [p.x, p.y],
+                uv,
+                color,
+            };
+            self.vertices.extend([
+                corner(at - x - y, [0.0, 0.0]),
+                corner(at + x - y, [1.0, 0.0]),
+                corner(at + x + y, [1.0, 1.0]),
+                corner(at - x + y, [0.0, 1.0]),
+            ]);
+            let from = base + n as u32 * 4;
+            self.indices
+                .extend(QUAD_INDICES.map(|i| from + u32::from(i)));
+        }
+        self.stats.sprites += dots.len() as u64;
+        let (look, scissor) = (self.look(), self.scissor());
+        let source = Source::Texture(texture.raw());
+        self.emitted(source, look, scissor, dots.len() * 4, first);
+    }
+
     fn draw_circle_outline(&mut self, center: Vec2, radius: f32, thickness: f32, color: Color) {
         self.begin_draw();
         let c = self.draw_cam.world_to_screen(center);
@@ -2166,6 +2221,48 @@ impl RenderingServer for WgpuRenderer {
         indices.clear();
         self.shape.indices = indices;
         self.corners = corners;
+    }
+
+    fn draw_mesh(&mut self, texture: TextureId, vertices: &[MeshVertex], indices: &[u16]) {
+        self.begin_draw();
+        let Some((picture, _)) = self.textures.get(&texture.raw()) else {
+            return;
+        };
+        let size = Vec2::new(picture.width as f32, picture.height as f32);
+        // What sixteen-bit indices can name.
+        if vertices.len() > usize::from(u16::MAX) + 1 {
+            return;
+        }
+        let cam = self.draw_cam;
+        let corners: Vec<Vertex> = vertices
+            .iter()
+            .map(|v| {
+                let p = self.place(cam.world_to_screen(v.pos));
+                let uv = v.uv / size;
+                Vertex {
+                    position: [p.x, p.y],
+                    uv: [uv.x, uv.y],
+                    color: bytes(v.color),
+                }
+            })
+            .collect();
+        let indices: Vec<u16> = indices
+            .as_chunks::<3>()
+            .0
+            .iter()
+            .filter(|t| t.iter().all(|&i| usize::from(i) < corners.len()))
+            .flatten()
+            .copied()
+            .collect();
+        if indices.is_empty() {
+            return;
+        }
+        if self.relief_under() {
+            let spot = corners.iter().map(|v| (Vec2::from(v.position), v.color[3]));
+            let spot: Vec<(Vec2, u8)> = spot.collect();
+            self.note_flat(&spot, &indices);
+        }
+        self.emit(Source::Texture(texture.raw()), &corners, &indices);
     }
 
     fn draw_sprite(&mut self, texture: TextureId, dst: Rect, src: Option<Rect>, tint: Color) {

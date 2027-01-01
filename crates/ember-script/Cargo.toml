@@ -11,6 +11,7 @@ publish.workspace = true
 ember-input.workspace = true
 ember-core.workspace = true
 ember-scene.workspace = true
+ember-matter.workspace = true
 ember-assets.workspace = true
 # The sound `audio.play` gives back (its id and server).
 ember-servers.workspace = true

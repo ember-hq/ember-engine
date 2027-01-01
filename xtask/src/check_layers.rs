@@ -61,6 +61,8 @@ const ALLOWED: &[(&str, &[&str])] = &[
             "ember-core",
             "ember-input",
             "ember-macros",
+            // Matter2D steps and draws it (ADR-153).
+            "ember-matter",
             // Its tests write Aseprite files with the builder (v0.5 A1).
             "ember-aseprite",
         ],
@@ -123,6 +125,8 @@ const ALLOWED: &[(&str, &[&str])] = &[
     // It depends on nothing, not even ember-core, so it stays a plain
     // library anyone can read and test alone.
     ("ember-physics", &[]),
+    // L0 as well: the world of live pixels (ADR-153).
+    ("ember-matter", &[]),
     ("ember-macros", &[]), // ADR-016: proc-macro hygiene
     ("ember-core", &[]),
     // L3: the script VM (ADR-068); S1 adds the scene, input and asset links.
@@ -130,6 +134,8 @@ const ALLOWED: &[(&str, &[&str])] = &[
         "ember-script",
         &[
             "ember-scene",
+            // Matter by its names (ADR-153).
+            "ember-matter",
             "ember-servers",
             "ember-assets",
             "ember-input",

@@ -162,6 +162,14 @@ pub trait Node: Object + NodeName {
         false
     }
 
+    /// `true` for a node whose subtree is drawn together
+    /// ([`Skeleton2D`](crate::Skeleton2D), ADR-156): its nodes' `z` order
+    /// them among themselves, and the group sorts at this node's `z`. A
+    /// group inside a group is part of the outer one. Default `false`.
+    fn draws_as_group(&self) -> bool {
+        false
+    }
+
     /// `true` for UI: controls and `UiRoot` (ember-ui says so). The
     /// profiler counts their `process` and `draw` as UI (v0.4 D3).
     fn is_ui(&self) -> bool {
@@ -219,6 +227,13 @@ pub trait Node: Object + NodeName {
     /// maps the node's own to it ([`Light2D`](crate::Light2D)).
     fn light(&self, _space: glam::Affine2) -> Option<ember_servers::Light> {
         None
+    }
+
+    /// Every light this node casts in that dark: [`light`](Self::light)'s,
+    /// or more for a node whose fires come and go
+    /// ([`Matter2D`](crate::Matter2D)).
+    fn lights(&self, space: glam::Affine2, out: &mut Vec<ember_servers::Light>) {
+        out.extend(self.light(space));
     }
 
     /// `true` for a node that stops the light of a `Light2D` whose

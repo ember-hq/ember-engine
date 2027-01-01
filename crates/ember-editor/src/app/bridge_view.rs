@@ -10,6 +10,7 @@
 use super::{EditorApp, MenuBar, game_canvas, node_mut, set_button, set_visible};
 use crate::bridge::{Bridge, Call, Event, PictureAsk, Reply, SessionAt};
 use crate::play::OutputLine;
+use ember_core::Variant;
 use ember_scene::{DrawContext, NodeContext, NodeId};
 use ember_ui::prelude::*;
 use serde_json::{Map, Value, json};
@@ -175,6 +176,43 @@ impl EditorApp {
         self.bridge.chip = text;
     }
 
+    /// The MCP animation tools: [`crate::animations::run`].
+    fn bridge_animation(&mut self, args: &Value, op: &str, who: &str) -> Reply {
+        let Some(root) = self.files_root() else {
+            return Err("no game is open".into());
+        };
+        let Value::Object(given) = args else {
+            return Err("the arguments are an object".into());
+        };
+        let args: crate::animations::Args = given
+            .iter()
+            .map(|(k, v)| (k.clone(), variant_of(v)))
+            .collect();
+        let out = crate::animations::run(&root, op, &args)?;
+        if op != "read" && op != "machines" {
+            self.status = format!("{who} changed an animation");
+        }
+        Ok(json_of(&out))
+    }
+
+    fn bridge_sound(&mut self, args: &Value, op: &str, who: &str) -> Reply {
+        let Some(root) = self.files_root() else {
+            return Err("no game is open".into());
+        };
+        let Value::Object(given) = args else {
+            return Err("the arguments are an object".into());
+        };
+        let args: crate::animations::Args = given
+            .iter()
+            .map(|(k, v)| (k.clone(), variant_of(v)))
+            .collect();
+        let out = crate::sounds::run(&root, op, &args)?;
+        if op != "read" {
+            self.status = format!("{who} changed the sound mix");
+        }
+        Ok(json_of(&out))
+    }
+
     /// One call, on the editor's thread. `None`: answered later (a
     /// picture, after the next draw).
     fn bridge_call(&mut self, call: &Call, ctx: &mut NodeContext) -> Option<Reply> {
@@ -194,6 +232,33 @@ impl EditorApp {
             "select" => self.bridge_select(args, who),
             "run_luau" if self.play.is_some() => editing().map(|()| Value::Null),
             "run_luau" => self.bridge_luau(args, who, ctx),
+            "animation_read" if args["machines"] == true => {
+                self.bridge_animation(args, "machines", who)
+            }
+            "animation_read" => self.bridge_animation(args, "read", who),
+            "animation_change" => {
+                let op = args["op"].as_str().unwrap_or_default();
+                match op {
+                    "set" | "remove" | "set_key" | "remove_key" | "move_key" | "set_machine"
+                    | "remove_machine" => self.bridge_animation(args, op, who),
+                    _ => Err("`op` is set, remove, set_key, remove_key, move_key, \
+                         set_machine or remove_machine"
+                        .into()),
+                }
+            }
+            "sound_read" => self.bridge_sound(args, "read", who),
+            "sound_change" => {
+                let op = args["op"].as_str().unwrap_or_default();
+                match op {
+                    "set_group" | "remove_group" | "set_ducking" | "remove_ducking"
+                    | "set_clip" | "remove_clip" => self.bridge_sound(args, op, who),
+                    _ => Err(
+                        "`op` is set_group, remove_group, set_ducking, remove_ducking, \
+                         set_clip or remove_clip"
+                            .into(),
+                    ),
+                }
+            }
             "console" => self.bridge_console(args, who, ctx),
             "picture" => {
                 let max_side = args["max_side"].as_u64().unwrap_or(1024).clamp(64, 4096) as u32;
@@ -691,4 +756,34 @@ fn clip(text: &str, max: usize) -> String {
     let mut out: String = text.chars().take(max).collect();
     out.push('…');
     out
+}
+
+fn variant_of(v: &Value) -> Variant {
+    match v {
+        Value::Null => Variant::Nil,
+        Value::Bool(b) => Variant::Bool(*b),
+        Value::Number(n) => match n.as_i64() {
+            Some(i) => Variant::Int(i),
+            None => Variant::Float(n.as_f64().unwrap_or_default()),
+        },
+        Value::String(s) => Variant::String(s.clone()),
+        Value::Array(a) => Variant::Array(a.iter().map(variant_of).collect()),
+        Value::Object(o) => {
+            Variant::Map(o.iter().map(|(k, v)| (k.clone(), variant_of(v))).collect())
+        }
+    }
+}
+
+fn json_of(v: &Variant) -> Value {
+    match v {
+        Variant::Bool(b) => json!(b),
+        Variant::Int(i) => json!(i),
+        Variant::Float(f) => json!(f),
+        Variant::String(s) | Variant::ObjectRef(s) => json!(s),
+        Variant::Vec2(v) => json!([v.x, v.y]),
+        Variant::Color(c) => json!([c.r, c.g, c.b, c.a]),
+        Variant::Array(a) => Value::Array(a.iter().map(json_of).collect()),
+        Variant::Map(m) => Value::Object(m.iter().map(|(k, v)| (k.clone(), json_of(v))).collect()),
+        _ => Value::Null,
+    }
 }

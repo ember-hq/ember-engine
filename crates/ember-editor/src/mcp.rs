@@ -354,6 +354,115 @@ fn tools() -> Vec<Tool> {
                 .into(),
             schema: no_args(),
         },
+        Tool {
+            name: "animation_read",
+            title: "Read animations",
+            op: "animation_read",
+            read_only: true,
+            description: "The animations of one .eanim file of the game, which an AnimationPlayer \
+                node plays: each animation's length, repeat and tracks. A value track has a node \
+                (a path from the player's root), a property and keys {at, value, ease}; a call \
+                track a node and keys {at, method, args}; the sound track keys {at, clip, volume, \
+                pitch}. With machines: true, the file's state machines instead."
+                .into(),
+            schema: json!({
+                "type": "object",
+                "properties": {
+                    "file": { "type": "string", "description": "From the game folder, ending in .eanim." },
+                    "machines": { "type": "boolean" },
+                },
+                "required": ["file"],
+                "additionalProperties": false,
+            }),
+        },
+        Tool {
+            name: "animation_change",
+            title: "Change an animation",
+            op: "animation_change",
+            read_only: false,
+            description: "Change one animation of a .eanim file, written at once; the timeline \
+                panel shows it and its Undo takes it back. op: set (make the animation, and the \
+                file, or change length/repeat), remove, set_key, remove_key, move_key. A key with \
+                node and property moves that property (value: a number, true/false, text, [x, y] \
+                or [r, g, b, a]); with method it calls a script method; with clip it plays a \
+                sound. For remove_key and move_key, node and property name the track, node alone \
+                the calls, neither the sounds. set_machine makes or replaces a state machine \
+                (name, start, states, transitions) and remove_machine takes one out."
+                .into(),
+            schema: json!({
+                "type": "object",
+                "properties": {
+                    "file": { "type": "string", "description": "From the game folder, ending in .eanim." },
+                    "op": { "type": "string", "enum": ["set", "remove", "set_key", "remove_key", "move_key", "set_machine", "remove_machine"] },
+                    "name": { "type": "string", "description": "The animation, or the machine." },
+                    "start": { "type": "string", "description": "set_machine: the first state." },
+                    "states": { "type": "object", "description": "set_machine: name to an animation, or to {animation, speed}." },
+                    "transitions": { "type": "array", "description": "set_machine: {from, to, blend, at_end, when}; from may be *; when lists [param] (a trigger) or [param, is|not|above|below, value]." },
+                    "length": { "type": "number", "description": "set: seconds." },
+                    "repeat": { "type": "string", "enum": ["Once", "Loop", "PingPong"] },
+                    "at": { "type": "number", "description": "set_key, remove_key: seconds." },
+                    "from": { "type": "number", "description": "move_key: the key's time now." },
+                    "to": { "type": "number", "description": "move_key: its new time." },
+                    "node": { "type": "string", "description": "From the player's root; `.` is the root." },
+                    "property": { "type": "string" },
+                    "value": { "description": "set_key on a property." },
+                    "ease": { "description": "A name (Linear, CubicOut, Hold, ...) or [x1, y1, x2, y2]." },
+                    "method": { "type": "string" },
+                    "args": { "type": "array" },
+                    "clip": { "type": "string" },
+                    "volume": { "type": "number" },
+                    "pitch": { "type": "number" },
+                },
+                "required": ["file", "op", "name"],
+                "additionalProperties": false,
+            }),
+        },
+        Tool {
+            name: "sound_read",
+            title: "Read the sound mix",
+            op: "sound_read",
+            read_only: true,
+            description: "The game's sound mix, sound.emix: volume groups (volume 0 to 1, parent, \
+                near and reach in pixels for sounds with a place, effects), ducking rules (lower \
+                a group while anything sounds under another) and clips (which group a file or \
+                folder plays in). To hear what a game does without ears: \
+                ember-editor play <game> --sound out.wav writes the sound and prints a report."
+                .into(),
+            schema: no_args(),
+        },
+        Tool {
+            name: "sound_change",
+            title: "Change the sound mix",
+            op: "sound_change",
+            read_only: false,
+            description: "Change sound.emix, checked and written at once; the Sound tab shows it \
+                and its Undo takes it back. set_group makes a group or changes what is given \
+                (effects is the whole list, of {type: Echo, seconds, feedback, mix}, {type: \
+                LowPass, hertz}, {type: HighPass, hertz}); set_ducking takes lower, under, to, \
+                attack, release; set_clip takes path (a folder ends in /) and group."
+                .into(),
+            schema: json!({
+                "type": "object",
+                "properties": {
+                    "op": { "type": "string", "enum": ["set_group", "remove_group", "set_ducking", "remove_ducking", "set_clip", "remove_clip"] },
+                    "name": { "type": "string", "description": "set_group, remove_group: the group." },
+                    "volume": { "type": "number" },
+                    "parent": { "type": "string", "description": "A group; empty is the master." },
+                    "near": { "type": "number" },
+                    "reach": { "type": "number" },
+                    "effects": { "type": "array" },
+                    "lower": { "type": "string" },
+                    "under": { "type": "string" },
+                    "to": { "type": "number" },
+                    "attack": { "type": "number" },
+                    "release": { "type": "number" },
+                    "path": { "type": "string" },
+                    "group": { "type": "string" },
+                },
+                "required": ["op"],
+                "additionalProperties": false,
+            }),
+        },
     ]
 }
 

@@ -182,6 +182,53 @@ with more than 8 corners are left out.
 a notch and a back cut on a hinge, then sawn into logs, on a procgen
 ground made in chunks.
 
+## Sand and other loose grains
+
+A `Grains2D` is a box of small round grains, up to 100,000 of them: sand,
+corn, beads. They are not nodes and turn no corners, but each has a mass
+and friction: they fall, pile up at a slope, run through gaps, and push the
+bodies they meet, which push back.
+
+```lua
+function ready(self)
+  -- A heap: 200 × 60 pixels full of grains.
+  self:get_node("Sand"):fill_grains(vec2(100, 240), vec2(200, 60))
+end
+
+function physics_process(self, dt)
+  -- A stream out of a pipe.
+  self:get_node("Sand"):pour_grains(vec2(160, 20), 6, 10, vec2(0, 200))
+end
+```
+
+| | |
+|---|---|
+| `size` | the box they live in, from the node's place; a grain that leaves it is gone |
+| `grain_size` | how wide one is, in pixels |
+| `friction` | 0 runs like water, 0.6 piles up like sand |
+| `density` | as a `RigidBody2D`'s: a crate lighter than the sand rides on it |
+| `sub_steps` | 1; more keep fast grains and thin bodies apart, and cost as much more time |
+| `collision_mask` | the layers whose bodies they meet: static, kinematic, rigid, tile maps |
+| `max_grains` | pouring stops there |
+
+`fill_grains`, `pour_grains`, `push_grains`, `blast_grains`,
+`remove_grains` and `count_grains` take world positions.
+
+A wheel on a `HingeJoint2D` to the world or to a body that is not rigid is
+turned by them and stays on its axle.
+
+A wall has to be thicker than about four grains, or fast ones get
+through it. A body the grains press on does not fall asleep. A
+`KinematicBody2D` moved with `move_and_slide` pushes through the grains
+and does not stand on them.
+
+The work is shared by the processor's cores, so a big heap is for
+computers; a web page has one core for it.
+
+`crates/ember-player/hourglass` is 100,000 of them in a glass that turns
+over, with wheels, crates and critters among them: `make player
+PROJECT=crates/ember-player/hourglass`.
+
 ## Determinism
 
 The same scene with the same input gives the same result, bit for bit, on

@@ -30,6 +30,7 @@
 //! reload in place. A changed scene file can't be patched into a
 //! running tree: `watch` names it and the editor restarts Play.
 
+use crate::listening::Listening;
 use crate::{Document, EditorError};
 use ember_assets::AssetServer;
 use ember_core::ClassDB;
@@ -40,6 +41,7 @@ use ember_scene::ScriptHost;
 use ember_scene::{
     DrawContext, NodeId, NodeTree, SceneChange, SceneLibrary, Servers, attach_resources,
 };
+use ember_servers::AudioServer;
 use ember_servers::{LinearPhysics, MockAudio, RenderingServer};
 use std::cell::RefCell;
 use std::collections::HashMap;
@@ -142,6 +144,8 @@ pub struct PlaySession {
     running_file: Option<PathBuf>,
     /// Scene changes since Play started.
     scene_changes: u32,
+    /// Frames played, for what sounds.
+    sound_frames: u32,
     /// This session among those of the editor's life.
     serial: u64,
 }
@@ -274,7 +278,7 @@ impl PlaySession {
             tree,
             backends: Backends {
                 physics: LinearPhysics::new(),
-                audio: MockAudio::new(),
+                audio: crate::backend::play_audio(),
                 input: Input::default(),
                 steps: StepInput::new(),
             },
@@ -293,10 +297,16 @@ impl PlaySession {
             origins,
             running_file: doc.path().map(canonical),
             scene_changes: 0,
+            sound_frames: 0,
             serial: NEXT_SESSION.fetch_add(1, Ordering::Relaxed),
         };
         play.tree.set_action_map(play.base_actions.clone());
         play.sync_scene_actions();
+        // The project's volume groups, for the scripts that name them.
+        if let Some(assets) = &play.assets {
+            let mix = ember_scene::sound_mix::project_mix(assets);
+            ember_servers::AudioServer::set_mix(&mut play.backends.audio, &mix);
+        }
         // Sets found next to the scene, for maps the project's paths
         // missed, before `ready` loads their atlas.
         play.resolve_tile_sets();
@@ -350,8 +360,18 @@ impl PlaySession {
     }
 
     /// The sounds the muted game asked for.
+    ///
+    /// # Panics
+    ///
+    /// In a window, where the sounds are really played: ask
+    /// [`hearing`](Self::hearing).
     pub fn audio(&self) -> &MockAudio {
-        &self.backends.audio
+        self.backends.audio.mock().expect("a muted Play")
+    }
+
+    /// What sounds now, and where to mute it.
+    pub fn hearing(&mut self) -> &mut Listening {
+        &mut self.backends.audio
     }
 
     /// The game's safe area in canvas units (the project's pretend
@@ -412,6 +432,9 @@ impl PlaySession {
             }
             self.tree.process(&mut servers, dt);
         });
+        self.sound_frames = self.sound_frames.wrapping_add(1);
+        self.backends.audio.tick(self.sound_frames);
+        self.backends.audio.flush();
         match self.apply_scene_change(rendering, classes) {
             PlayStep::Running if self.tree.quit_requested() => PlayStep::Quit,
             step => step,
@@ -761,10 +784,10 @@ pub(crate) fn canonical(path: &std::path::Path) -> PathBuf {
     std::fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf())
 }
 
-/// The play tree's own servers: muted audio, fresh physics, its input.
+/// The play tree's own servers: its sound, fresh physics, its input.
 struct Backends {
     physics: LinearPhysics,
-    audio: MockAudio,
+    audio: Listening,
     input: Input,
     /// `input` as physics steps see it (ADR-088).
     steps: StepInput,

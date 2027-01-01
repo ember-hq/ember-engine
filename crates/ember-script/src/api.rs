@@ -29,6 +29,7 @@
 //! | `tree.view_size()` | the screen's size in screen units, grown by the canvas fit |
 //! | `audio.play(clip, volume?, pitch?)` | play a sound once |
 //! | `audio.set_master_volume(v)` / `audio.master_volume()` | every sound, 0..1 |
+//! | `audio.set_group_volume(g, v)` / `audio.group_volume(g)` | one volume group |
 //! | `physics.ray(from, to, mask?)` | the first body on a line, where and on which side |
 //! | `time.now()` / `time.delta()` / `time.frame()` | the tree's clock |
 //! | `time.real_delta()` / `time.real_now()` | real seconds, the time scale aside (v0.5 E1) |
@@ -54,7 +55,8 @@ use crate::ScriptVm;
 use crate::host::Shared;
 use crate::node::{NodeHandle, located};
 use ember_core::Variant;
-use ember_servers::{AudioServer, SoundId};
+use ember_scene::{Hearing, SoundSource};
+use ember_servers::{AudioServer, PlayOptions, SoundId};
 use glam::Vec2;
 use mlua::{AnyUserData, FromLua, Function, Lua, Table, UserData, UserDataMethods, Value, Vector};
 use std::rc::{Rc, Weak};
@@ -1103,6 +1105,85 @@ impl UserData for Sound {
         methods.add_method("is_playing", |_, this, ()| {
             this.audio(|a, id| a.is_playing(id))
         });
+        methods.add_method("set_position", |lua, this, to: Vector| {
+            let shared = this
+                .shared
+                .upgrade()
+                .ok_or_else(|| mlua::Error::runtime("the game of this sound is gone"))?;
+            let moved =
+                shared.with_ctx(|ctx, _| ctx.move_sound(this.id, Vec2::new(to.x(), to.y())))?;
+            if moved {
+                Ok(())
+            } else {
+                Err(located(
+                    lua,
+                    "`sound:set_position`: this sound has no place: give `at` when playing it"
+                        .to_string(),
+                ))
+            }
+        });
+    }
+}
+
+/// What `audio.play`'s last argument asks for.
+#[derive(Default)]
+struct Asked {
+    group: String,
+    at: Option<Vec2>,
+    near: f32,
+    reach: f32,
+}
+
+fn play_asked(options: &Table) -> Result<Asked, String> {
+    let mut asked = Asked::default();
+    let pixels = |key: &str, value: &mlua::Value| {
+        let number = match value {
+            mlua::Value::Number(n) => *n as f32,
+            mlua::Value::Integer(n) => *n as f32,
+            _ => -1.0,
+        };
+        (number >= 0.0 && number.is_finite())
+            .then_some(number)
+            .ok_or_else(|| format!("`{key}` is a number of pixels"))
+    };
+    for pair in options.pairs::<String, mlua::Value>() {
+        let (key, value) = pair.map_err(|e| e.to_string())?;
+        match (key.as_str(), &value) {
+            ("group", mlua::Value::String(name)) => asked.group = name.to_string_lossy(),
+            ("group", _) => return Err("`group` is a name".into()),
+            ("at", mlua::Value::Vector(at)) => asked.at = Some(Vec2::new(at.x(), at.y())),
+            ("at", _) => return Err("`at` is a vec2".into()),
+            ("near", value) => asked.near = pixels("near", value)?,
+            ("reach", value) => asked.reach = pixels("reach", value)?,
+            _ => {
+                return Err(format!(
+                    "there is no option `{key}` (there are `group`, `at`, `near`, `reach`)"
+                ));
+            }
+        }
+    }
+    Ok(asked)
+}
+
+/// Whether the group a sound of `path` would play in has a distance.
+fn group_reaches(audio: &dyn AudioServer, group: &str, path: &str) -> bool {
+    let group = (!group.is_empty()).then_some(group);
+    audio
+        .mix()
+        .is_some_and(|mix| mix.hearing(mix.group_of(group, Some(path), false)).1 > 0.0)
+}
+
+/// Refuse a group the mix does not have: a typo would be silent.
+fn check_group(audio: &dyn AudioServer, group: &str) -> Result<(), String> {
+    match audio.mix() {
+        Some(mix) if !group.is_empty() && mix.group(group).is_none() => {
+            let names: Vec<&str> = mix.groups().iter().map(|g| g.name.as_str()).collect();
+            Err(format!(
+                "there is no group `{group}` (there are: {})",
+                names.join(", ")
+            ))
+        }
+        _ => Ok(()),
     }
 }
 
@@ -1112,7 +1193,18 @@ fn audio(lua: &Lua, shared: &Rc<Shared>) -> mlua::Result<Table> {
     t.raw_set(
         "play",
         lua.create_function(
-            move |lua, (path, volume, pitch): (String, Option<f32>, Option<f32>)| {
+            move |lua,
+                  (path, volume, pitch, options): (
+                String,
+                Option<f32>,
+                Option<f32>,
+                Option<Table>,
+            )| {
+                let asked = match &options {
+                    Some(options) => play_asked(options)
+                        .map_err(|e| located(lua, format!("`audio.play`: {e}")))?,
+                    None => Asked::default(),
+                };
                 let cached = s.clips.borrow().get(&path).map(|h| h.get().id);
                 let played = s.with_ctx(|ctx, _| {
                     let clip = match cached {
@@ -1129,11 +1221,28 @@ fn audio(lua: &Lua, shared: &Rc<Shared>) -> mlua::Result<Table> {
                             id
                         }
                     };
-                    Ok::<_, String>(ctx.audio().play(
-                        clip,
-                        volume.unwrap_or(1.0),
-                        pitch.unwrap_or(1.0),
-                    ))
+                    check_group(ctx.audio(), &asked.group)?;
+                    let options = PlayOptions::new()
+                        .volume(volume.unwrap_or(1.0))
+                        .pitch(pitch.unwrap_or(1.0))
+                        .group(&asked.group)
+                        .path(&path);
+                    let Some(at) = asked.at else {
+                        return Ok::<_, String>(ctx.audio().play_with(clip, &options));
+                    };
+                    if asked.reach <= 0.0 && !group_reaches(ctx.audio(), &asked.group, &path) {
+                        return Err(
+                            "`at` needs a distance: give `reach`, or give its group one in \
+                             sound.emix"
+                                .to_string(),
+                        );
+                    }
+                    let hearing = Hearing {
+                        source: SoundSource::At(at),
+                        own: (asked.near, asked.reach),
+                        of_group: true,
+                    };
+                    Ok(ctx.play_sound(clip, options, hearing))
                 })?;
                 let sound =
                     played.map_err(|e| located(lua, format!("`audio.play`: {path}: {e}")))?;
@@ -1167,6 +1276,29 @@ fn audio(lua: &Lua, shared: &Rc<Shared>) -> mlua::Result<Table> {
                 Ok::<_, String>(ctx.audio().is_clip_ready(clip))
             })?;
             ready.map_err(|e| located(lua, format!("`audio.is_ready`: {path}: {e}")))
+        })?,
+    )?;
+    let s = shared.clone();
+    t.raw_set(
+        "set_group_volume",
+        lua.create_function(move |lua, (group, volume): (String, f32)| {
+            let set = s.with_ctx(|ctx, _| {
+                check_group(ctx.audio(), &group)?;
+                ctx.audio().set_group_volume(&group, volume);
+                Ok::<_, String>(())
+            })?;
+            set.map_err(|e| located(lua, format!("`audio.set_group_volume`: {e}")))
+        })?,
+    )?;
+    let s = shared.clone();
+    t.raw_set(
+        "group_volume",
+        lua.create_function(move |lua, group: String| {
+            let volume = s.with_ctx(|ctx, _| {
+                check_group(ctx.audio(), &group)?;
+                Ok::<_, String>(ctx.audio().group_volume(&group))
+            })?;
+            volume.map_err(|e| located(lua, format!("`audio.group_volume`: {e}")))
         })?,
     )?;
     let s = shared.clone();

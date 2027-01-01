@@ -83,6 +83,54 @@ pub trait SceneEditor {
     fn set_script(&mut self, node: &str, script: Option<&str>) -> Result<(), String>;
     fn set_group(&mut self, node: &str, group: &str, on: bool) -> Result<(), String>;
     fn connect(&mut self, from: &str, signal: &str, to: &str, method: &str) -> Result<(), String>;
+    /// Keep (`keep`) or go back to the rest pose of the bones of `node`
+    /// and under it. How many bones.
+    fn rest_pose(&mut self, _node: &str, _keep: bool) -> Result<usize, String> {
+        Err("no bones here".into())
+    }
+    /// Write the pictures of the skeleton `node` as the skin `name`.
+    /// How many parts.
+    fn save_skin(&mut self, _node: &str, _name: &str) -> Result<usize, String> {
+        Err("no skins here".into())
+    }
+    /// Make the mesh of a `Sprite` or `Mesh2D`. How many corners.
+    fn make_mesh(&mut self, _node: &str, _spacing: f32) -> Result<usize, String> {
+        Err("no meshes here".into())
+    }
+    /// Give or take a bone's hold on the corners near a point of the
+    /// picture. How many corners.
+    fn paint_weight(
+        &mut self,
+        _node: &str,
+        _bone: &str,
+        _at: (f32, f32),
+        _radius: f32,
+        _amount: f32,
+    ) -> Result<usize, String> {
+        Err("no meshes here".into())
+    }
+    /// Make a scene from a Spine export in the game. A report.
+    fn import_spine(&mut self, _json: &str, _into: &str) -> Result<String, String> {
+        Err("no importer here".into())
+    }
+    /// An operation on a `.eanim` file, for `editor.animation` and the
+    /// functions that change one.
+    fn animation(
+        &mut self,
+        _op: &str,
+        _args: &std::collections::BTreeMap<String, Variant>,
+    ) -> Result<Variant, String> {
+        Err("animation files are not open to this script".into())
+    }
+    /// An operation on the sound mix, `sound.emix`, for `editor.sound_mix`
+    /// and the functions that change it.
+    fn sound(
+        &mut self,
+        _op: &str,
+        _args: &std::collections::BTreeMap<String, Variant>,
+    ) -> Result<Variant, String> {
+        Err("the sound mix is not open to this script".into())
+    }
     fn undo(&mut self) -> Result<bool, String>;
     fn redo(&mut self) -> Result<bool, String>;
     /// The calls until [`Self::end_step`] are one undo step.
@@ -179,6 +227,36 @@ pub const ENTRIES: &[(&str, &str, &str)] = &[
         "Attaches a script (`\"scripts/door.luau\"`), or detaches it with no path.",
     ),
     (
+        "set_rest",
+        "editor.set_rest(node) -> count",
+        "Keeps the pose of the bones of `node` and under it as their rest pose.",
+    ),
+    (
+        "reset_pose",
+        "editor.reset_pose(node) -> count",
+        "Puts the bones of `node` and under it back in their rest pose.",
+    ),
+    (
+        "save_skin",
+        "editor.save_skin(node, name) -> count",
+        "Writes the pictures the parts of a `Skeleton2D` show now into its `.eskin` file as the skin `name`.",
+    ),
+    (
+        "make_mesh",
+        "editor.make_mesh(node, spacing?) -> count",
+        "Makes the mesh of a `Sprite` or `Mesh2D` under a skeleton: triangles `spacing` pixels wide that follow the bones over the picture. Returns how many corners.",
+    ),
+    (
+        "paint_weight",
+        "editor.paint_weight(node, bone, x, y, radius, amount) -> count",
+        "Gives (`amount` up to 1) or takes (down to -1) a bone's hold on the mesh corners within `radius` of the picture pixel `x, y`. `bone` is a path from the skeleton.",
+    ),
+    (
+        "import_spine",
+        "editor.import_spine(json, folder?) -> report",
+        "Makes a scene, its animations and skins from a Spine JSON export lying in the game folder, into `folder` (default `spine/<name>`).",
+    ),
+    (
         "group",
         "editor.group(node, group, on?)",
         "Puts the node in a group, or takes it out with `on = false`.",
@@ -197,6 +275,86 @@ pub const ENTRIES: &[(&str, &str, &str)] = &[
         "redo",
         "editor.redo() -> boolean",
         "Does again what `undo` undid; false if there was nothing.",
+    ),
+    (
+        "animation",
+        "editor.animation(file) -> table",
+        "The animations of a `.eanim` file, by name: `{ length, repeat, tracks }`, each track with its `node`, `property` and `keys`.",
+    ),
+    (
+        "set_animation",
+        "editor.set_animation(file, name, { length?, repeat? }?)",
+        "Makes an animation, and its file, or changes its length or `repeat` (`\"Once\"`, `\"Loop\"`, `\"PingPong\"`). Written at once, like every change to a `.eanim` file.",
+    ),
+    (
+        "remove_animation",
+        "editor.remove_animation(file, name)",
+        "Takes an animation out of its file.",
+    ),
+    (
+        "machines",
+        "editor.machines(file) -> table",
+        "The state machines of a `.eanim` file, by name: `{ start, states, transitions }`.",
+    ),
+    (
+        "set_machine",
+        "editor.set_machine(file, name, { start, states, transitions? })",
+        "Makes or replaces a state machine. `states` maps a name to an animation, or to `{ animation, speed? }`. A transition is `{ from, to, blend?, at_end?, when? }`; `from` may be `\"*\"`, and `when` lists `{ param }` (a trigger) or `{ param, \"is\"|\"not\"|\"above\"|\"below\", value }`.",
+    ),
+    (
+        "remove_machine",
+        "editor.remove_machine(file, name)",
+        "Takes a state machine out of its file.",
+    ),
+    (
+        "sound_mix",
+        "editor.sound_mix() -> table",
+        "The sound mix (`sound.emix`): `groups` by name (`volume`, `parent`, `near`, `reach`, `effects`), `ducking` and `clips`.",
+    ),
+    (
+        "set_group",
+        "editor.set_group(name, { volume?, parent?, near?, reach?, effects? }?)",
+        "Makes a volume group, or changes what is given. `parent = \"\"` is the master. `effects` is the whole list: `{ type = \"Echo\", seconds, feedback, mix }`, `{ type = \"LowPass\", hertz }`, `{ type = \"HighPass\", hertz }`. Written at once, like every change to the mix.",
+    ),
+    (
+        "remove_group",
+        "editor.remove_group(name)",
+        "Takes a group out of the file; `music`, `effects` and `voice` go back to their plain selves.",
+    ),
+    (
+        "set_ducking",
+        "editor.set_ducking(lower, under, { to?, attack?, release? }?)",
+        "Turns `lower` down while anything sounds in `under`, or changes how.",
+    ),
+    (
+        "remove_ducking",
+        "editor.remove_ducking(lower, under)",
+        "Takes a ducking rule away.",
+    ),
+    (
+        "set_clip",
+        "editor.set_clip(path, group)",
+        "A sound file, or a folder ending in `/`, and the group it plays in.",
+    ),
+    (
+        "remove_clip",
+        "editor.remove_clip(path)",
+        "Takes a file or folder out of the list.",
+    ),
+    (
+        "set_key",
+        "editor.set_key(file, name, at, key)",
+        "A key at `at` seconds, in place of one there. `{ node, property, value, ease? }` moves a property, `{ node?, method, args? }` calls a script method, `{ clip, volume?, pitch? }` plays a sound.",
+    ),
+    (
+        "remove_key",
+        "editor.remove_key(file, name, at, track?)",
+        "Takes a key away. `track` is `{ node, property }`, `{ node }` for calls, or nothing for sounds.",
+    ),
+    (
+        "move_key",
+        "editor.move_key(file, name, from, to, track?)",
+        "Moves the key at `from` seconds to `to`, on the same track.",
     ),
 ];
 
@@ -382,6 +540,50 @@ pub(crate) fn api<'scope, 'env, 'a: 'env, 'b: 'env>(
             })
         })?,
     )?;
+    for (name, op) in [
+        ("animation", "read"),
+        ("set_animation", "set"),
+        ("remove_animation", "remove"),
+        ("machines", "machines"),
+        ("set_machine", "set_machine"),
+        ("remove_machine", "remove_machine"),
+        ("set_key", "set_key"),
+        ("remove_key", "remove_key"),
+        ("move_key", "move_key"),
+    ] {
+        t.set(
+            name,
+            scope.create_function(move |lua, values: mlua::MultiValue| {
+                let args = animation_args(lua, op, values)?;
+                let mut e = ed
+                    .try_borrow_mut()
+                    .map_err(|_| located(lua, "an editor call inside another".into()))?;
+                let out = e.animation(op, &args).map_err(|m| located(lua, m))?;
+                crate::bridge::to_lua(lua, &out)
+            })?,
+        )?;
+    }
+    for (name, op, leading) in [
+        ("sound_mix", "read", &[][..]),
+        ("set_group", "set_group", &["name"]),
+        ("remove_group", "remove_group", &["name"]),
+        ("set_ducking", "set_ducking", &["lower", "under"]),
+        ("remove_ducking", "remove_ducking", &["lower", "under"]),
+        ("set_clip", "set_clip", &["path", "group"]),
+        ("remove_clip", "remove_clip", &["path"]),
+    ] {
+        t.set(
+            name,
+            scope.create_function(move |lua, values: mlua::MultiValue| {
+                let args = named_args(lua, leading, values)?;
+                let mut e = ed
+                    .try_borrow_mut()
+                    .map_err(|_| located(lua, "an editor call inside another".into()))?;
+                let out = e.sound(op, &args).map_err(|m| located(lua, m))?;
+                crate::bridge::to_lua(lua, &out)
+            })?,
+        )?;
+    }
     t.set(
         "instance",
         scope.create_function(move |lua, (scene, fields): (String, Option<Table>)| {
@@ -428,6 +630,44 @@ pub(crate) fn api<'scope, 'env, 'a: 'env, 'b: 'env>(
     t.set(
         "remove",
         scope.create_function(move |lua, node: String| step(lua, ed, |e| e.remove(&node)))?,
+    )?;
+    for (name, keep) in [("set_rest", true), ("reset_pose", false)] {
+        t.set(
+            name,
+            scope.create_function(move |lua, node: String| {
+                step(lua, ed, |e| e.rest_pose(&node, keep))
+            })?,
+        )?;
+    }
+    t.set(
+        "save_skin",
+        scope.create_function(move |lua, (node, name): (String, String)| {
+            step(lua, ed, |e| e.save_skin(&node, &name))
+        })?,
+    )?;
+    t.set(
+        "make_mesh",
+        scope.create_function(move |lua, (node, spacing): (String, Option<f32>)| {
+            step(lua, ed, |e| e.make_mesh(&node, spacing.unwrap_or(0.0)))
+        })?,
+    )?;
+    t.set(
+        "paint_weight",
+        scope.create_function(
+            move |lua, (node, bone, x, y, radius, amount): (String, String, f32, f32, f32, f32)| {
+                step(lua, ed, |e| {
+                    e.paint_weight(&node, &bone, (x, y), radius, amount)
+                })
+            },
+        )?,
+    )?;
+    t.set(
+        "import_spine",
+        scope.create_function(move |lua, (json, into): (String, Option<String>)| {
+            step(lua, ed, |e| {
+                e.import_spine(&json, into.as_deref().unwrap_or(""))
+            })
+        })?,
     )?;
     t.set(
         "rename",
@@ -638,6 +878,43 @@ fn step<R>(
     let r = f(&mut **e);
     e.end_step(r.is_ok());
     r.map_err(|m| located(lua, m))
+}
+
+/// The arguments of an animation function, by name: its leading ones, then
+/// the entries of its table.
+fn animation_args(
+    lua: &Lua,
+    op: &str,
+    values: mlua::MultiValue,
+) -> mlua::Result<std::collections::BTreeMap<String, Variant>> {
+    let leading: &[&str] = match op {
+        "read" | "machines" => &["file"],
+        "set" | "remove" | "set_machine" | "remove_machine" => &["file", "name"],
+        "move_key" => &["file", "name", "from", "to"],
+        _ => &["file", "name", "at"],
+    };
+    named_args(lua, leading, values)
+}
+
+/// The first values by the names in `leading`, then a table's entries.
+fn named_args(
+    lua: &Lua,
+    leading: &[&str],
+    values: mlua::MultiValue,
+) -> mlua::Result<std::collections::BTreeMap<String, Variant>> {
+    let mut args = std::collections::BTreeMap::new();
+    let mut values = values.into_iter();
+    for key in leading {
+        let value = values.next().unwrap_or(Value::Nil);
+        args.insert((*key).to_string(), value_of(lua, &value)?);
+    }
+    if let Some(Value::Table(table)) = values.next() {
+        for pair in table.pairs::<String, Value>() {
+            let (key, value) = pair?;
+            args.insert(key, value_of(lua, &value)?);
+        }
+    }
+    Ok(args)
 }
 
 /// `value` as a Variant, the error at the script's line.

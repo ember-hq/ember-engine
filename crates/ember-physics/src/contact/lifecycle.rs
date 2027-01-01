@@ -69,7 +69,9 @@ pub fn create_contact(world: &mut World, shape_id_a: i32, shape_id_b: i32) {
         return;
     };
 
-    if !primary {
+    // A piece of ground goes first: only it knows which sides push.
+    let ground = |id: i32| world.ground_tops.contains_key(&id);
+    if !primary || type_a == type_b && ground(shape_id_b) && !ground(shape_id_a) {
         // flip order
         create_contact(world, shape_id_b, shape_id_a);
         return;

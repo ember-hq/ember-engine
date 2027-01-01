@@ -12,6 +12,16 @@ use ember_core::{Color, Image};
 use glam::Vec2;
 use std::collections::HashSet;
 
+/// A [`draw_mesh`](RenderingServer::draw_mesh) the mock saw, its corners
+/// in screen space.
+#[derive(Debug, Clone, PartialEq)]
+pub struct DrawnMesh {
+    pub texture: TextureId,
+    pub vertices: Vec<crate::MeshVertex>,
+    pub indices: Vec<u16>,
+    pub z: f32,
+}
+
 #[derive(Debug, Clone, PartialEq)]
 pub enum RecordedCall {
     SetClearColor(Color),
@@ -242,6 +252,7 @@ pub enum RecordedCall {
 #[derive(Debug, Clone, Default)]
 pub struct MockRenderer {
     calls: Vec<RecordedCall>,
+    meshes: Vec<DrawnMesh>,
     /// Draw requests so far (`draw_count`, v0.4 D3).
     draws: u64,
     viewport: Rect,
@@ -292,11 +303,17 @@ impl MockRenderer {
     pub fn calls(&self) -> &[RecordedCall] {
         &self.calls
     }
+    /// The meshes drawn, in order, kept as long as [`Self::calls`].
+    pub fn meshes(&self) -> &[DrawnMesh] {
+        &self.meshes
+    }
     pub fn take_calls(&mut self) -> Vec<RecordedCall> {
+        self.meshes.clear();
         std::mem::take(&mut self.calls)
     }
     pub fn clear_calls(&mut self) {
         self.calls.clear();
+        self.meshes.clear();
     }
     pub fn grant(&mut self, feature: RenderFeature) {
         self.capabilities.insert(feature);
@@ -349,6 +366,7 @@ impl RenderingServer for MockRenderer {
         assert!(!self.in_frame, "begin_frame called twice without end_frame");
         assert_eq!(self.layers, 0, "a layer was never ended");
         if self.forget_each_frame {
+            self.meshes.clear();
             self.calls.clear();
         }
         self.viewport = viewport;
@@ -673,6 +691,21 @@ impl RenderingServer for MockRenderer {
             .collect();
         self.calls.push(RecordedCall::DrawTriangles {
             vertices,
+            z: self.current_z,
+        });
+    }
+
+    fn draw_mesh(&mut self, texture: TextureId, vertices: &[crate::MeshVertex], indices: &[u16]) {
+        self.draws += 1;
+        let m = self.local_map();
+        let vertices = vertices
+            .iter()
+            .map(|v| crate::MeshVertex::new(m.world_to_screen(v.pos), v.uv, v.color))
+            .collect();
+        self.meshes.push(DrawnMesh {
+            texture,
+            vertices,
+            indices: indices.to_vec(),
             z: self.current_z,
         });
     }
@@ -1023,6 +1056,10 @@ pub struct MockAudio {
     capabilities: HashSet<AudioFeature>,
     /// Clips `is_clip_ready` reports as still decoding.
     decoding: HashSet<AudioClipId>,
+    levels: crate::Levels,
+    /// Each sound's group and its own volume.
+    groups: std::collections::HashMap<SoundId, (String, f32)>,
+    placed: std::collections::HashMap<SoundId, (f32, f32)>,
 }
 
 impl MockAudio {
@@ -1034,6 +1071,9 @@ impl MockAudio {
             master_volume: 1.0,
             capabilities: HashSet::new(),
             decoding: HashSet::new(),
+            levels: crate::Levels::default(),
+            groups: Default::default(),
+            placed: Default::default(),
         }
     }
 
@@ -1047,6 +1087,35 @@ impl MockAudio {
 
     pub fn grant(&mut self, feature: AudioFeature) {
         self.capabilities.insert(feature);
+    }
+
+    /// The volume group `sound` plays in.
+    pub fn sound_group(&self, sound: SoundId) -> Option<&str> {
+        self.groups.get(&sound).map(|(g, _)| g.as_str())
+    }
+
+    /// Where `sound` is heard from, as `(volume factor, pan)`; `None`:
+    /// it has no place.
+    pub fn placement(&self, sound: SoundId) -> Option<(f32, f32)> {
+        self.placed.get(&sound).copied()
+    }
+
+    /// What a person would hear `sound` at, before the master volume and
+    /// its place.
+    pub fn heard_volume(&self, sound: SoundId) -> Option<f32> {
+        self.groups
+            .get(&sound)
+            .map(|(g, own)| own * self.levels.gain(g))
+    }
+
+    fn note(&mut self, sound: SoundId, options: &crate::PlayOptions) {
+        let group = self
+            .levels
+            .mix()
+            .group_of(options.group, options.path, options.looped)
+            .to_string();
+        let own = crate::mixer::unit(options.volume);
+        self.groups.insert(sound, (group, own));
     }
 
     /// Make `is_clip_ready(clip)` report `ready`, as a backend decoding
@@ -1076,6 +1145,7 @@ impl crate::AudioServer for MockAudio {
             pitch,
             sound,
         });
+        self.note(sound, &crate::PlayOptions::new().volume(volume));
         sound
     }
 
@@ -1087,7 +1157,44 @@ impl crate::AudioServer for MockAudio {
             volume,
             sound,
         });
+        self.note(
+            sound,
+            &crate::PlayOptions::new().volume(volume).looped(true),
+        );
         sound
+    }
+
+    fn play_with(&mut self, clip: AudioClipId, options: &crate::PlayOptions) -> SoundId {
+        let sound = if options.looped {
+            self.play_looped(clip, options.volume)
+        } else {
+            self.play(clip, options.volume, options.pitch)
+        };
+        self.note(sound, options);
+        if let Some(placement) = options.placement {
+            self.placed.insert(sound, placement);
+        }
+        sound
+    }
+
+    fn set_placement(&mut self, sound: SoundId, gain: f32, pan: f32) {
+        self.placed.insert(sound, (gain, pan));
+    }
+
+    fn set_mix(&mut self, mix: &crate::Mix) {
+        self.levels.set_mix(mix.clone());
+    }
+
+    fn mix(&self) -> Option<&crate::Mix> {
+        Some(self.levels.mix())
+    }
+
+    fn set_group_volume(&mut self, group: &str, volume: f32) {
+        self.levels.set_player(group, volume);
+    }
+
+    fn group_volume(&self, group: &str) -> f32 {
+        self.levels.player(group)
     }
 
     fn is_clip_ready(&self, clip: AudioClipId) -> bool {
@@ -1095,6 +1202,9 @@ impl crate::AudioServer for MockAudio {
     }
 
     fn set_volume(&mut self, sound: SoundId, volume: f32) {
+        if let Some((_, own)) = self.groups.get_mut(&sound) {
+            *own = crate::mixer::unit(volume);
+        }
         self.calls.push(RecordedAudioCall::SetVolume {
             sound,
             volume: volume.clamp(0.0, 1.0),

@@ -5,10 +5,11 @@
 //! carries out in its own next `process` (the same frame if it runs
 //! later in the pass).
 
-use crate::{Node, NodeContext};
+use crate::{Hearing, Node, NodeContext, SoundSource};
 use ember_assets::{AudioClip, Handle};
+use ember_core::math::Transform2D;
 use ember_macros::Node;
-use ember_servers::{AudioClipId, SoundId};
+use ember_servers::{AudioClipId, PlayOptions, SoundId};
 
 /// Plays one sound clip. `stream` is an asset path (WAV, Ogg, MP3)
 /// loaded in `ready` through the loop's `AssetServer`; `autoplay` plays
@@ -31,6 +32,17 @@ pub struct AudioPlayer {
     /// Plays the sound once, as soon as it has loaded.
     #[export]
     pub autoplay: bool,
+    /// The volume group it plays in, from `sound.emix`. Empty: the file's,
+    /// else `effects`.
+    #[export]
+    pub volume_group: String,
+    /// How far, in pixels, it is heard at full volume.
+    #[export]
+    pub sound_near: f32,
+    /// How far it is heard at all. 0: its group says, and with no word there
+    /// it has no place.
+    #[export]
+    pub sound_reach: f32,
     clip: Option<AudioClipId>,
     /// Keeps the loaded clip cached.
     handle: Option<Handle<AudioClip>>,
@@ -52,6 +64,9 @@ impl Default for AudioPlayer {
             volume: 1.0,
             pitch: 1.0,
             autoplay: false,
+            volume_group: String::new(),
+            sound_near: 0.0,
+            sound_reach: 0.0,
             clip: None,
             handle: None,
             sound: None,
@@ -101,7 +116,17 @@ impl AudioPlayer {
     /// Play or stop now, with the context's `AudioServer`.
     pub fn play_now(&mut self, ctx: &mut NodeContext) {
         if let Some(clip) = self.clip {
-            let sound = ctx.audio().play(clip, self.volume, self.pitch);
+            let options = PlayOptions::new()
+                .volume(self.volume)
+                .pitch(self.pitch)
+                .group(&self.volume_group)
+                .path(&self.stream);
+            let hearing = Hearing {
+                source: SoundSource::Node(ctx.current_id()),
+                own: (self.sound_near, self.sound_reach),
+                of_group: true,
+            };
+            let sound = ctx.play_sound(clip, options, hearing);
             // Only the last playback is tied to the node, so the list
             // stays one long however often it plays.
             if let Some(old) = self.sound {
@@ -183,6 +208,16 @@ pub struct MusicPlayer {
     /// start together, so the layers stay in time. Empty: starts alone.
     #[export]
     pub sync: String,
+    /// The volume group it plays in, from `sound.emix`. Empty: the file's,
+    /// else `music`.
+    #[export]
+    pub volume_group: String,
+    /// How far, in pixels, it is heard at full volume.
+    #[export]
+    pub sound_near: f32,
+    /// How far it is heard at all. 0: it has no place, as music usually.
+    #[export]
+    pub sound_reach: f32,
     clip: Option<AudioClipId>,
     /// Keeps the loaded clip cached.
     handle: Option<Handle<AudioClip>>,
@@ -205,6 +240,9 @@ impl Default for MusicPlayer {
             fade_out: 0.0,
             autoplay: false,
             sync: String::new(),
+            volume_group: String::new(),
+            sound_near: 0.0,
+            sound_reach: 0.0,
             clip: None,
             handle: None,
             sound: None,
@@ -325,7 +363,17 @@ impl Node for MusicPlayer {
                 }
                 self.level = if self.fade_in > 0.0 { 0.0 } else { 1.0 };
                 let volume = self.volume * self.level;
-                let sound = ctx.audio().play_looped(clip, volume);
+                let options = PlayOptions::new()
+                    .volume(volume)
+                    .looped(true)
+                    .group(&self.volume_group)
+                    .path(&self.stream);
+                let hearing = Hearing {
+                    source: SoundSource::Node(ctx.current_id()),
+                    own: (self.sound_near, self.sound_reach),
+                    of_group: false,
+                };
+                let sound = ctx.play_sound(clip, options, hearing);
                 ctx.own_sound(sound);
                 self.sound = Some(sound);
                 self.applied = volume;
@@ -346,5 +394,33 @@ impl Node for MusicPlayer {
             }
             _ => {}
         }
+    }
+}
+
+/// Where the game is heard from (ADR-157): without one, the middle of
+/// what the camera shows.
+#[derive(Node, Debug, Clone)]
+#[class_name = "AudioListener2D"]
+pub struct AudioListener2D {
+    name: String,
+    #[transform]
+    pub transform: Transform2D,
+}
+
+impl Default for AudioListener2D {
+    fn default() -> Self {
+        Self {
+            name: "AudioListener2D".into(),
+            transform: Transform2D::IDENTITY,
+        }
+    }
+}
+
+impl Node for AudioListener2D {
+    fn wants_process(&self) -> bool {
+        false
+    }
+    fn wants_physics_process(&self) -> bool {
+        false
     }
 }

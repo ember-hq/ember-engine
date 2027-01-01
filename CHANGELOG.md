@@ -7,6 +7,154 @@ the starter kit.
 
 ## [Unreleased]
 
+## [0.6.3] — 2027-01-01
+
+Living worlds and animation: matter made of live pixels, loose grains, a
+timeline with state machines, bones, and sound in groups and places. No
+game has to change anything.
+
+Rust code that builds or matches the editor's own types may have to: enums
+such as `EditorCommand`, `Command`, `BottomTab` and `Handle` have new
+variants, and structs such as `Panels` and `Shoot` new fields.
+`ember_physics::World` has a new field, `ground_tops`.
+
+### Added
+
+- **State machines drawn in the editor**: **States** in the Timeline tab
+  shows states as boxes and transitions as arrows, built and changed with
+  the mouse, with the running game's state lit.
+- **A dissolve between two looks** (`Dissolve2D`, ADR-158). Its first child
+  turns into its second as `progress` goes from 0 to 1, keyed on the
+  timeline or tweened. The `dissolve` shader gains a wipe and a circle
+  (`pattern`).
+- **The Sound tab, and sound in the editor's Play.** A strip for each volume
+  group with volume, mute, solo, a play button, effects and ducking, written
+  to `sound.emix` with undo. Play in the editor is no longer silent, and
+  `volume_group` is a list in the inspector.
+- **The mix for scripts and AI, and a sound report.** `editor.sound_mix`,
+  `editor.set_group` and their like, the MCP tools `sound_read` and
+  `sound_change`, and `ember-editor play --sound out.wav`, which writes
+  what a player would hear and reports every sound.
+- **Echo, filters and ducking.** A group in `sound.emix` can have `Echo`,
+  `LowPass` and `HighPass` effects, and `ducking` rules turn one group
+  down while another sounds.
+- **Sound from a place.** A group or a sound node with a reach is quieter
+  farther off and to the side it is on; `at` in `audio.play` and
+  `sound:set_position` for scripts, `AudioListener2D` to say where it is
+  heard from, and two circles to drag in the scene view.
+- **Volume groups.** `music`, `effects`, `voice` and your own, in a
+  `sound.emix` file that also says which folder plays in which. `volume_group`
+  on the sound nodes, `group` in `audio.play`, `audio.set_group_volume` for a
+  player's settings. See `docs/guides/sound.md`.
+- **Bones demo.** A third built-in demo, *Bones and Meshes*, on a fox
+  added to the sample game.
+- **Filming demos.** `demo --record` saves frames again (it saved none),
+  and with `--check` films off screen, with no window.
+- **Game tab.** A small game is shown scaled up by whole times (2x, 3x),
+  no longer at most at its own size.
+- **Fixes.** Cmd+S saves the scene while the Timeline has the keys, and the
+  Scene tree follows after **Make Mesh** (its row kept the old sprite). A double click opens a file low in the
+  Project list: the details card waits for it.
+- **Spine import.** `ember-editor import-spine <game> <skeleton.json>` and
+  `editor.import_spine` turn a JSON export into a skeleton, meshes,
+  animations and skins.
+- **Animations inside animations.** `AnimationPlayer` has an `animation`
+  property that a timeline can key. Value keys of equal-length lists now mix
+  item by item.
+- **Bending.** `Mesh2D` draws a picture as triangles that follow bones.
+  Edit > Make Mesh builds one from a sprite with its weights, and Edit >
+  Paint Weights corrects them. `RenderingServer::draw_mesh` is new, with a
+  default.
+- **Reach, springs and skins.** `Reach2D` makes a limb reach for a point,
+  `Spring2D` makes a bone lag and settle, and a `.eskin` file holds outfits
+  a `Skeleton2D` wears. Edit > Save Skin and `editor.save_skin` write one.
+- **Bones.** `Skeleton2D` and `Bone2D` make cut-out characters: pictures
+  and hitboxes hang on bones, and a skeleton's parts are drawn together. The
+  editor draws the bones, turns and shapes them by dragging, draws new ones
+  from a tip (Ctrl or Cmd) and keeps a rest pose. See `docs/guides/bones.md`.
+- **Animation state machines.** An `.eanim` file can hold machines: states
+  that play animations, and transitions taken on a parameter, a trigger or
+  an animation's end. A player runs one with its `machine` property or
+  `start_machine`; scripts `set_param` and `trigger`, and editor scripts and
+  AI tools write them with `set_machine`.
+- **A Timeline in the editor.** The new tab of the bottom dock shows an
+  `AnimationPlayer`'s keys on lanes: scrub and play in the scene view, drag,
+  add and remove keys, pick eases and shape curves. Rec turns what you change
+  in the view or the inspector into keys.
+- **Animations can be written by scripts and AI tools.** `editor.set_key`,
+  `editor.animation` and their siblings, and the MCP tools `animation_read`
+  and `animation_change`, edit `.eanim` files. Each change is saved at once.
+- **`AnimationPlayer`: keyed animations on one clock.** An `.eanim` file
+  holds named animations: tracks that move any node's properties (shader
+  parameters too) with an ease or a curve of their own, call script methods
+  and play sounds, once, looping or back and forth. A scene sets `file` and
+  `autoplay`; scripts `play`, `pause`, `seek` and `stop` it and hear
+  `animation_finished`. `play` crossfades with `blend`, and layers above
+  the base cover it by a `weight`. See `docs/guides/animation.md`.
+- **Ask what is under a tree.** `Matter2D.top_y(x, from)` and
+  `press_snow(x, width, from)` start at a height you give: snow that lies on a
+  body is not taken for the ground below it.
+- **`Matter2D`: a world of live pixels.** Snow falls, packs, melts and
+  freezes, water runs, wood dries, burns and leaves embers, every pixel by
+  itself, at the pace of real heat. Scripts fill it (`put`, `pour`), dig it
+  (`dig_circle`, `press_snow`) and ask what is there (`matter_at`, `top_y`).
+  See `docs/guides/matter.md`.
+- **Bodies stand on `Matter2D`.** Kinematic and rigid bodies rest on soil,
+  stone, wood, ice and lying snow (`collision_layer`), and leave tracks in the
+  snow (`stride` apart). A `KinematicBody2D` wades out of loose snow and gets
+  up edges of up to `matter_wade_height` pixels (8) without a jump; higher edges and
+  slopes steeper than a floor stop it. `physics.ray` meets matter by its
+  pixels. Only the ground near bodies has collision. `press_snow` now presses
+  as deep as a body sinks: up to 3 pixels in fresh snow.
+- **The ground of a `Matter2D` is real earth.** Frost is a layer over warm
+  ground (`ground_temperature`, `frost_depth`): it grows on cold nights, slower
+  under snow, and thaws. Thawed soil that is dug away slumps, frozen soil
+  holds, and dug soil can be poured into a heap. `layer_soil` gives it roots,
+  clay, gravel and stones; new names `loose soil`, `turf`, `clay`, `gravel`.
+  A lump of frozen soil that is cut free falls in one piece, whatever its size.
+- **The fires of a `Matter2D` light the dark.** In a scene with a
+  `Darkness2D`, embers and flames give a warm, flickering light
+  (`glow_color`, `glow_energy`, `glow_radius`, `glow_lights`). In Rust, a node
+  can give several lights: `Node::lights`.
+- **Snow takes the colour of the sky**: `snow_light` tints the top of a
+  `Matter2D`'s snow and `snow_shade` its body, with no new picture.
+- **A `Matter2D` tells what happened in it**: the signal
+  `matter_event(kind, at, amount)` for what caught fire, hissed, melted,
+  froze, splashed, slumped or collapsed, a few times a second at most.
+- **`Matter2D` scrolls over a world without edges, and can be saved.** With
+  `scrolls` on, the box follows a node (`follow`) or the camera, asks for new
+  ground with the `matter_needed` signal, keeps what it leaves and lets it
+  catch up with the weather when it comes back. `edits` is what a game saves:
+  only the blocks that were changed, packed.
+- **Matter and bodies touch both ways.** `Matter2D.collision_mask` names the
+  layers whose bodies hold matter back: snow lies on roofs, logs and the
+  branches of a `CarvableSprite` and slides off steep ones, falling trunks and
+  sleds push it and loose soil aside, and water carries what is lighter than it. Ice breaks
+  under what is too heavy for it, after a creak: the signals `ice_creaked` and
+  `ice_broke`, and `KinematicBody2D.matter_mass`. Off until a game sets the mask.
+- **`Grains2D`: sand, a hundred thousand grains of it.** Small round
+  bodies that fall, pile up at a slope, run through gaps, turn wheels and
+  carry crates, all in one node, on all of the processor's cores. Scripts
+  pour, push, take away and count them: `fill_grains`, `pour_grains`,
+  `push_grains`, `blast_grains`, `remove_grains`, `count_grains`. See
+  "Sand and other loose grains" in the physics guide (ADR-154).
+- **The hourglass demo**, `crates/ember-player/hourglass`: 100,000 grains
+  in a glass that turns over, with wheels, crates, lanterns and 200
+  hopping critters, at 60 frames a second.
+- `RenderingServer::draw_dots` draws many circles of one picture at once.
+
+### Fixed
+
+- **What lies on a `Matter2D` falls asleep.** A few grains that shifted
+  rebuilt a whole block of ground, and what rested on it was shaken awake,
+  for ever. Now only the pieces of ground that changed are swapped. A large
+  carved body that moves also costs less: its boxes keep their places in the
+  physics list.
+- **Rigid bodies slide over a `Matter2D` as over one plain floor.** They
+  caught on the hidden sides between the pieces of its ground, and stopped or
+  tumbled on flat soil, snow and ice. Gentle slopes are straight for them, not
+  stairs, and packed snow carries what slides on it.
+
 ## [0.6.2] — 2026-12-30
 
 Bug fixes, and a few small things scripts and tools were missing. No game

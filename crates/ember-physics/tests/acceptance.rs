@@ -132,6 +132,51 @@ fn replace_shapes_while_carving_never_makes_the_body_jump() {
     );
 }
 
+/// Ground of 1 × 1 m boxes from x = -4 to 4, its top at 0; the one at 3 is
+/// `low` metres lower, and the ones in `without` are gone.
+fn blocks(low: f32, without: &[i32]) -> Vec<Piece> {
+    (-4..=4)
+        .filter(|x| !without.contains(x))
+        .map(|x| {
+            Piece::new(Geometry::Box {
+                half_size: v(0.5, 0.5),
+                center: v(x as f32, -0.5 - if x == 3 { low } else { 0.0 }),
+                angle: 0.0,
+            })
+        })
+        .collect()
+}
+
+#[test]
+fn ground_that_changes_beside_a_body_lets_it_sleep() {
+    let mut w = new_world();
+    let ground = w.create_body(&BodySettings::default());
+    assert_eq!(w.replace_shapes(ground, &blocks(0.0, &[])), 0);
+    // A plank over the three middle blocks.
+    let plank = dynamic(&mut w, 0.0, 0.11, 0.0, v(0.0, 0.0));
+    let form = Geometry::Box {
+        half_size: v(1.4, 0.1),
+        center: v(0.0, 0.0),
+        angle: 0.0,
+    };
+    assert!(w.add_piece_to(plank, &Piece::new(form)));
+    for i in 0..180 {
+        let low = if i % 2 == 0 { 0.0 } else { 0.05 };
+        assert_eq!(w.replace_shapes(ground, &blocks(low, &[])), 0);
+        w.step(DT, SUB_STEPS);
+    }
+    assert!(!w.state(plank).unwrap().awake, "it lies still, and sleeps");
+    // What it lies on goes: it falls.
+    assert_eq!(
+        w.replace_shapes(ground, &blocks(0.0, &[-2, -1, 0, 1, 2])),
+        0
+    );
+    for _ in 0..60 {
+        w.step(DT, SUB_STEPS);
+    }
+    assert!(w.state(plank).unwrap().position.y < -1.0);
+}
+
 #[test]
 fn replace_shapes_counts_refused_pieces_and_keeps_the_rest() {
     let mut w = new_world();

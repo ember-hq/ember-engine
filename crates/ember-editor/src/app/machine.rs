@@ -1,0 +1,375 @@
+//! What the state machine view's commands do: every change goes to the
+//! `.eanim` file at once, as the timeline's do.
+
+use super::EditorApp;
+use super::machine_view::{Arrow, GraphCommand, GraphShow, Picked, StateBox};
+use super::timeline::Timeline;
+use ember_core::Variant;
+use ember_scene::AnimationPlayer;
+use ember_scene::animation::{AnimationFile, Condition, Machine, MachineState, Transition};
+use std::path::Path;
+
+/// `speed > 10, jump, on = true`: conditions as a person writes them.
+pub fn write_conditions(when: &[Condition]) -> String {
+    let value = |v: &Variant| match v {
+        Variant::Bool(b) => b.to_string(),
+        Variant::Int(i) => i.to_string(),
+        Variant::Float(f) if f.fract() == 0.0 => format!("{f:.1}"),
+        Variant::Float(f) => f.to_string(),
+        Variant::String(s) => s.clone(),
+        other => format!("{other:?}"),
+    };
+    let one = |c: &Condition| match c {
+        Condition::Trigger(p) => p.clone(),
+        Condition::Is(p, v) => format!("{p} = {}", value(v)),
+        Condition::Not(p, v) => format!("{p} != {}", value(v)),
+        Condition::Above(p, n) => format!("{p} > {n}"),
+        Condition::Below(p, n) => format!("{p} < {n}"),
+    };
+    when.iter().map(one).collect::<Vec<_>>().join(", ")
+}
+
+/// The other way: what [`write_conditions`] writes.
+pub fn read_conditions(text: &str) -> Result<Vec<Condition>, String> {
+    let value = |v: &str| match (v, v.parse::<i64>(), v.parse::<f64>()) {
+        ("true", ..) => Variant::Bool(true),
+        ("false", ..) => Variant::Bool(false),
+        (_, Ok(i), _) => Variant::Int(i),
+        (_, _, Ok(f)) => Variant::Float(f),
+        _ => Variant::String(v.trim_matches('"').to_string()),
+    };
+    let one = |part: &str| {
+        let wrong =
+            || format!("{part:?} is not a condition: `jump`, `speed > 10`, `on = true`, `a != 2`");
+        // `!=` before `=`.
+        for op in ["!=", "=", ">", "<"] {
+            let Some((name, v)) = part.split_once(op) else {
+                continue;
+            };
+            let (name, v) = (name.trim(), v.trim());
+            if name.is_empty() || v.is_empty() {
+                return Err(wrong());
+            }
+            let name = name.to_string();
+            let limit = || v.parse::<f64>().map_err(|_| wrong());
+            return Ok(match op {
+                "!=" => Condition::Not(name, value(v)),
+                "=" => Condition::Is(name, value(v)),
+                ">" => Condition::Above(name, limit()?),
+                _ => Condition::Below(name, limit()?),
+            });
+        }
+        if part.contains(char::is_whitespace) {
+            return Err(wrong());
+        }
+        Ok(Condition::Trigger(part.to_string()))
+    };
+    text.split(',')
+        .map(str::trim)
+        .filter(|p| !p.is_empty())
+        .map(one)
+        .collect()
+}
+
+impl Timeline {
+    /// The machine shown: the one picked, else the file's first.
+    fn shown_machine(&self) -> Option<(&String, &Machine)> {
+        self.data
+            .machines
+            .get_key_value(&self.machine)
+            .or_else(|| self.data.machines.iter().next())
+    }
+
+    /// Change the shown machine and write the file.
+    fn change_machine(
+        &mut self,
+        root: &Path,
+        with: impl FnOnce(&mut Machine, &AnimationFile) -> Result<(), String>,
+    ) {
+        let Some((name, _)) = self.shown_machine() else {
+            self.note = "Name a new machine first".into();
+            return;
+        };
+        let name = name.clone();
+        self.change(root, |file| {
+            let mut machine = file.machines.remove(&name).ok_or("No machine")?;
+            with(&mut machine, file)?;
+            // The last state gone, the machine goes with it.
+            if machine.states.is_empty() {
+                return Ok(());
+            }
+            machine.check(file)?;
+            file.machines.insert(name.clone(), machine);
+            Ok(())
+        });
+    }
+
+    /// Take away the selected state, with its arrows, or transition.
+    pub(super) fn remove_picked(&mut self, root: &Path) {
+        match self.picked.take() {
+            Some(Picked::State(name)) => self.change_machine(root, |m, _| {
+                m.states.remove(&name);
+                m.transitions.retain(|t| t.from != name && t.to != name);
+                if m.start == name {
+                    m.start = m.states.keys().next().cloned().unwrap_or_default();
+                }
+                Ok(())
+            }),
+            Some(Picked::Transition(i)) => self.change_machine(root, |m, _| {
+                if i < m.transitions.len() {
+                    m.transitions.remove(i);
+                }
+                Ok(())
+            }),
+            None => {}
+        }
+    }
+
+    pub(super) fn graph_command(&mut self, root: &Path, command: GraphCommand) {
+        use GraphCommand as C;
+        let state = match &self.picked {
+            Some(Picked::State(s)) => s.clone(),
+            _ => String::new(),
+        };
+        let transition = match self.picked {
+            Some(Picked::Transition(i)) => Some(i),
+            _ => None,
+        };
+        let changed = |m: &mut Machine, f: &dyn Fn(&mut Transition)| {
+            if let Some(t) = transition.and_then(|i| m.transitions.get_mut(i)) {
+                f(t);
+            }
+        };
+        match command {
+            C::Toggle => {
+                self.states = !self.states;
+                self.previewing &= !self.states;
+                self.playing = false;
+                self.recording = false;
+            }
+            C::Step(by) => {
+                let names: Vec<&String> = self.data.machines.keys().collect();
+                let now = self.shown_machine().map(|(n, _)| n);
+                if let Some(i) = names.iter().position(|n| Some(*n) == now) {
+                    let next = (i as i32 + by).rem_euclid(names.len() as i32) as usize;
+                    self.machine = names[next].clone();
+                    self.picked = None;
+                }
+            }
+            C::New(name) => {
+                let name = name.trim().to_string();
+                if name.is_empty() {
+                    return;
+                }
+                if self.data.animations.is_empty() {
+                    self.note = "A machine plays animations: make one in Keys first".into();
+                    return;
+                }
+                self.change(root, |file| {
+                    if !file.machines.contains_key(&name) {
+                        let first = file.animations.keys().next().cloned().unwrap_or_default();
+                        let state = MachineState {
+                            animation: first.clone(),
+                            speed: 1.0,
+                            at: None,
+                        };
+                        let machine = Machine {
+                            start: first.clone(),
+                            states: [(first, state)].into(),
+                            transitions: Vec::new(),
+                        };
+                        file.machines.insert(name.clone(), machine);
+                    }
+                    Ok(())
+                });
+                self.machine = name;
+                self.picked = None;
+            }
+            C::NewState(x, y) => {
+                let mut made = String::new();
+                self.change_machine(root, |m, file| {
+                    // Named after an animation no state is called by.
+                    let free = |n: &str| !m.states.contains_key(n);
+                    let animation = file
+                        .animations
+                        .keys()
+                        .find(|a| free(a))
+                        .or_else(|| file.animations.keys().next())
+                        .cloned()
+                        .ok_or("A state plays an animation: make one in Keys first")?;
+                    let mut name = animation.clone();
+                    let mut n = 2;
+                    while !free(&name) {
+                        name = format!("{animation}{n}");
+                        n += 1;
+                    }
+                    let state = MachineState {
+                        animation,
+                        speed: 1.0,
+                        at: Some((x, y)),
+                    };
+                    m.states.insert(name.clone(), state);
+                    made = name;
+                    Ok(())
+                });
+                self.picked = (!made.is_empty()).then_some(Picked::State(made));
+            }
+            C::SelectState(name) => {
+                self.picked = (!name.is_empty()).then_some(Picked::State(name));
+            }
+            C::SelectTransition(i) => self.picked = Some(Picked::Transition(i)),
+            C::MoveState(name, x, y) => self.change_machine(root, |m, _| {
+                if let Some(s) = m.states.get_mut(&name) {
+                    s.at = Some((x, y));
+                }
+                Ok(())
+            }),
+            C::Link(from, to) => {
+                let mut made = None;
+                self.change_machine(root, |m, _| {
+                    m.transitions.push(Transition {
+                        from,
+                        to,
+                        ..Transition::default()
+                    });
+                    made = Some(m.transitions.len() - 1);
+                    Ok(())
+                });
+                if let Some(i) = made {
+                    self.picked = Some(Picked::Transition(i));
+                }
+            }
+            C::Animation(by) => self.change_machine(root, |m, file| {
+                let names: Vec<&String> = file.animations.keys().collect();
+                let s = m.states.get_mut(&state).ok_or("Select a state first")?;
+                let i = names.iter().position(|n| **n == s.animation).unwrap_or(0);
+                let next = (i as i32 + by).rem_euclid(names.len().max(1) as i32) as usize;
+                if let Some(name) = names.get(next) {
+                    s.animation.clone_from(name);
+                }
+                Ok(())
+            }),
+            C::Speed(text) => match text.trim().parse::<f32>() {
+                Ok(speed) if speed >= 0.0 && speed.is_finite() => {
+                    self.change_machine(root, |m, _| {
+                        if let Some(s) = m.states.get_mut(&state) {
+                            s.speed = speed;
+                        }
+                        Ok(())
+                    });
+                }
+                _ => self.note = format!("{text:?} is not a speed"),
+            },
+            C::Start => self.change_machine(root, |m, _| {
+                if m.states.contains_key(&state) {
+                    m.start.clone_from(&state);
+                }
+                Ok(())
+            }),
+            C::Blend(text) => match text.trim().parse::<f32>() {
+                Ok(blend) if blend >= 0.0 && blend.is_finite() => {
+                    self.change_machine(root, |m, _| {
+                        changed(m, &|t| t.blend = blend);
+                        Ok(())
+                    });
+                }
+                _ => self.note = format!("{text:?} is not a time in seconds"),
+            },
+            C::AtEnd => self.change_machine(root, |m, _| {
+                changed(m, &|t| t.at_end = !t.at_end);
+                Ok(())
+            }),
+            C::When(text) => match read_conditions(&text) {
+                Ok(when) => self.change_machine(root, |m, _| {
+                    changed(m, &|t| t.when.clone_from(&when));
+                    Ok(())
+                }),
+                Err(e) => self.note = e,
+            },
+        }
+    }
+}
+
+impl EditorApp {
+    /// The state a running game's player of this file is in.
+    fn live_state(&self) -> String {
+        let (Some(play), Some(player)) = (
+            self.play.as_ref().or(self.backstage.as_ref()),
+            self.timeline.player,
+        ) else {
+            return String::new();
+        };
+        let tree = self.doc.tree();
+        let path = tree
+            .root()
+            .and_then(|root| super::timeline::path_from(tree, root, player));
+        let running = play.tree();
+        path.and_then(|path| running.find(running.root()?, &path))
+            .and_then(|id| running.get_as::<AnimationPlayer>(id))
+            .map(|p| p.state().to_string())
+            .unwrap_or_default()
+    }
+
+    pub(super) fn graph_show(&self) -> Option<GraphShow> {
+        let t = &self.timeline;
+        if !t.states {
+            return None;
+        }
+        let empty = match (t.player, t.file.is_empty(), t.data.animations.is_empty()) {
+            (None, ..) => "Add an AnimationPlayer node to the scene to animate it",
+            (_, true, _) => "Set the player's File, for example anims/door.eanim",
+            (_, _, true) => "Make an animation in Keys first",
+            _ => "Name a new machine above",
+        };
+        let Some((name, machine)) = t.shown_machine() else {
+            return Some(GraphShow {
+                empty: empty.into(),
+                ..GraphShow::default()
+            });
+        };
+        let states = machine
+            .states
+            .iter()
+            .map(|(name, s)| StateBox {
+                name: name.clone(),
+                animation: s.animation.clone(),
+                speed: s.speed,
+                at: s.at,
+            })
+            .collect();
+        let arrows = machine
+            .transitions
+            .iter()
+            .map(|t| {
+                let when = write_conditions(&t.when);
+                let mut label = when.clone();
+                if t.at_end {
+                    let and = if label.is_empty() { "" } else { ", " };
+                    label = format!("{label}{and}at end");
+                }
+                Arrow {
+                    from: t.from.clone(),
+                    to: t.to.clone(),
+                    when,
+                    label,
+                    blend: t.blend,
+                    at_end: t.at_end,
+                }
+            })
+            .collect();
+        // One that an undo or another tool took away is not selected.
+        let picked = t.picked.clone().filter(|p| match p {
+            Picked::State(s) => machine.states.contains_key(s),
+            Picked::Transition(i) => *i < machine.transitions.len(),
+        });
+        Some(GraphShow {
+            machine: name.clone(),
+            start: machine.start.clone(),
+            states,
+            arrows,
+            picked,
+            current: self.live_state(),
+            empty: empty.into(),
+        })
+    }
+}

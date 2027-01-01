@@ -31,9 +31,10 @@ pub fn preview_zoom(viewport: Option<Vec2>, layout: &EditorLayout) -> f32 {
     layout.view.zoom(viewport, layout.preview())
 }
 
-/// The Game tab's camera: the running game's resolution scaled down to
-/// fit the preview (never up) and centred; without one, the canvas's
-/// origin near the top-left at 1. The edit view's zoom does not apply.
+/// The Game tab's camera: the running game's resolution fitted in the
+/// preview and centred (scaled down as needed, up by whole times only, so
+/// pixel art stays sharp); without one, the canvas's origin near the
+/// top-left at 1. The edit view's zoom does not apply.
 pub fn game_camera(viewport: Option<Vec2>, layout: &EditorLayout) -> Camera2d {
     let area = layout.preview();
     let corner = Vec2::new(area.x, area.y);
@@ -52,7 +53,8 @@ pub fn game_zoom(viewport: Option<Vec2>, layout: &EditorLayout) -> f32 {
     let Some(size) = viewport.filter(|s| s.x > 0.0 && s.y > 0.0) else {
         return 1.0;
     };
-    (room.x / size.x).min(room.y / size.y).clamp(0.0, 1.0)
+    let fit = (room.x / size.x).min(room.y / size.y).max(0.0);
+    if fit > 1.0 { fit.floor() } else { fit }
 }
 
 /// One window point in the space `to_scene` maps to scene space, seen
@@ -161,6 +163,14 @@ pub fn pick_unless(
     screen: Vec2,
     skip: impl Fn(NodeId) -> bool,
 ) -> Option<NodeId> {
+    // Bones are drawn over the pictures, so they are picked first.
+    let camera = preview_camera(viewport, layout);
+    if let Some(id) = super::gizmo::reach_at(doc, &camera, screen)
+        .or_else(|| super::gizmo::bone_at(doc, &camera, screen))
+        && !skip(id)
+    {
+        return Some(id);
+    }
     let p = preview_camera(viewport, layout).screen_to_world(screen);
     let tree = doc.tree();
     // `(not a map, z)`: anything else beats a map, then the higher z.

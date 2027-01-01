@@ -118,6 +118,8 @@ pub struct TaskContext {
 /// asynchronous queries. (b2World)
 #[derive(Debug)]
 pub struct World {
+    /// Of the shapes that are a piece of solid ground, by shape id: the top.
+    pub ground_tops: std::collections::BTreeMap<i32, crate::collision::GroundTop>,
     pub broad_phase: BroadPhase,
     pub constraint_graph: ConstraintGraph,
 
@@ -336,6 +338,7 @@ impl World {
         );
 
         World {
+            ground_tops: Default::default(),
             broad_phase: BroadPhase::new(&def.capacity),
             constraint_graph: ConstraintGraph::new(&def.capacity),
             body_id_pool: IdPool::new(),

@@ -69,6 +69,8 @@ pub(crate) fn create_shape_internal(
         shape.material = def.material;
         shape.filter = def.filter;
         shape.user_data = def.user_data;
+        // (the slot may have been a piece of ground before)
+        world.ground_tops.remove(&shape_id);
         shape.enlarged_aabb = false;
         shape.enable_sensor_events = def.enable_sensor_events;
         shape.enable_contact_events = def.enable_contact_events;

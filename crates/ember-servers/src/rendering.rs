@@ -120,6 +120,18 @@ pub trait RenderingServer {
         }
     }
 
+    /// `texture` whole, over the square round each circle, tinted by its
+    /// colour: a great many small round things in one batch, for far less
+    /// than as many [`draw_sprite`](Self::draw_sprite)s (ADR-154). The
+    /// default draws them one by one.
+    fn draw_dots(&mut self, texture: TextureId, dots: &[Circle]) {
+        for d in dots {
+            let (c, r) = (d.center, d.radius);
+            let dst = Rect::new(c.x - r, c.y - r, r * 2.0, r * 2.0);
+            self.draw_sprite(texture, dst, None, d.color);
+        }
+    }
+
     // --- Rounded rects (v0.4 D7.1) ---
 
     /// `rect` filled with corners rounded to `radius` (kept to half the
@@ -241,6 +253,26 @@ pub trait RenderingServer {
     }
 
     // --- Sprites ---
+
+    /// Triangles of `texture`, bent as their corners say (ADR-156): each
+    /// three of `indices` name one. Through the camera and the node
+    /// transform like `draw_sprite`; an index with no vertex leaves its
+    /// triangle out. The default draws the shape in the corners' colours,
+    /// without the picture.
+    fn draw_mesh(&mut self, _texture: TextureId, vertices: &[crate::MeshVertex], indices: &[u16]) {
+        let corners: Vec<crate::ColorVertex> = indices
+            .as_chunks::<3>()
+            .0
+            .iter()
+            .filter(|t| t.iter().all(|&i| usize::from(i) < vertices.len()))
+            .flatten()
+            .map(|&i| {
+                let v = vertices[usize::from(i)];
+                crate::ColorVertex::new(v.pos, v.color)
+            })
+            .collect();
+        self.draw_triangles(&corners);
+    }
 
     /// Draw `texture` into `dst`. `src = None` means "the whole texture".
     /// `tint` multiplies every channel (use `Color::WHITE` for no tint).

@@ -667,6 +667,16 @@ impl Icon {
             "Path2D" => Icon::Path2D,
             "PathFollow2D" => Icon::PathFollow2D,
             "Tween" => Icon::Tween,
+            "AnimationPlayer" => Icon::Tween,
+            "AudioListener2D" => Icon::AudioPlayer,
+            "Bone2D" => Icon::Path2D,
+            "Dissolve2D" => Icon::ScreenEffect,
+            "Grains2D" => Icon::Particles2D,
+            "Matter2D" => Icon::NoiseLayer,
+            "Mesh2D" => Icon::Sprite,
+            "Reach2D" => Icon::Node2D,
+            "Skeleton2D" => Icon::Node2D,
+            "Spring2D" => Icon::Path2D,
             _ => return None,
         })
     }

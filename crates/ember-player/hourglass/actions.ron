@@ -1,0 +1,7 @@
+(
+    actions: [
+        (name: "left", keys: [Left, A]),
+        (name: "right", keys: [Right, D]),
+        (name: "turn", keys: [Space]),
+    ],
+)

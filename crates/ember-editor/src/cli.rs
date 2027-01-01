@@ -2,6 +2,7 @@
 //!
 //! ```text
 //! ember-editor run <project> <script.luau>   edit scenes with a Luau script
+//! ember-editor import-spine <game> <json>   make a scene from a Spine export
 //! ember-editor classes [--json]              every node class: properties, signals, methods;
 //!                                             the built-in shaders and their parameters
 //! ember-editor check [<project>]             find what is wrong in a project's files
@@ -32,6 +33,11 @@ pub enum Command {
     Run {
         project: String,
         script: String,
+    },
+    ImportSpine {
+        project: String,
+        json: String,
+        into: String,
     },
     Classes {
         json: bool,
@@ -74,11 +80,12 @@ pub enum Command {
 
 pub const USAGE: &str = "\
 usage: ember-editor run <game folder> <script.luau>
+       ember-editor import-spine <game folder> <skeleton.json> [<folder in the game>]
        ember-editor classes [--json]
        ember-editor check [<game folder>]
        ember-editor render <game folder> [<scene>] [-o shot.png] [--size WxH] [--frames N]
        ember-editor play <game folder> [<scene>] [--frames N] [--snap A,B,…]
-                         [--input file] [-o folder] [--size WxH] [--seed N]
+                         [--input file] [-o folder] [--size WxH] [--seed N] [--sound out.wav]
        ember-editor play <game folder> [<scene>] --window [--backend wgpu]
        ember-editor mcp
        ember-editor export [<game folder>] --desktop|--web [-o folder]
@@ -109,6 +116,9 @@ play options:
                    headless (the game runs, nothing is drawn, no GPU
                    needed, no pictures);
                    else the EMBER_BACKEND variable
+  --sound out.wav  play only: write what a player would hear, and report
+                   each sound (file, group, when, volume, side) and how
+                   loud each group is, second by second
   --window         play only: the game in a real window, for you to play,
                    until you close it, with its sound and your saves of
                    it. No pictures, no input file. With --backend wgpu
@@ -184,7 +194,8 @@ same script runs in tests at full speed (docs/guides/demos.md).
                      system's temp folder)
   --record <folder>  save every frame: an mp4 with ffmpeg on the PATH, else
                      numbered PNG files; the window closes when the demo ends
-  --check            no window, full speed, Shell steps skipped: exits 0 when
+  --check            no window, full speed, Shell steps skipped (with --record:
+                     films at the demo's own pace, off screen); exits 0 when
                      the demo reaches its end, 1 with the step that failed
 
 While it plays: Space pauses and resumes, Escape stops, + and - change the
@@ -194,7 +205,18 @@ its commands first and types them only if you agree.";
 /// The words that start a command; any other first argument is a path
 /// to open (`./run` opens a folder named `run`).
 pub const NAMES: &[&str] = &[
-    "run", "classes", "check", "render", "play", "mcp", "export", "demo", "docs", "perf", "test",
+    "run",
+    "import-spine",
+    "classes",
+    "check",
+    "render",
+    "play",
+    "mcp",
+    "export",
+    "demo",
+    "docs",
+    "perf",
+    "test",
     "plugins",
 ];
 
@@ -305,6 +327,21 @@ impl Command {
                 };
                 Self::Docs { out: out.clone() }
             }
+            "import-spine" => {
+                if let Some(f) = flags.first() {
+                    return bad(format!("unknown option {f}"));
+                }
+                let (project, json, into) = match words[..] {
+                    [project, json] => (project, json, ""),
+                    [project, json, into] => (project, json, into.as_str()),
+                    _ => return bad("import-spine takes a game folder and a .json file".into()),
+                };
+                Self::ImportSpine {
+                    project: project.clone(),
+                    json: json.clone(),
+                    into: into.into(),
+                }
+            }
             "classes" => {
                 if let Some(f) = flags.iter().find(|f| **f != "--json") {
                     return bad(format!("unknown option {f}"));
@@ -335,6 +372,20 @@ impl Command {
     pub fn run(self, classes: ClassDB) -> i32 {
         match self {
             Self::Run { project, script } => run_script(&project, &script, classes),
+            Self::ImportSpine {
+                project,
+                json,
+                into,
+            } => match crate::spine::import(Path::new(&project), Path::new(&json), &into) {
+                Ok(made) => {
+                    println!("{}", made.report());
+                    0
+                }
+                Err(e) => {
+                    eprintln!("ember-editor: {e}");
+                    1
+                }
+            },
             Self::Classes { json } => {
                 let classes = with_library(classes);
                 print!(

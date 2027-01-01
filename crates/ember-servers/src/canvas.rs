@@ -117,6 +117,9 @@ impl RenderingServer for Canvas<'_> {
     fn draw_circles(&mut self, circles: &[Circle]) {
         self.inner.draw_circles(circles);
     }
+    fn draw_dots(&mut self, texture: TextureId, dots: &[Circle]) {
+        self.inner.draw_dots(texture, dots);
+    }
     fn draw_regular_polygon(
         &mut self,
         center: Vec2,
@@ -175,6 +178,9 @@ impl RenderingServer for Canvas<'_> {
     }
     fn draw_triangles(&mut self, vertices: &[crate::ColorVertex]) {
         self.inner.draw_triangles(vertices);
+    }
+    fn draw_mesh(&mut self, texture: TextureId, vertices: &[crate::MeshVertex], indices: &[u16]) {
+        self.inner.draw_mesh(texture, vertices, indices);
     }
     fn draw_sprite(&mut self, texture: TextureId, dst: Rect, src: Option<Rect>, tint: Color) {
         self.inner.draw_sprite(texture, dst, src, tint);

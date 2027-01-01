@@ -1,0 +1,76 @@
+//! Every integration test of this crate that can share a program: one
+//! module a file, so there is one program to link and start.
+
+#[path = "../gizmo_common/mod.rs"]
+mod gizmo_common;
+#[path = "../nodes/mod.rs"]
+mod nodes;
+
+mod afterglow_files;
+mod app;
+mod app_add_node;
+mod app_autosave;
+mod app_bones;
+mod app_brush;
+mod app_commands;
+mod app_console;
+mod app_help;
+mod app_inspector;
+mod app_inspector_rows;
+mod app_live;
+mod app_machine;
+mod app_menu;
+mod app_pick;
+mod app_play_scripts;
+mod app_prefs_reset;
+mod app_procgen;
+mod app_profiler;
+mod app_scenes;
+mod app_script;
+mod app_settings;
+mod app_sound;
+mod app_sprites;
+mod app_tiles;
+mod app_timeline;
+mod app_tooltips;
+mod app_tree;
+mod assets;
+mod bottom_dock;
+mod bridge;
+mod check_games;
+mod commands;
+mod docks;
+mod editor_config;
+mod editor_plugins;
+mod editor_scripts;
+mod export;
+mod export_command;
+mod files;
+mod font;
+mod frame_scene;
+mod game_canvas;
+mod gizmo;
+mod gizmo_groups;
+mod gizmo_theme;
+mod icons;
+mod instances;
+mod library;
+mod load_edit_save;
+mod lossless;
+mod node_extras;
+mod ogg;
+mod perf_game;
+mod play;
+mod plugin_git;
+mod plugins;
+mod read_only;
+mod sound_circles;
+mod sound_report;
+mod spacing;
+mod spine;
+mod start;
+mod tile_brush;
+mod transforms;
+mod typed_edits;
+mod ui_scenes;
+mod zoom;

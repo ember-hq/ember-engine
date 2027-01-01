@@ -73,6 +73,8 @@ pub enum BottomTab {
     Console,
     Shell,
     Profiler,
+    Timeline,
+    Sound,
 }
 
 impl LeftTab {
@@ -120,13 +122,22 @@ impl RightTab {
 }
 
 impl BottomTab {
-    pub const ALL: [Self; 4] = [Self::Output, Self::Console, Self::Shell, Self::Profiler];
+    pub const ALL: [Self; 6] = [
+        Self::Output,
+        Self::Console,
+        Self::Shell,
+        Self::Profiler,
+        Self::Timeline,
+        Self::Sound,
+    ];
     pub fn name(self) -> &'static str {
         match self {
             Self::Output => "output",
             Self::Console => "console",
             Self::Shell => "shell",
             Self::Profiler => "profiler",
+            Self::Timeline => "timeline",
+            Self::Sound => "sound",
         }
     }
     pub fn title(self) -> &'static str {
@@ -135,6 +146,8 @@ impl BottomTab {
             Self::Console => "Console",
             Self::Shell => "Shell",
             Self::Profiler => "Profiler",
+            Self::Timeline => "Timeline",
+            Self::Sound => "Sound",
         }
     }
     pub fn icon(self) -> Icon {
@@ -143,6 +156,8 @@ impl BottomTab {
             Self::Console => Icon::Console,
             Self::Shell => Icon::Shell,
             Self::Profiler => Icon::Profiler,
+            Self::Timeline => Icon::Play,
+            Self::Sound => Icon::AudioPlayer,
         }
     }
 }
@@ -928,6 +943,8 @@ impl super::EditorApp {
             ShellPanel => panels.shell,
             ConsolePanel => panels.console,
             ProfilerPanel => panels.profiler,
+            super::TimelinePanel => panels.timeline,
+            super::SoundPanel => panels.sound,
             SpritePanel => panels.sprites,
             TilePanel => panels.tiles,
             Docks => panels.docks,

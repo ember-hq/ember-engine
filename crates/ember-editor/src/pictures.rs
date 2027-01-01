@@ -20,7 +20,8 @@
 //! prints, its errors and the pictures taken go to stdout, each line
 //! with its frame: `[12] print: hello`.
 
-use crate::backend::{Backend, Which};
+use crate::backend::{Backend, MixedTap, Which, buffer_audio};
+use crate::listening::{self, Listening, Out, RATE};
 use ember_assets::AssetServer;
 use ember_assets::project::{DirSource, PROJECT_FILE, Project, ProjectSource};
 use ember_assets::storage::Storage;
@@ -32,7 +33,7 @@ use ember_input::{
     TouchPoint,
 };
 use ember_scene::{NodeTree, PackedScene, SceneLoop, attach_resources};
-use ember_servers::{MockAudio, RenderingServer};
+use ember_servers::{AudioServer, MockAudio, RenderingServer};
 use glam::Vec2;
 use std::cell::{Cell, RefCell};
 use std::collections::{BTreeMap, BTreeSet};
@@ -64,6 +65,8 @@ pub struct Shoot {
     /// `play --window`: in a real window, for a person to play, with
     /// no frame count and no pictures.
     pub window: bool,
+    /// `play --sound`: the file to write what would be heard to.
+    pub sound: Option<String>,
     /// What draws (`--backend`, or the `EMBER_BACKEND` variable).
     pub backend: Which,
 }
@@ -82,6 +85,7 @@ impl Shoot {
             size: None,
             seed: 1,
             window: false,
+            sound: None,
             backend: Which::from_env()?,
         };
         let name = if render { "render" } else { "play" };
@@ -120,6 +124,7 @@ impl Shoot {
                     }
                 }
                 ("--input", false) => shoot.input = Some(value()?),
+                ("--sound", false) => shoot.sound = Some(value()?),
                 ("--window", false) => shoot.window = true,
                 _ => return Err(format!("{name}: unknown option {flag}")),
             }
@@ -131,10 +136,11 @@ impl Shoot {
                 || !shoot.snaps.is_empty()
                 || shoot.input.is_some()
                 || shoot.out.is_some()
+                || shoot.sound.is_some()
                 || shoot.size.is_some())
         {
             return Err(format!(
-                "{name}: --window is played by hand: it takes no --frames, --snap, --input, -o or --size"
+                "{name}: --window is played by hand: it takes no --frames, --snap, --input, --sound, -o or --size"
             ));
         }
         let mut words = words.into_iter();
@@ -922,7 +928,32 @@ fn picture_path(shoot: &Shoot, scene: &str, frame: u32) -> PathBuf {
 
 /// The game, ready to play: what [`run`] builds once the backend `B`
 /// can draw.
-type Game<B> = SceneLoop<<B as Backend>::Renderer, MockAudio>;
+type Game<B> = SceneLoop<<B as Backend>::Renderer, Listening>;
+
+/// What `play --sound` gathers as the game plays.
+struct Recording {
+    tap: MixedTap,
+    frames: Vec<[f32; 2]>,
+    /// For each second, each group's loudest sample and then the whole's.
+    levels: Vec<Vec<f32>>,
+}
+
+impl Recording {
+    /// The sound of one frame of the game.
+    fn take(&mut self, frame: u32) {
+        let taken = self.tap.render((RATE / 60) as usize);
+        let mut now = self.tap.peaks();
+        now.push(taken.iter().flatten().fold(0.0, |m, s| m.max(s.abs())));
+        self.frames.extend(taken);
+        if (frame - 1).is_multiple_of(60) {
+            self.levels.push(now);
+        } else if let Some(second) = self.levels.last_mut() {
+            for (most, now) in second.iter_mut().zip(now) {
+                *most = most.max(now);
+            }
+        }
+    }
+}
 
 /// Everything read before the window opens.
 pub(crate) struct Plan {
@@ -1139,6 +1170,7 @@ fn play_scene_with<B: Backend>(
         classes,
         saves: saves.clone(),
         game: None,
+        recording: None,
         stepper: FrameStepper::new(),
         frame: 0,
         printed: Rc::new(RefCell::new(Vec::new())),
@@ -1282,6 +1314,7 @@ struct Session<B: Backend> {
     classes: Arc<ClassDB>,
     saves: PathBuf,
     game: Option<Game<B>>,
+    recording: Option<Recording>,
     stepper: FrameStepper,
     /// The last frame played (0: the scene is ready, nothing played).
     frame: u32,
@@ -1351,6 +1384,10 @@ impl<B: Backend> Session<B> {
                 }
             }
         }
+        if let Some(recording) = self.recording.as_mut() {
+            recording.take(frame);
+            game.audio_mut().tick(frame);
+        }
         self.log();
         if !going {
             println!("[{frame}] the game quit");
@@ -1379,9 +1416,22 @@ impl<B: Backend> Session<B> {
             saves: Some(Storage::in_dir(&plan.project.slug, &self.saves)),
             printed: &self.printed,
         };
-        build_game(
+        let audio = match &self.shoot.sound {
+            None => Listening::muted(),
+            Some(_) => {
+                let (audio, tap) = buffer_audio(RATE);
+                self.recording = Some(Recording {
+                    tap,
+                    frames: Vec::new(),
+                    levels: Vec::new(),
+                });
+                Listening::new(Out::Mixed(Box::new(audio))).keeping()
+            }
+        };
+        build_game_heard(
             &setup,
             B::offscreen(w, h),
+            audio,
             ember_script::LuaHost::with_assets,
         )
     }
@@ -1446,6 +1496,33 @@ impl<B: Backend> Session<B> {
     }
 
     /// The last line, and the exit code: 1 after an error.
+    /// `--sound`: the file, then the report.
+    fn write_sound(&mut self) {
+        let (Some(recording), Some(game), Some(path)) =
+            (&self.recording, &self.game, &self.shoot.sound)
+        else {
+            return;
+        };
+        let audio = game.audio();
+        let groups: Vec<String> = audio
+            .mix()
+            .map(|m| m.groups().iter().map(|g| g.name.clone()).collect())
+            .unwrap_or_default();
+        for line in listening::report(audio.heard(), &groups, &recording.levels, self.frame) {
+            println!("sound: {line}");
+        }
+        match std::fs::write(path, listening::wav(&recording.frames)) {
+            Ok(()) => println!(
+                "sound: written to {path} ({:.2} s)",
+                recording.frames.len() as f64 / f64::from(RATE)
+            ),
+            Err(e) => {
+                println!("error: {path}: {e}");
+                self.errors += 1;
+            }
+        }
+    }
+
     fn finish(&mut self) -> i32 {
         let missed: Vec<String> = self
             .plan
@@ -1457,6 +1534,7 @@ impl<B: Backend> Session<B> {
         if !missed.is_empty() {
             println!("not taken (the game ended first): {}", missed.join(", "));
         }
+        self.write_sound();
         let plural = |n: usize, word: &str| format!("{n} {word}{}", if n == 1 { "" } else { "s" });
         println!(
             "done: {}, {}, {}",

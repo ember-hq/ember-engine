@@ -161,6 +161,18 @@ pub fn overlaps(center_a: Vec2, a: &Shape, center_b: Vec2, b: &Shape) -> bool {
 /// The narrow phase: `Some(Contact)` (normal from `b` to `a`, depth) when
 /// shape `a` at `center_a` and shape `b` at `center_b` overlap.
 pub fn contact(center_a: Vec2, a: &Shape, center_b: Vec2, b: &Shape) -> Option<Contact> {
+    contact_above(center_a, a, center_b, b, DEEP)
+}
+
+/// [`contact`], where the ground beside `b`, if it is a ramp, ends `under` its
+/// top.
+pub(crate) fn contact_above(
+    center_a: Vec2,
+    a: &Shape,
+    center_b: Vec2,
+    b: &Shape,
+    under_b: [f32; 2],
+) -> Option<Contact> {
     let (pos_a, pos_b) = (center_a, center_b);
     match (*a, *b) {
         (Shape::Aabb { half_size: hs_a }, Shape::Aabb { half_size: hs_b }) => {
@@ -179,14 +191,35 @@ pub fn contact(center_a: Vec2, a: &Shape, center_b: Vec2, b: &Shape) -> Option<C
         (Shape::Circle { radius: r_a }, Shape::Circle { radius: r_b }) => {
             circle_vs_circle_contact(pos_a, r_a, pos_b, r_b)
         }
-        (_, Shape::Ramp { joined, .. }) => convex_contact(pos_a, a, pos_b, b, joined),
+        (_, Shape::Ramp { joined, .. }) => convex_contact(
+            pos_a,
+            a,
+            pos_b,
+            b,
+            beside(b, joined, pos_a.y - pos_b.y, under_b),
+        ),
         (Shape::Ramp { joined, .. }, _) => {
+            let joined = beside(a, joined, pos_b.y - pos_a.y, DEEP);
             convex_contact(pos_b, b, pos_a, a, joined).map(|c| Contact {
                 normal: -c.normal,
                 penetration: c.penetration,
             })
         }
     }
+}
+
+/// Ground that goes all the way down: what a joined side is unless
+/// [`PhysicsServer::set_ramp_under`](super::PhysicsServer::set_ramp_under)
+/// says where it ends.
+pub(crate) const DEEP: [f32; 2] = [f32::INFINITY; 2];
+
+/// Which sides of a ramp go on beside a body whose middle is `y` under the
+/// ramp's.
+fn beside(ramp: &Shape, joined: [bool; 2], y: f32, under: [f32; 2]) -> [bool; 2] {
+    let Shape::Ramp { half_size, .. } = ramp else {
+        return joined;
+    };
+    [0, 1].map(|i| joined[i] && y + half_size.y <= under[i])
 }
 
 /// A box or ramp `b` (corners placed at `center_b`) against any shape
@@ -792,6 +825,20 @@ mod tests {
             half_size: Vec2::splat(5.0),
             drop: [3.0, 0.0],
             joined,
+        }
+    }
+
+    /// Under the piece beside it, a joined side is the wall of a cave.
+    #[test]
+    fn a_joined_side_is_a_wall_under_a_roof() {
+        let probe = Shape::Aabb {
+            half_size: Vec2::splat(1.0),
+        };
+        let wall = ramp([true, false]);
+        for (y, sideways) in [(-1.5, false), (1.5, true)] {
+            let at = Vec2::new(-5.8, y);
+            let c = contact_above(at, &probe, Vec2::ZERO, &wall, [5.0, 10.0]).unwrap();
+            assert_eq!(c.normal == Vec2::new(-1.0, 0.0), sideways, "{y}: {c:?}");
         }
     }
 

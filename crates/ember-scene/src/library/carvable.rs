@@ -83,6 +83,13 @@ pub struct CarvableSprite {
     /// cut, for a log already notched. Empty: the picture starts whole.
     #[export]
     pub carved_mask: String,
+    /// Optional: a picture the size of `texture` whose solid pixels carry
+    /// weight, like a tree's trunk and limbs. Only they collide; the others
+    /// (twigs, needles) snap on the hard ground of a `Matter2D` under a rigid
+    /// body and leave litter. A piece with none of them collides whole.
+    /// Empty: every pixel collides.
+    #[export]
+    pub core_mask: String,
     /// Optional: a picture the size of `texture` with what is inside it, like
     /// the pale wood under a tree's bark. A cut shows it on the pixels around
     /// the hole, `inner_depth` deep. Empty: the cut keeps the picture's colours.
@@ -138,17 +145,25 @@ pub struct CarvableSprite {
     /// What is inside it (`inner_texture`), and the path it was read from.
     inner: Option<Image>,
     inner_loaded: String,
+    /// The path the core mask was read from.
+    core_loaded: String,
     /// The picture now: `source` with cut pixels made clear.
     image: Option<Image>,
     normal_source: Option<Image>,
     normal_image: Option<Image>,
     mask: Mask,
+    /// The pixels `core_mask` says carry weight.
+    core: Option<Mask>,
+    /// What of it collides, as the shapes were last built.
+    solid: Mask,
     /// The node's own textures, and the part of each to send again.
     texture_id: Option<TextureId>,
     normal_id: Option<TextureId>,
     upload: Option<PixelRect>,
     /// Pixels cut since the last `carved` signal.
     removed: u32,
+    /// Changes with every cut and every new picture.
+    cuts: u64,
     /// The mask changed since the shapes were built.
     reshape: bool,
     pieces: Pieces,
@@ -171,6 +186,7 @@ impl Default for CarvableSprite {
             texture: String::new(),
             normal_map: String::new(),
             carved_mask: String::new(),
+            core_mask: String::new(),
             inner_texture: String::new(),
             inner_depth: 1.0,
             centered: true,
@@ -192,10 +208,14 @@ impl Default for CarvableSprite {
             normal_source: None,
             normal_image: None,
             mask: Mask::new(0, 0),
+            core: None,
+            core_loaded: String::new(),
+            solid: Mask::new(0, 0),
             texture_id: None,
             normal_id: None,
             upload: None,
             removed: 0,
+            cuts: 0,
             reshape: false,
             pieces: Pieces::default(),
             shapes: ConvexShapes::default(),
@@ -219,6 +239,7 @@ impl Clone for CarvableSprite {
             texture: self.texture.clone(),
             normal_map: self.normal_map.clone(),
             carved_mask: self.carved_mask.clone(),
+            core_mask: self.core_mask.clone(),
             inner_texture: self.inner_texture.clone(),
             inner_depth: self.inner_depth,
             centered: self.centered,
@@ -240,10 +261,14 @@ impl Clone for CarvableSprite {
             normal_source: self.normal_source.clone(),
             normal_image: self.normal_image.clone(),
             mask: self.mask.clone(),
+            core: self.core.clone(),
+            core_loaded: self.core_loaded.clone(),
+            solid: self.solid.clone(),
             texture_id: None,
             normal_id: None,
             upload: None,
             removed: 0,
+            cuts: self.cuts,
             reshape: self.reshape,
             pieces: self.pieces.clone(),
             shapes: self.shapes.clone(),
@@ -255,6 +280,10 @@ impl Clone for CarvableSprite {
         }
     }
 }
+
+/// A piece with fewer pixels of core than this collides whole: a stub does
+/// not hold a branch up.
+const LEAST_CORE: u32 = 12;
 
 /// `image` with the pixels `mask` says are cut made clear, inside `rect`.
 fn clear_cut(image: &mut Image, mask: &Mask, rect: PixelRect) {
@@ -308,6 +337,8 @@ impl CarvableSprite {
     /// solid). It stays until the game gives another.
     pub fn set_image(&mut self, image: Image) {
         self.set_by_game = true;
+        self.core = None;
+        self.core_loaded = self.core_mask.clone();
         self.inner = None;
         self.inner_loaded = self.inner_texture.clone();
         self.start(image, None);
@@ -323,10 +354,14 @@ impl CarvableSprite {
         self.upload = Some(self.full_rect());
     }
 
+    fn threshold(&self) -> u8 {
+        (self.alpha_threshold.clamp(0.0, 1.0) * 255.0).round() as u8
+    }
+
     /// A fresh picture: its mask from its alpha (and `cut`'s), and
     /// everything sent and shaped again.
     fn start(&mut self, image: Image, cut: Option<&Image>) {
-        let threshold = (self.alpha_threshold.clamp(0.0, 1.0) * 255.0).round() as u8;
+        let threshold = self.threshold();
         let (w, h) = (image.width(), image.height());
         let mut mask =
             Mask::from_alpha(w, h, image.as_bytes(), threshold).unwrap_or(Mask::new(0, 0));
@@ -351,6 +386,7 @@ impl CarvableSprite {
         }
         self.upload = Some(PixelRect::new(0, 0, w, h));
         self.reshape = true;
+        self.cuts += 1;
     }
 
     fn full_rect(&self) -> PixelRect {
@@ -473,6 +509,7 @@ impl CarvableSprite {
             }
             self.upload = Some(self.upload.map_or(rect, |u| u.union(rect)));
             self.removed += carved.removed;
+            self.cuts += 1;
             self.reshape = true;
         }
         carved.removed
@@ -516,6 +553,59 @@ impl CarvableSprite {
         self.took(c)
     }
 
+    /// A number that changes whenever its pixels do.
+    pub(crate) fn cuts(&self) -> u64 {
+        self.cuts
+    }
+
+    /// Every pixel still there: column, row, and whether its neighbours up
+    /// and to the left are there too.
+    pub(crate) fn each_pixel(&self, mut f: impl FnMut(u32, u32, bool)) {
+        let w = self.mask.width() as usize;
+        let pixels = self.mask.as_bytes();
+        for (i, _) in pixels.iter().enumerate().filter(|(_, is)| **is != 0) {
+            let (x, y) = (i % w, i / w);
+            let inner = x > 0 && y > 0 && pixels[i - 1] & pixels[i - w] & pixels[i - w - 1] != 0;
+            f(x as u32, y as u32, inner);
+        }
+    }
+
+    /// Whether it says which of its pixels carry weight.
+    pub(crate) fn has_core(&self) -> bool {
+        self.core.is_some()
+    }
+
+    /// Breaks off the pixels that carry nothing (outside `core_mask`)
+    /// where `hits` says that their middle, in the node's space, is in
+    /// something hard. The pixels that broke.
+    pub fn snap_twigs(&mut self, mut hits: impl FnMut(Vec2) -> bool) -> u32 {
+        let Some(core) = &self.core else {
+            return 0;
+        };
+        let corner = self.corner();
+        let w = self.mask.width() as usize;
+        let mut broken = Vec::new();
+        let pixels = self.mask.as_bytes().iter().zip(core.as_bytes());
+        for (i, (&is, &carries)) in pixels.enumerate() {
+            if is > carries {
+                let (x, y) = (i % w, i / w);
+                if hits(corner + Vec2::new(x as f32 + 0.5, y as f32 + 0.5)) {
+                    broken.push((x as u32, y as u32));
+                }
+            }
+        }
+        let mut rect: Option<PixelRect> = None;
+        for &(x, y) in &broken {
+            self.mask.set(x as i32, y as i32, false);
+            let one = PixelRect::new(x, y, 1, 1);
+            rect = Some(rect.map_or(one, |r| r.union(one)));
+        }
+        self.took(Carved {
+            removed: broken.len() as u32,
+            rect,
+        })
+    }
+
     /// The convex pieces, in picture pixels (rebuilt once a frame after
     /// cuts).
     pub fn pieces(&self) -> &Pieces {
@@ -537,6 +627,26 @@ impl CarvableSprite {
         })
     }
 
+    /// The pixels that collide: the core's that are left, or all of them
+    /// when there is no core, or next to nothing of it.
+    fn carrying(&self) -> Mask {
+        let Some(core) = &self.core else {
+            return self.mask.clone();
+        };
+        let mut both = self.mask.clone();
+        for y in 0..both.height() as i32 {
+            for x in 0..both.width() as i32 {
+                if !core.get(x, y) {
+                    both.set(x, y, false);
+                }
+            }
+        }
+        if both.area() < LEAST_CORE {
+            return self.mask.clone();
+        }
+        both
+    }
+
     /// Rebuild the shapes now if cuts changed the mask (the frame does it
     /// itself; a test or a tool without a tree calls this).
     pub fn rebuild_shapes(&mut self) {
@@ -544,11 +654,17 @@ impl CarvableSprite {
             return;
         }
         self.reshape = false;
+        let solid = self.carrying();
+        if self.core.is_some() && self.version > 0 && solid == self.solid {
+            // Only twigs went: what collides is as it was.
+            return;
+        }
+        self.solid = solid;
         let settings = PieceSettings {
             simplify: self.simplify.max(0.0),
             ..PieceSettings::default()
         };
-        self.pieces = self.mask.pieces(&settings);
+        self.pieces = self.solid.pieces(&settings);
         let ppm = if self.pixels_per_metre > 0.0 {
             self.pixels_per_metre
         } else {
@@ -556,11 +672,11 @@ impl CarvableSprite {
         };
         // The node's origin is at -corner in picture pixels.
         self.shapes = self.pieces.to_metres(-self.corner(), 1.0 / ppm, false);
-        self.rects = self.mask.rects();
+        self.rects = self.solid.rects();
         self.version += 1;
     }
 
-    /// The paths (texture, normal map, carved mask) when they changed
+    /// The paths (texture, normal map, carved mask, core mask, inner texture) when they changed
     /// since they were last loaded: what [`load_images`](Self::load_images)
     /// wants. `None`: the pictures are current.
     pub fn paths_to_load(&self) -> Option<(String, String, String)> {
@@ -594,6 +710,53 @@ impl CarvableSprite {
             }
             fits
         });
+    }
+
+    /// The `core_mask` still to be read: what
+    /// [`set_core_image`](Self::set_core_image) wants, after the other
+    /// pictures. `None`: it is current.
+    pub fn core_to_load(&self) -> Option<String> {
+        (self.core_loaded != self.core_mask).then(|| self.core_mask.clone())
+    }
+
+    /// Take the picture of what carries weight, read from `path`. One that is
+    /// not the size of the texture is ignored, and said.
+    pub fn set_core_image(&mut self, path: String, core: Option<Image>) {
+        self.core_loaded = path;
+        let size = self.source.as_ref().map(|s| (s.width(), s.height()));
+        let core = core.filter(|i| {
+            let fits = size == Some((i.width(), i.height()));
+            if !fits {
+                ember_core::log_warn!(
+                    "⚠️  {}: the core mask is not the size of the texture; ignored",
+                    self.name
+                );
+            }
+            fits
+        });
+        let threshold = self.threshold();
+        self.core =
+            core.and_then(|c| Mask::from_alpha(c.width(), c.height(), c.as_bytes(), threshold));
+        self.reshape = true;
+    }
+
+    fn load_core(&mut self, ctx: &mut NodeContext) {
+        // Waits for the texture, whose size it has to match.
+        if self.paths_to_load().is_some() {
+            return;
+        }
+        let Some(path) = self.core_to_load() else {
+            return;
+        };
+        let Some(assets) = ctx.assets() else {
+            return;
+        };
+        let (core, _, _) = read_images(
+            assets,
+            &self.name,
+            &(path.clone(), String::new(), String::new()),
+        );
+        self.set_core_image(path, core);
     }
 
     fn load_inner(&mut self, ctx: &mut NodeContext) {
@@ -654,6 +817,8 @@ impl CarvableSprite {
         self.loaded = paths;
         self.set_by_game = false;
         // Read again, against the new texture's size.
+        self.core = None;
+        self.core_loaded.clear();
         self.inner = None;
         self.inner_loaded.clear();
         self.normal_source = normal;
@@ -776,9 +941,11 @@ impl CarvableSprite {
                 texture: self.texture.clone(),
                 normal_map: self.normal_map.clone(),
                 carved_mask: self.carved_mask.clone(),
+                core_mask: self.core_mask.clone(),
                 inner_texture: self.inner_texture.clone(),
                 inner_depth: self.inner_depth,
                 inner_loaded: self.inner_loaded.clone(),
+                core_loaded: self.core_loaded.clone(),
                 loaded: self.loaded.clone(),
                 transform: Transform2D {
                     position: place.transform_point2(centre),
@@ -804,6 +971,7 @@ impl CarvableSprite {
             piece.image = Some(image);
             piece.normal_image = piece.normal_source.clone();
             piece.mask = part.mask.clone();
+            piece.core = self.core.as_ref().map(|c| c.crop(r));
             piece.upload = Some(piece.full_rect());
             piece.reshape = true;
             piece.rebuild_shapes();
@@ -825,6 +993,7 @@ impl CarvableSprite {
     /// signals.
     fn update(&mut self, ctx: &mut NodeContext) {
         self.load(ctx);
+        self.load_core(ctx);
         self.load_inner(ctx);
         let mut pieces = Vec::new();
         if self.reshape && self.removed > 0 {

@@ -178,11 +178,13 @@ pub const BUILTIN_GROUPS: &[(&str, NodeGroup)] = &[
     ("Node", NodeGroup::Node),
     ("Timer", NodeGroup::Node),
     ("Tween", NodeGroup::Node),
+    ("AnimationPlayer", NodeGroup::Node),
     ("AudioPlayer", NodeGroup::Node),
     ("MusicPlayer", NodeGroup::Node),
     ("WorldSeed", NodeGroup::Node),
     ("ScatterKind", NodeGroup::Node),
     ("Node2D", NodeGroup::Node2D),
+    ("AudioListener2D", NodeGroup::Node2D),
     ("Camera2D", NodeGroup::Node2D),
     ("ParallaxLayer", NodeGroup::Node2D),
     ("NoiseLayer", NodeGroup::Node2D),
@@ -190,23 +192,31 @@ pub const BUILTIN_GROUPS: &[(&str, NodeGroup)] = &[
     ("Path2D", NodeGroup::Node2D),
     ("PathFollow2D", NodeGroup::Node2D),
     ("WindZone2D", NodeGroup::Node2D),
+    ("Skeleton2D", NodeGroup::Node2D),
+    ("Bone2D", NodeGroup::Node2D),
+    ("Reach2D", NodeGroup::Node2D),
+    ("Spring2D", NodeGroup::Node2D),
     ("Sprite", NodeGroup::CanvasItem),
     ("CarvableSprite", NodeGroup::CanvasItem),
     ("AnimatedSprite", NodeGroup::CanvasItem),
     ("TileMap", NodeGroup::CanvasItem),
     ("ChunkedTileMap", NodeGroup::CanvasItem),
     ("SurfaceLayer2D", NodeGroup::CanvasItem),
+    ("Matter2D", NodeGroup::CanvasItem),
     ("Shape2D", NodeGroup::CanvasItem),
     ("Label2D", NodeGroup::CanvasItem),
     ("NinePatch", NodeGroup::CanvasItem),
     ("Particles2D", NodeGroup::CanvasItem),
     ("Sky2D", NodeGroup::CanvasItem),
     ("Snowfall2D", NodeGroup::CanvasItem),
+    ("Grains2D", NodeGroup::CanvasItem),
     ("Decals2D", NodeGroup::CanvasItem),
     ("Darkness2D", NodeGroup::CanvasItem),
     ("Light2D", NodeGroup::CanvasItem),
     ("Occluder2D", NodeGroup::CanvasItem),
+    ("Mesh2D", NodeGroup::CanvasItem),
     ("ScreenEffect", NodeGroup::CanvasItem),
+    ("Dissolve2D", NodeGroup::CanvasItem),
     ("CollisionShape2D", NodeGroup::Physics),
     ("Area2D", NodeGroup::Physics),
     ("StaticBody2D", NodeGroup::Physics),
@@ -222,11 +232,13 @@ pub const BUILTIN_CLASSES: &[&str] = &[
     "Node",
     "Timer",
     "Tween",
+    "AnimationPlayer",
     "AudioPlayer",
     "MusicPlayer",
     "WorldSeed",
     "ScatterKind",
     "Node2D",
+    "AudioListener2D",
     "Camera2D",
     "ParallaxLayer",
     "NoiseLayer",
@@ -234,23 +246,31 @@ pub const BUILTIN_CLASSES: &[&str] = &[
     "Path2D",
     "PathFollow2D",
     "WindZone2D",
+    "Skeleton2D",
+    "Bone2D",
+    "Reach2D",
+    "Spring2D",
     "Sprite",
     "CarvableSprite",
     "AnimatedSprite",
     "TileMap",
     "ChunkedTileMap",
     "SurfaceLayer2D",
+    "Matter2D",
     "Shape2D",
     "Label2D",
     "NinePatch",
     "Particles2D",
     "Sky2D",
     "Snowfall2D",
+    "Grains2D",
     "Decals2D",
     "Darkness2D",
     "Light2D",
     "Occluder2D",
+    "Mesh2D",
     "ScreenEffect",
+    "Dissolve2D",
     "CollisionShape2D",
     "Area2D",
     "StaticBody2D",
@@ -279,11 +299,13 @@ pub fn register_builtin(classes: &mut ClassDB) {
     add::<crate::PlainNode>(classes);
     add::<crate::Timer>(classes);
     add::<crate::Tween>(classes);
+    add::<crate::AnimationPlayer>(classes);
     add::<crate::AudioPlayer>(classes);
     add::<crate::MusicPlayer>(classes);
     add::<crate::WorldSeedNode>(classes);
     add::<crate::ScatterKind>(classes);
     add::<crate::Node2D>(classes);
+    add::<crate::AudioListener2D>(classes);
     add::<crate::Camera2D>(classes);
     add::<crate::ParallaxLayer>(classes);
     add::<crate::NoiseLayer>(classes);
@@ -291,23 +313,31 @@ pub fn register_builtin(classes: &mut ClassDB) {
     add::<crate::Path2D>(classes);
     add::<crate::PathFollow2D>(classes);
     add::<crate::WindZone2D>(classes);
+    add::<crate::Skeleton2D>(classes);
+    add::<crate::Bone2D>(classes);
+    add::<crate::Reach2D>(classes);
+    add::<crate::Spring2D>(classes);
+    add::<crate::Mesh2D>(classes);
     add::<crate::Sprite>(classes);
     add::<crate::CarvableSprite>(classes);
     add::<crate::AnimatedSprite>(classes);
     add::<crate::TileMap>(classes);
     add::<crate::ChunkedTileMap>(classes);
     add::<crate::SurfaceLayer2D>(classes);
+    add::<crate::Matter2D>(classes);
     add::<crate::Shape2D>(classes);
     add::<crate::Label2D>(classes);
     add::<crate::NinePatch>(classes);
     add::<crate::Particles2D>(classes);
     add::<crate::Sky2D>(classes);
     add::<crate::Snowfall2D>(classes);
+    add::<crate::Grains2D>(classes);
     add::<crate::Decals2D>(classes);
     add::<crate::Darkness2D>(classes);
     add::<crate::Light2D>(classes);
     add::<crate::Occluder2D>(classes);
     add::<crate::ScreenEffect>(classes);
+    add::<crate::Dissolve2D>(classes);
     add::<crate::CollisionShape2D>(classes);
     add::<crate::Area2D>(classes);
     add::<crate::StaticBody2D>(classes);

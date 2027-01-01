@@ -3,7 +3,7 @@
 //! signature and what it does, and the built-in nodes' properties read
 //! from the `ClassDB`.
 //!
-//! [`ENTRIES`] is checked against the running VM (`tests/reference.rs`):
+//! [`ENTRIES`] is checked against the running VM (`tests/it/reference.rs`):
 //! a function the engine registers without an entry here, or an entry
 //! for one it does not register, fails the tests. [`markdown`] writes
 //! the page, committed as `crates/ember-script/API.md`, with every
@@ -451,8 +451,8 @@ pub const ENTRIES: &[Entry] = &[
     table(
         "audio",
         "play",
-        "audio.play(clip, volume?, pitch?) → sound",
-        "Plays a sound file once and gives back that sound: `sound:stop()`, `sound:set_volume(v)` (0 to 1), `sound:is_playing()`. `pitch` is how fast and high (1 is normal). Clips load on first use and stay loaded.",
+        "audio.play(clip, volume?, pitch?, {group, at, near, reach}?) → sound",
+        "Plays a sound file once and gives back that sound: `sound:stop()`, `sound:set_volume(v)` (0 to 1), `sound:is_playing()`. `pitch` is how fast and high (1 is normal). Clips load on first use and stay loaded. `group` is a volume group of `sound.emix`; without it the mix file says, else `effects`. `at` (a vec2 of the world) gives it a place: quieter farther from the listener and to the side it is on, full within `near` pixels and silent from `reach` on (else as its group says). `sound:set_position(v)` moves it.",
     ),
     table(
         "input",
@@ -471,6 +471,18 @@ pub const ENTRIES: &[Entry] = &[
         "is_ready",
         "audio.is_ready(clip) → bool",
         "Loads the clip and says whether it can play now. The web decodes in the background, and a `play` before that is skipped.",
+    ),
+    table(
+        "audio",
+        "set_group_volume",
+        "audio.set_group_volume(group, volume)",
+        "The player's volume of a volume group (`music`, `effects`, `voice` or one of `sound.emix`), 0 to 1, over the level the mix gives it. What is playing follows. A game keeps it in its saves.",
+    ),
+    table(
+        "audio",
+        "group_volume",
+        "audio.group_volume(group) → number",
+        "The player's volume of a group (1 until set).",
     ),
     table(
         "audio",
@@ -966,6 +978,84 @@ pub const ENTRIES: &[Entry] = &[
         "Whether it is moving (or about to).",
     ),
     class(
+        "AnimationPlayer",
+        "play",
+        "player:play(name?, {blend?, from?, speed?, layer?, weight?}?)",
+        "Plays an animation of its file from the start; the one already playing goes on, a paused one goes on where it is. `blend` crossfades over that many seconds. `from` is in seconds, `speed` is kept as its `speed`. `layer` (0 is the base) covers the layers below by `weight` (0 to 1), in the properties it keys. An error for a name the file does not have.",
+    ),
+    class(
+        "AnimationPlayer",
+        "stop",
+        "player:stop({layer?, blend?}?)",
+        "Stops everything and its sounds; values stay as they are. With `layer`, only that one; a layer above the base gives back what it covered, over `blend` seconds.",
+    ),
+    class(
+        "AnimationPlayer",
+        "pause",
+        "player:pause(layer?)",
+        "Holds where it is; `play` goes on.",
+    ),
+    class(
+        "AnimationPlayer",
+        "seek",
+        "player:seek(seconds, layer?)",
+        "Goes to a time in the current animation and shows it, calling no method and starting no sound.",
+    ),
+    class(
+        "AnimationPlayer",
+        "is_playing",
+        "player:is_playing(layer?) → bool",
+        "Whether the clock of that layer, or of any, is running.",
+    ),
+    class(
+        "AnimationPlayer",
+        "current",
+        "player:current(layer?) → string",
+        "The animation playing or paused; `\"\"` when stopped.",
+    ),
+    class(
+        "AnimationPlayer",
+        "time",
+        "player:time(layer?) → number",
+        "Seconds into the current animation.",
+    ),
+    class(
+        "AnimationPlayer",
+        "start_machine",
+        "player:start_machine(name, {layer?, blend?, weight?}?)",
+        "Runs a state machine of its file: its first state, then whatever its transitions say. The one already running goes on; `play` on the same layer ends it. An error for a name the file does not have.",
+    ),
+    class(
+        "AnimationPlayer",
+        "state",
+        "player:state(layer?) → string",
+        "The state that layer's machine is in; `\"\"` without one.",
+    ),
+    class(
+        "AnimationPlayer",
+        "set_param",
+        "player:set_param(name, value)",
+        "Sets what machine transitions ask about; `nil` unsets it.",
+    ),
+    class(
+        "AnimationPlayer",
+        "param",
+        "player:param(name) → any",
+        "What `set_param` set, or `nil`.",
+    ),
+    class(
+        "AnimationPlayer",
+        "trigger",
+        "player:trigger(name)",
+        "Pulls a trigger: it stays pulled until a transition takes it.",
+    ),
+    class(
+        "Bone2D",
+        "reset_pose",
+        "bone:reset_pose()",
+        "Goes back to the rest pose, or without one to the pose it had when the game started.",
+    ),
+    class(
         "AnimatedSprite",
         "play",
         "sprite:play(clip?)",
@@ -1338,6 +1428,78 @@ pub const ENTRIES: &[Entry] = &[
         "The world x of a column's middle: to set depths in a `surface_needed` handler.",
     ),
     class(
+        "Matter2D",
+        "put",
+        "matter:put(name, at, size) → number",
+        "Fills the box from world position `at`, `size` pixels wide and high, with the matter called `name`; what was there is gone. Returns how many pixels it wrote. Soil and stone are as cold as their depth makes them (`ground_temperature`, `frost_depth`). The names: air, smoke, steam, flame, soil, loose soil, turf, clay, gravel, mud, stone, dry wood, fresh wood, char, ember, ash, fresh snow, snow, packed snow, ice, water.",
+    ),
+    class(
+        "Matter2D",
+        "pour",
+        "matter:pour(name, at, radius) → number",
+        "Puts matter in the open pixels of a disc: a bucket of water, a shovel emptied. What is solid stays. Soil comes out loose and thawed: it heaps. Returns how many pixels it wrote.",
+    ),
+    class(
+        "Matter2D",
+        "dig_circle",
+        "matter:dig_circle(at, radius, hard?) → table",
+        "Takes what is loose out of a disc: snow, slush, water, ash, thawed soil. With `hard` it takes ice, stone, wood and frozen soil too. Returns how many pixels of each came out, by name: `{ snow = 12, ash = 3 }`.",
+    ),
+    class(
+        "Matter2D",
+        "press_snow",
+        "matter:press_snow(x, width, from?) → number",
+        "Presses the top of the snow down, `width` pixels wide around world x: a boot, a sled's runner. Pressed snow is packed: it carries weight and melts slower. `from` is a world y: snow higher than that is left alone. Returns how many pixels packed.",
+    ),
+    class(
+        "Matter2D",
+        "layer_soil",
+        "matter:layer_soil(x?, width?) → number",
+        "Gives the soil its layers by depth: a dark mat of roots, earth, lighter clay, then gravel, with stones from the clay down. All of it, or `width` pixels from world x on. Call it once, after the soil is put. Returns how many pixels of soil it found.",
+    ),
+    class(
+        "Matter2D",
+        "matter_at",
+        "matter:matter_at(at) → table?",
+        "What is at a world position: `name` (as in `put`, and also slush, frozen soil, frozen wood and tinder, laid wood that takes a spark), `water` (0 to 1), `degrees` (Celsius), `melted` (0 to 1) and, for soil, its `layer`: earth, turf, clay or gravel. `nil` outside the box.",
+    ),
+    class(
+        "Matter2D",
+        "top_y",
+        "matter:top_y(x, from?) → number?",
+        "The world y of the first thing at world x that rests on something: the ground, snow, a log. Falling flakes do not count. A body does not count either, but snow that lies on one does: `from`, a world y, looks from there down, for what is under a tree.",
+    ),
+    class(
+        "Matter2D",
+        "count_matter",
+        "matter:count_matter(name, at?, size?) → number",
+        "How many pixels of a material there are. Dry and fresh wood are one material, as are fresh and settled snow. It looks at every pixel, so not every frame. With `at` and `size`, only in that box, and by the names of `matter_at`: `\"ember\"`, `\"tinder\"`.",
+    ),
+    class(
+        "Matter2D",
+        "lay",
+        "matter:lay(sprite, water?, fuel?) → number",
+        "Lays the wood of a `CarvableSprite` down as live pixels, where and as it is turned now: a log on a fire. It keeps its own colours till it burns, and falls as what is under it burns away. The sprite stays: free it. Where something solid is, nothing is laid. `water` is 0 (dry) to 1; 0.4 is a tree felled today, which only smokes. `fuel` is how long it burns, 0 to 1 (0.7); under 0.3 it is tinder, like bark: only that takes a spark. Returns how many pixels it laid.",
+    ),
+    class(
+        "Matter2D",
+        "room_under",
+        "matter:room_under(sprite) → number?",
+        "How many pixels a `CarvableSprite` could go down from where it is before it meets something solid: 0 where it lies on something. `nil` where something is in its way now. To show where a piece will come to lie.",
+    ),
+    class(
+        "Matter2D",
+        "spark",
+        "matter:spark(at, radius?) → bool",
+        "A spark lands: one pixel of dry tinder or char within `radius` pixels (1) begins to glow. `false` when nothing there takes it: wet bark, a log.",
+    ),
+    class(
+        "Matter2D",
+        "blow",
+        "matter:blow(at, radius, hard?)",
+        "Blows on the embers in a disc, for this frame: they glow hotter, burn faster, light the wood beside them and flame up. `hard` is 0 to 1 (1). Call it each physics step for as long as somebody blows.",
+    ),
+    class(
         "RigidBody2D",
         "apply_impulse",
         "body:apply_impulse(impulse, at?)",
@@ -1453,6 +1615,42 @@ pub const ENTRIES: &[Entry] = &[
     ),
     class("Decals2D", "clear", "decals:clear()", "Forgets every mark."),
     class(
+        "Grains2D",
+        "fill_grains",
+        "grains:fill_grains(at, size, color?) → number",
+        "Fills the box from world position `at`, `size` pixels wide and high, with grains side by side, whatever is there already. Without a colour they take the node's `color`. Returns how many went in: what is outside the node's box, or past `max_grains`, does not.",
+    ),
+    class(
+        "Grains2D",
+        "pour_grains",
+        "grains:pour_grains(at, radius, count, speed?, color?) → number",
+        "Lets `count` grains out at random places in a disc, at `speed` (a `vec2`, pixels a second). Call it in every `physics_process` for a stream. Returns how many went in.",
+    ),
+    class(
+        "Grains2D",
+        "push_grains",
+        "grains:push_grains(at, radius, speed)",
+        "Adds `speed` (a `vec2`, pixels a second) to the grains in a disc, less and less towards its edge: wind, a hand.",
+    ),
+    class(
+        "Grains2D",
+        "blast_grains",
+        "grains:blast_grains(at, radius, speed)",
+        "Throws the grains in a disc away from its middle, at up to `speed` pixels a second. A negative speed pulls them in.",
+    ),
+    class(
+        "Grains2D",
+        "remove_grains",
+        "grains:remove_grains(at?, radius?) → number",
+        "Takes the grains out of a disc, or all of them without `at`. Returns how many are gone.",
+    ),
+    class(
+        "Grains2D",
+        "count_grains",
+        "grains:count_grains(at?, size?) → number",
+        "How many grains there are: in the box from `at`, `size` pixels wide and high, or in all.",
+    ),
+    class(
         "Sky2D",
         "ambient",
         "sky:ambient() → color",
@@ -1467,6 +1665,11 @@ pub const ENTRIES: &[Entry] = &[
 pub const SIGNALS: &[(&str, &str, &str)] = &[
     ("timeout", "Timer", "—"),
     ("animation_finished", "AnimatedSprite", "the clip's name"),
+    (
+        "animation_finished",
+        "AnimationPlayer",
+        "the animation's name",
+    ),
     ("tween_finished", "Tween", "—"),
     ("path_ended", "PathFollow2D", "—"),
     ("particles_finished", "Particles2D", "—"),
@@ -1493,6 +1696,11 @@ pub const SIGNALS: &[(&str, &str, &str)] = &[
         "SurfaceLayer2D",
         "the chunk, and the changed span's first and last world x",
     ),
+    (
+        "matter_needed",
+        "Matter2D",
+        "the part to fill: its top left corner and its size in the world (vectors), and the seed",
+    ),
     ("body_entered", "RigidBody2D", "the body it touches"),
     (
         "body_exited",
@@ -1502,11 +1710,22 @@ pub const SIGNALS: &[(&str, &str, &str)] = &[
     ("broken", "HingeJoint2D", "—"),
     ("broken", "WeldJoint2D", "—"),
     (
+        "matter_event",
+        "Matter2D",
+        "what happened (caught, hissed, melted, froze, splashed, slumped or collapsed), where in the world (a vector), and how many pixels",
+    ),
+    (
         "carved",
         "CarvableSprite",
         "the pixels cut since the last one",
     ),
     ("split", "CarvableSprite", "a list of the new pieces"),
+    (
+        "ice_creaked",
+        "Matter2D",
+        "the body the ice gives way under, and how much too heavy it is: from 0.7; over 1 the ice breaks within a second",
+    ),
+    ("ice_broke", "Matter2D", "the body that broke the ice"),
     ("clicked", "Button", "—"),
     ("text_changed", "TextInput", "the text"),
     ("text_submitted", "TextInput", "the text (Enter)"),

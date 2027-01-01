@@ -11,6 +11,9 @@ Two ways a `Light2D` shows:
   blended additively, with or without a darkness: a lamp by day, the flash of
   a spark, an ember in the fire, a lit window.
 
+The embers and flames of a `Matter2D` light the same dark without a `Light2D`
+(`glow_color`, `glow_energy`): see `matter.md`.
+
 ## A glow
 
 **Add Node › CanvasItem › Light2D** and raise `glow` above 0:

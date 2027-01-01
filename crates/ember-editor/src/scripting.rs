@@ -321,6 +321,63 @@ fn text(e: EditorError) -> String {
 }
 
 impl SceneEditor for Workspace {
+    fn save_skin(&mut self, node: &str, name: &str) -> Result<usize, String> {
+        let id = self.node(node)?;
+        self.doc_mut()?.save_skin(id, name).map_err(text)
+    }
+
+    fn import_spine(&mut self, json: &str, into: &str) -> Result<String, String> {
+        // A script reads only what is in the game.
+        let inside = Path::new(json)
+            .components()
+            .all(|c| matches!(c, std::path::Component::Normal(_)));
+        if !inside {
+            return Err(format!("{json}: give a path inside the game folder"));
+        }
+        let made = crate::spine::import(&self.dir, &self.dir.join(json), into)?;
+        Ok(made.report())
+    }
+
+    fn make_mesh(&mut self, node: &str, spacing: f32) -> Result<usize, String> {
+        let id = self.node(node)?;
+        let (_, corners) = self.doc_mut()?.make_mesh(id, spacing).map_err(text)?;
+        Ok(corners)
+    }
+
+    fn paint_weight(
+        &mut self,
+        node: &str,
+        bone: &str,
+        at: (f32, f32),
+        radius: f32,
+        amount: f32,
+    ) -> Result<usize, String> {
+        let id = self.node(node)?;
+        let (count, _) = self
+            .doc_mut()?
+            .paint_mesh(id, bone, at.into(), radius, amount)
+            .map_err(text)?;
+        Ok(count)
+    }
+
+    fn rest_pose(&mut self, node: &str, keep: bool) -> Result<usize, String> {
+        let id = self.node(node)?;
+        let doc = self.doc_mut()?;
+        match keep {
+            true => doc.keep_rest(id),
+            false => doc.reset_pose(id),
+        }
+        .map_err(text)
+    }
+
+    fn animation(&mut self, op: &str, args: &crate::animations::Args) -> Result<Variant, String> {
+        crate::animations::run(&self.dir, op, args)
+    }
+
+    fn sound(&mut self, op: &str, args: &crate::animations::Args) -> Result<Variant, String> {
+        crate::sounds::run(&self.dir, op, args)
+    }
+
     fn open(&mut self, scene: &str) -> Result<(), String> {
         if let Some(open) = self.unsaved() {
             return Err(format!(

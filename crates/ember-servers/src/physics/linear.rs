@@ -6,15 +6,20 @@
 //! first time [`PhysicsServer::rigid`] is called.
 
 use super::{
-    CollisionMask, Contact, EmberRigid, PhysicsServer, RayHit, RigidServer, Shape, contact,
-    overlaps, segment_hit,
+    CollisionMask, Contact, EmberRigid, PhysicsServer, RayHit, RigidServer, Shape, overlaps,
+    segment_hit,
 };
+use crate::physics::shape::{DEEP, contact_above};
 use glam::Vec2;
+use std::collections::HashMap;
 
 #[derive(Default)]
 pub struct LinearPhysics {
     next: u64,
+    /// By handle, lowest first.
     shapes: Vec<(u64, Shape, Vec2, CollisionMask)>,
+    /// Ramps whose ground ends somewhere under them.
+    under: HashMap<u64, [f32; 2]>,
     rigid: Option<Box<EmberRigid>>,
 }
 
@@ -30,6 +35,10 @@ impl LinearPhysics {
     pub fn is_empty(&self) -> bool {
         self.shapes.is_empty()
     }
+
+    fn place_of(&self, handle: u64) -> Option<usize> {
+        self.shapes.binary_search_by_key(&handle, |(h, ..)| *h).ok()
+    }
 }
 
 impl PhysicsServer for LinearPhysics {
@@ -40,20 +49,38 @@ impl PhysicsServer for LinearPhysics {
     }
 
     fn unregister(&mut self, handle: u64) {
-        self.shapes.retain(|(h, ..)| *h != handle);
+        if let Some(at) = self.place_of(handle) {
+            self.shapes.remove(at);
+            self.under.remove(&handle);
+        }
     }
 
     fn update(&mut self, handle: u64, shape: Shape, center: Vec2) {
-        if let Some(entry) = self.shapes.iter_mut().find(|(h, ..)| *h == handle) {
+        if let Some(at) = self.place_of(handle) {
+            let entry = &mut self.shapes[at];
             entry.1 = shape;
             entry.2 = center;
+        }
+    }
+
+    fn set_ramp_under(&mut self, handle: u64, under: [f32; 2]) {
+        if self.place_of(handle).is_some() {
+            self.under.insert(handle, under);
         }
     }
 
     fn query_overlaps(&self, shape: &Shape, center: Vec2, mask: CollisionMask) -> Vec<u64> {
         self.shapes
             .iter()
-            .filter(|(_, s, c, m)| m.overlaps(mask) && overlaps(*c, s, center, shape))
+            .filter(|(h, s, c, m)| {
+                m.overlaps(mask)
+                    && match (s, self.under.get(h)) {
+                        (Shape::Ramp { .. }, Some(u)) => {
+                            contact_above(center, shape, *c, s, *u).is_some()
+                        }
+                        _ => overlaps(*c, s, center, shape),
+                    }
+            })
             .map(|(h, ..)| *h)
             .collect()
     }
@@ -67,16 +94,29 @@ impl PhysicsServer for LinearPhysics {
         self.shapes
             .iter()
             .filter(|(.., m)| m.overlaps(mask))
-            .filter_map(|(h, s, c, _)| Some((*h, contact(center, shape, *c, s)?)))
+            .filter_map(|(h, s, c, _)| {
+                let under = self.under.get(h).copied().unwrap_or(DEEP);
+                Some((*h, contact_above(center, shape, *c, s, under)?))
+            })
             .collect()
     }
 
     fn raycast(&self, from: Vec2, to: Vec2, mask: CollisionMask) -> Option<RayHit> {
+        self.raycast_except(from, to, mask, &|_| false)
+    }
+
+    fn raycast_except(
+        &self,
+        from: Vec2,
+        to: Vec2,
+        mask: CollisionMask,
+        skip: &dyn Fn(u64) -> bool,
+    ) -> Option<RayHit> {
         let d = to - from;
         let length = d.length();
         self.shapes
             .iter()
-            .filter(|(.., m)| m.overlaps(mask))
+            .filter(|(h, .., m)| m.overlaps(mask) && !skip(*h))
             .filter_map(|(_, s, c, _)| segment_hit(from, d, s, *c))
             .min_by(|a, b| a.0.total_cmp(&b.0))
             .map(|(t, normal)| RayHit {

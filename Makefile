@@ -3,7 +3,7 @@
 
 CARGO   ?= cargo
 PYTHON  ?= python3
-ENGINE  := ember-core ember-physics ember-aseprite ember-macros ember-servers ember-audio-cpal ember-audio-web \
+ENGINE  := ember-core ember-physics ember-matter ember-aseprite ember-macros ember-servers ember-audio-cpal ember-audio-web \
            ember-input ember-scene ember-ui ember-assets ember-script ember-editor ember ember-player
 PORT    ?= 8000
 PROJECT ?= crates/ember-player/demo
@@ -147,7 +147,10 @@ fmt-check: ## Fail if code is not formatted
 layers: ## xtask: engine crates only depend on lower layers
 	$(CARGO) run -q -p xtask -- check-layers
 
-gates: layers ## The architecture check
+tests-layout: ## xtask: the large crates keep their tests in one program
+	$(CARGO) run -q -p xtask -- check-tests
+
+gates: layers tests-layout ## The architecture and test layout checks
 
 ci: fmt-check check check-web gates test ## Everything CI should run
 

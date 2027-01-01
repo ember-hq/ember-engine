@@ -199,7 +199,7 @@ fn number(value: &Value) -> Option<f64> {
 }
 
 /// `{ r, g, b[, a] }` as a colour.
-fn color(t: &Table) -> Option<Color> {
+pub(crate) fn color(t: &Table) -> Option<Color> {
     let part = |k: &str| t.raw_get::<Option<f32>>(k).ok().flatten();
     Some(Color::new(
         part("r")?,

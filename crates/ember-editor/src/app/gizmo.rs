@@ -41,8 +41,8 @@ use crate::Document;
 use ember_core::math::Rect;
 use ember_core::{Color, CursorIcon, Variant};
 use ember_scene::{
-    Camera2D, CollisionShape2D, CollisionShapeKind, DrawContext, Light2D, NodeId, Occluder2D,
-    Path2D, Shape2D, ShapeKind,
+    Bone2D, Camera2D, CollisionShape2D, CollisionShapeKind, DrawContext, Light2D, NodeId,
+    Occluder2D, Path2D, Reach2D, Shape2D, ShapeKind,
 };
 use ember_servers::{Camera2d, FontId, RenderingServer};
 use glam::{Affine2, Vec2};
@@ -87,6 +87,10 @@ pub enum Handle {
     Point(usize),
     LimitMin,
     LimitMax,
+    /// A bone's joint: moves it.
+    Joint,
+    /// A bone's tip: aims it and sets its length.
+    BoneTip,
 }
 
 impl Handle {
@@ -315,6 +319,17 @@ pub fn handles_for(
         if let Some(l) = tree.get_as::<Light2D>(id) {
             out.push((Handle::Radius, screen(Vec2::new(l.radius, 0.0))));
         }
+        // A sound's two distances (ADR-157): the dots on its circles.
+        if let Some((at, near, reach)) = hearing_of(doc, id) {
+            out.push((
+                Handle::Point(0),
+                camera.world_to_screen(at + Vec2::new(near, 0.0)),
+            ));
+            out.push((
+                Handle::Point(1),
+                camera.world_to_screen(at + Vec2::new(reach, 0.0)),
+            ));
+        }
         if let Some((points, _)) = points_of(doc, id) {
             for (i, &point) in points.iter().enumerate() {
                 out.push((Handle::Point(i), screen(point)));
@@ -331,6 +346,16 @@ pub fn handles_for(
         return out;
     };
     let p = camera.world_to_screen(f.pivot);
+    // One bone has its own handles; to move it, its joint.
+    if let [id] = live.as_slice()
+        && let Some((joint, tip)) = bone_segment(doc, *id, camera)
+    {
+        out.push((Handle::BoneTip, tip));
+        if mode == Mode::Move {
+            out.push((Handle::Joint, joint));
+            return out;
+        }
+    }
     match mode {
         Mode::Move => {
             out.push((Handle::AxisX, p + f.x * ARM));
@@ -372,6 +397,141 @@ fn distance_to_segment(at: Vec2, a: Vec2, b: Vec2) -> f32 {
         0.0
     };
     at.distance(a + ab * t)
+}
+
+/// A bone's joint and tip on screen; `None` for another node.
+pub fn bone_segment(doc: &Document, id: NodeId, camera: &Camera2d) -> Option<(Vec2, Vec2)> {
+    let bone = doc.tree().get_as::<Bone2D>(id)?;
+    let to_scene = doc.tree().global_transform(id);
+    let screen = |p: Vec2| camera.world_to_screen(to_scene.transform_point2(p));
+    Some((screen(Vec2::ZERO), screen(bone.tip())))
+}
+
+/// Where a `Reach2D` reaches, on screen; `None` for another node.
+fn reach_point(doc: &Document, id: NodeId, camera: &Camera2d) -> Option<Vec2> {
+    let tree = doc.tree();
+    let reach = tree.get_as::<Reach2D>(id)?;
+    let target = match reach.target.is_empty() {
+        true => id,
+        false => tree.find(id, &reach.target)?,
+    };
+    Some(camera.world_to_screen(tree.global_position(target)))
+}
+
+/// The `Reach2D` whose own place is under `at`.
+pub fn reach_at(doc: &Document, camera: &Camera2d, at: Vec2) -> Option<NodeId> {
+    doc.node_ids().iter().copied().find(|&id| {
+        doc.tree()
+            .get_as::<Reach2D>(id)
+            .is_some_and(|r| r.target.is_empty())
+            && reach_point(doc, id, camera).is_some_and(|p| p.distance(at) <= GRAB)
+            && shows(doc, id)
+    })
+}
+
+/// Whether the node and all above it show.
+fn shows(doc: &Document, id: NodeId) -> bool {
+    let tree = doc.tree();
+    std::iter::successors(Some(id), |&p| tree.parent(p))
+        .all(|n| tree.get(n).is_some_and(|n| n.visible()))
+}
+
+/// The bone whose shaft is under the window point `at`: the nearest, the
+/// later one of two as near.
+pub fn bone_at(doc: &Document, camera: &Camera2d, at: Vec2) -> Option<NodeId> {
+    let mut best: Option<(f32, NodeId)> = None;
+    for &id in doc.node_ids().iter() {
+        if let Some((a, b)) = bone_segment(doc, id, camera)
+            && shows(doc, id)
+        {
+            let d = distance_to_segment(at, a, b);
+            if d <= GRAB && best.is_none_or(|(old, _)| d <= old) {
+                best = Some((d, id));
+            }
+        }
+    }
+    best.map(|(_, id)| id)
+}
+
+/// Where a sound node with a distance of its own sits, and its two
+/// distances: full within the first, silent from the second on.
+pub fn hearing_of(doc: &Document, id: NodeId) -> Option<(Vec2, f32, f32)> {
+    let node = doc.tree().get(id)?;
+    let pixels = |key| {
+        node.get_property(key)
+            .and_then(|v| v.as_f64())
+            .map(|v| v as f32)
+    };
+    let reach = pixels("sound_reach").filter(|r| *r > 0.0)?;
+    let near = pixels("sound_near").unwrap_or(0.0);
+    Some((doc.tree().global_position(id), near, reach))
+}
+
+/// The two circles of every selected sound with a distance.
+fn draw_hearing(r: &mut dyn RenderingServer, doc: &Document, view: &View, camera: &Camera2d) {
+    let p = style::palette();
+    for &id in view.selection.iter() {
+        let Some((at, near, reach)) = hearing_of(doc, id) else {
+            continue;
+        };
+        let at = camera.world_to_screen(at);
+        r.draw_circle_outline(at, reach * camera.zoom, 1.0, p.accent_alpha(0.55));
+        if near > 0.0 {
+            r.draw_circle_outline(at, near * camera.zoom, 1.5, p.accent);
+        }
+    }
+}
+
+/// Every reach, as a cross in a ring where it reaches.
+fn draw_reaches(r: &mut dyn RenderingServer, doc: &Document, view: &View, camera: &Camera2d) {
+    let p = style::palette();
+    for &id in doc.node_ids().iter() {
+        let Some(at) = reach_point(doc, id, camera) else {
+            continue;
+        };
+        if !shows(doc, id) {
+            continue;
+        }
+        let selected = view.selection.contains(&id);
+        let base = match selected {
+            true => p.accent,
+            false => p.accent_alpha(0.55),
+        };
+        let colour = lit(base, view.hover == Some(Hover::Node(id)));
+        r.draw_circle_outline(at, 6.0, 1.5, colour);
+        for arm in [Vec2::X, Vec2::Y] {
+            r.draw_line(at - arm * 10.0, at + arm * 10.0, 1.5, colour);
+        }
+    }
+}
+
+/// Every bone, as a long diamond from its joint to its tip.
+fn draw_bones(r: &mut dyn RenderingServer, doc: &Document, view: &View, camera: &Camera2d) {
+    let p = style::palette();
+    for &id in doc.node_ids().iter() {
+        let Some((joint, tip)) = bone_segment(doc, id, camera) else {
+            continue;
+        };
+        if !shows(doc, id) {
+            continue;
+        }
+        let selected = view.selection.contains(&id);
+        let hovered = view.hover == Some(Hover::Node(id));
+        let base = if selected {
+            p.accent
+        } else {
+            p.accent_alpha(0.55)
+        };
+        let colour = lit(base, hovered);
+        let along = tip - joint;
+        let half = (along.length() * 0.1).clamp(3.0, 7.0);
+        let side = along.normalize_or_zero().perp() * half;
+        let neck = joint + along * 0.18;
+        r.draw_triangle(joint, neck + side, neck - side, colour);
+        r.draw_triangle(neck + side, tip, neck - side, colour);
+        r.draw_circle(joint, 3.5, p.scene_view);
+        r.draw_circle_outline(joint, 3.5, 1.5, colour);
+    }
 }
 
 /// The handle under the window point `at`, if any. The rotate ring is
@@ -416,6 +576,14 @@ pub fn hit_for(
     }
     if let Some((_, h)) = best {
         return Some(h);
+    }
+    // A selected bone's shaft turns it.
+    if let [id] = ids
+        && let Some((a, b)) = bone_segment(doc, *id, camera)
+        && !doc.is_locked(*id)
+        && distance_to_segment(at, a, b) <= GRAB
+    {
+        return Some(Handle::Ring);
     }
     if mode == Mode::Rotate
         && let (Some(f), Some(p)) = (f, p)
@@ -484,7 +652,8 @@ pub fn cursor(
             Mode::Rotate => CursorIcon::Pointer,
             Mode::Scale => CursorIcon::ResizeNwse,
         },
-        Handle::AxisX | Handle::AxisY | Handle::MoveBoth => CursorIcon::Move,
+        Handle::AxisX | Handle::AxisY | Handle::MoveBoth | Handle::Joint => CursorIcon::Move,
+        Handle::BoneTip => CursorIcon::Move,
         Handle::Point(_) | Handle::LimitMin | Handle::LimitMax => CursorIcon::Move,
         Handle::Ring => CursorIcon::Pointer,
         Handle::ScaleBoth => CursorIcon::ResizeNwse,
@@ -698,6 +867,9 @@ impl Drag {
             Handle::Size | Handle::Radius => "Resized",
             Handle::Point(_) => "Moved the point",
             Handle::LimitMin | Handle::LimitMax => "Moved the limit",
+            Handle::BoneTip => "Shaped the bone",
+            Handle::Ring => "Turned",
+            Handle::Joint => "Moved",
             _ => match self.mode {
                 Mode::Move => "Moved",
                 Mode::Rotate => "Turned",
@@ -749,7 +921,7 @@ impl Drag {
         let handle = self.acting();
         let mut moved = 0;
         let readout = match handle {
-            Handle::Body | Handle::AxisX | Handle::AxisY | Handle::MoveBoth => {
+            Handle::Body | Handle::AxisX | Handle::AxisY | Handle::MoveBoth | Handle::Joint => {
                 let d = match handle {
                     Handle::AxisX => x * delta.dot(x),
                     Handle::AxisY => y * delta.dot(y),
@@ -912,6 +1084,58 @@ impl Drag {
                         text: format!("r {}", num(r)),
                         detail: None,
                     }
+                }
+            }
+            Handle::BoneTip => {
+                let (Some(position), Some(scale)) = (first.position, first.scale) else {
+                    return;
+                };
+                let d = first.parent.inverse().transform_point2(now) - position;
+                // A mirrored bone points the other way along its x.
+                let flip = if scale.x < 0.0 {
+                    std::f32::consts::PI
+                } else {
+                    0.0
+                };
+                let mut angle = d.to_angle() - flip;
+                if snap {
+                    let step = 15f32.to_radians();
+                    angle = (angle / step).round() * step;
+                }
+                let turn = |a: f32| {
+                    (a + std::f32::consts::PI).rem_euclid(std::f32::consts::TAU)
+                        - std::f32::consts::PI
+                };
+                let length = (d.length() / scale.x.abs().max(1e-3)).round().max(1.0);
+                let angle = turn(angle);
+                let _ = doc.gesture_set(first.id, "rotation", &Variant::Float(angle.into()));
+                let _ = doc.gesture_set(first.id, "length", &Variant::Float(length.into()));
+                moved = 1;
+                Readout {
+                    text: format!("{}°, {} px", num(angle.to_degrees().round()), num(length)),
+                    detail: None,
+                }
+            }
+            // A sound's circles: how far the pointer is from it.
+            Handle::Point(i) if hearing_of(doc, first.id).is_some() => {
+                let Some((from, near, reach)) = hearing_of(doc, first.id) else {
+                    return;
+                };
+                let far = snap_to(Vec2::new(now.distance(from), 0.0)).x.round();
+                let (key, name, value) = if i == 0 {
+                    (
+                        "sound_near",
+                        "Full within",
+                        far.clamp(0.0, (reach - 1.0).max(0.0)),
+                    )
+                } else {
+                    ("sound_reach", "Heard to", far.max(near + 1.0))
+                };
+                let _ = doc.gesture_set(first.id, key, &Variant::Float(value.into()));
+                moved = 1;
+                Readout {
+                    text: format!("{name} {} px", num(value)),
+                    detail: None,
                 }
             }
             Handle::Point(i) => {
@@ -1079,6 +1303,9 @@ pub fn draw(
     let on = |h: Handle| active == Some(h);
     let group = ids.len() > 1;
     let r = ctx.render();
+    draw_bones(r, doc, view, &camera);
+    draw_reaches(r, doc, view, &camera);
+    draw_hearing(r, doc, view, &camera);
     if let Some(&id) = ids.first()
         && !group
     {
@@ -1157,6 +1384,14 @@ pub fn draw(
                 let s = if hot { 5.0 } else { 4.0 };
                 let rect = Rect::new(at.x - s, at.y - s, 2.0 * s, 2.0 * s);
                 r.draw_rect(rect, lit(p.gizmo_shape, hot));
+            }
+            (Handle::BoneTip, _, _) => {
+                let s = if hot { 5.0 } else { 3.5 };
+                let rect = Rect::new(at.x - s, at.y - s, 2.0 * s, 2.0 * s);
+                r.draw_rect(rect, lit(p.gizmo_shape, hot));
+            }
+            (Handle::Joint, _, _) => {
+                r.draw_circle_outline(at, if hot { 8.0 } else { 7.0 }, 2.0, lit(p.accent, hot));
             }
             (Handle::Point(_), _, _) => {
                 r.draw_circle(at, if hot { 5.0 } else { 4.0 }, lit(p.gizmo_point, hot));

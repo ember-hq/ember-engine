@@ -13,7 +13,7 @@
 use super::snapshot::SnapReader;
 use super::write::*;
 use crate::body::{Body, BodySim, BodyState};
-use crate::collision::{Manifold, ManifoldPoint, ShapeGeometry};
+use crate::collision::{GroundTop, Manifold, ManifoldPoint, ShapeGeometry};
 use crate::contact::{Contact, ContactEdge, ContactSim};
 use crate::distance::SimplexCache;
 use crate::island::{ContactLink, Island, IslandSim, JointLink};
@@ -295,6 +295,23 @@ fn des_geometry(r: &mut SnapReader) -> ShapeGeometry {
             chain_id: r.r_i32(),
         }),
     }
+}
+
+pub(crate) fn ser_ground(buf: &mut Vec<u8>, id: i32, g: &GroundTop) {
+    rec_w_u32(buf, id as u32);
+    ser_geometry(buf, &ShapeGeometry::ChainSegment(g.top));
+    g.joined.iter().for_each(|j| rec_w_bool(buf, *j));
+    g.under.iter().for_each(|p| rec_w_vec2(buf, *p));
+}
+
+pub(crate) fn des_ground(r: &mut SnapReader) -> Option<(i32, GroundTop)> {
+    let id = r.r_u32() as i32;
+    let ShapeGeometry::ChainSegment(top) = des_geometry(r) else {
+        return None;
+    };
+    let joined = [r.r_bool(), r.r_bool()];
+    let under = [r_vec2(r), r_vec2(r)];
+    Some((id, GroundTop { top, joined, under }))
 }
 
 pub(crate) fn ser_shape(buf: &mut Vec<u8>, s: &Shape) {

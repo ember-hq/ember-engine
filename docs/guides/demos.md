@@ -11,7 +11,7 @@ Use it to show what Ember does (a trailer, a release video, a talk), to
 teach a feature, or to check that a whole flow still works: the same
 script plays in tests, with no window and at full speed.
 
-The engine ships two. The editor's start screen offers both under
+The engine ships three. The editor's start screen offers them under
 **Watch a demo**, with their length, and Help lists them too; either
 plays the demo in a new window.
 
@@ -22,6 +22,10 @@ plays the demo in a new window.
 - [`demos/tour.luau`](../../demos/tour.luau), **the Grand Tour**, about
   eight and a half minutes. It starts on the start screen and makes a small game
   from nothing (see [below](#the-grand-tour)).
+- [`demos/bones.luau`](../../demos/bones.luau), about 90 seconds, on the
+  sample game's fox. It turns bones, cuts her tail into a mesh and curls
+  it, leads her paw with a `Reach2D`, plays her idle animation and runs
+  the scene.
 
 ## The Grand Tour
 
@@ -164,6 +168,14 @@ a minute at the editor's own size, three times that maximised: add
 screen. The recording starts once the window has taken its size, so
 every frame is the same size. The window closes when the demo ends. On
 macOS, `brew install ffmpeg` installs it.
+
+A window that is covered or minimised is given no frames, so the video
+would skip. Add `--check` to film off screen instead, with no window (Shell
+steps are skipped):
+
+```sh
+ember-editor demo demos/bones.luau crates/ember-player/demo --check --record out
+```
 
 ### In tests
 

@@ -448,9 +448,37 @@ fn register_builtin_signals(map: &mut HashMap<String, Connector>) {
             },
         ),
     );
+    // Live matter's (ADR-153).
+    map.insert(
+        "matter_needed".into(),
+        connector::<crate::MatterNeeded>(
+            |s| s.node,
+            |s| {
+                vec![
+                    ScriptArg::Value(Variant::Vec2(s.at)),
+                    ScriptArg::Value(Variant::Vec2(s.size)),
+                    ScriptArg::Value(Variant::Int(i64::from(s.seed))),
+                ]
+            },
+        ),
+    );
     map.insert(
         "broken".into(),
         connector::<crate::JointBroken>(|s| s.joint, |_| Vec::new()),
+    );
+    // A live matter's (ADR-153).
+    map.insert(
+        "matter_event".into(),
+        connector::<crate::MatterEvent>(
+            |s| s.node,
+            |s| {
+                vec![
+                    ScriptArg::Value(Variant::String(s.kind.name().into())),
+                    ScriptArg::Value(Variant::Vec2(s.at)),
+                    ScriptArg::Value(Variant::Int(i64::from(s.amount))),
+                ]
+            },
+        ),
     );
     map.insert(
         "carved".into(),
@@ -462,6 +490,23 @@ fn register_builtin_signals(map: &mut HashMap<String, Connector>) {
     map.insert(
         "split".into(),
         connector::<crate::SpriteSplit>(|s| s.node, |s| vec![ScriptArg::Nodes(s.pieces.clone())]),
+    );
+    // A Matter2D's ice (ADR-153).
+    map.insert(
+        "ice_creaked".into(),
+        connector::<crate::IceCreaked>(
+            |s| s.matter,
+            |s| {
+                vec![
+                    ScriptArg::Node(s.body),
+                    ScriptArg::Value(Variant::Float(s.strain.into())),
+                ]
+            },
+        ),
+    );
+    map.insert(
+        "ice_broke".into(),
+        connector::<crate::IceBroke>(|s| s.matter, |s| vec![ScriptArg::Node(s.body)]),
     );
 }
 
@@ -475,8 +520,10 @@ fn register_builtin_signals(map: &mut HashMap<String, Connector>) {
 /// `chunk_needed` (chunk x, y, its cells x, y, w, h, seed),
 /// `chunk_dropped` (chunk x, y), `origin_shifted` (moved),
 /// `surface_needed` (chunk, first column, columns, seed),
-/// `surface_changed` (chunk, from x, to x), `carved`
-/// (pixels taken) and `split` (the new pieces).
+/// `surface_changed` (chunk, from x, to x), `matter_needed` (its place, its
+/// size, seed), `matter_event` (kind, where, how many pixels),
+/// `ice_creaked` (body, strain), `ice_broke` (body), `carved` (pixels taken)
+/// and `split` (the new pieces).
 pub fn register_signal<T: Signal>(
     name: &str,
     from: fn(&T) -> NodeId,

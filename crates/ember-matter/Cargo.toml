@@ -1,0 +1,10 @@
+[package]
+name = "ember-matter"
+version.workspace = true
+edition.workspace = true
+description = "Ember's matter: a world of live pixels that fall, flow, melt, freeze and burn."
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[dependencies]

@@ -24,15 +24,21 @@
 //! | [`HingeJoint2D`] | pins two bodies so they turn around it; breaks ([`JointBroken`]) |
 //! | [`WeldJoint2D`] | glues two bodies; breaks ([`JointBroken`]) |
 //! | [`Tween`] | animates one property of a node, then emits [`TweenFinished`] |
+//! | [`AnimationPlayer`] | plays the keyed animations of a `.eanim` file |
+//! | [`Skeleton2D`] | one character made of parts, drawn together |
+//! | [`Bone2D`] | a bone its pictures and hitboxes hang on |
 //! | [`Path2D`] | a line of points |
 //! | [`PathFollow2D`] | rides its parent path ([`PathEnded`]) |
 //! | [`Darkness2D`] | darkens what is below its `z` (v0.4 L3) |
 //! | [`Light2D`] | a lamp or a beam in that dark |
 //! | [`Occluder2D`] | a polygon that only stops light (v0.4 L3b) |
 //! | [`Particles2D`] | a pooled emitter: sparks, smoke ([`ParticlesFinished`]) |
+//! | [`Dissolve2D`] | one look turning into another (ADR-158) |
 //! | [`ScreenEffect`] | a shader over what is drawn before it: CRT (v0.4 L2) |
+//! | [`Matter2D`] | a world of live pixels: snow, water, fire (ADR-153) |
 //! | [`Decals2D`] | marks left in the world: footprints, drag lines, in chunks (v0.5 W1) |
 //! | [`Sky2D`] | a sky from night to day by the hour, stars, ambient light (v0.5 W1) |
+//! | [`Grains2D`] | sand: a hundred thousand grains with mass and friction (ADR-154) |
 //! | [`Snowfall2D`] | endless snow in layers of depth, light to blizzard (v0.5 W1) |
 //! | [`WindZone2D`] | wind with gusts that particles, shaders and scripts read (v0.5 W1) |
 //!
@@ -41,14 +47,21 @@
 //! without one sets what they need itself (`Sprite::set_texture`, …).
 //! The drawable ones share the [`CanvasItem`] behaviour.
 
+mod animation;
 mod audio;
+mod bones;
 mod camera;
 mod canvas;
 mod canvas_layer;
 mod carvable;
 mod decals;
+mod dissolve;
+mod grains;
 mod label;
 mod light;
+mod matter;
+mod matter_glow;
+mod mesh;
 mod nine_patch;
 mod parallax;
 mod particles;
@@ -56,25 +69,33 @@ mod path;
 pub mod physics;
 mod plain;
 mod procgen;
+mod reach;
 pub mod rigid;
 mod screen;
 mod shape;
+mod skin;
 mod sky;
 mod snowfall;
 mod sprite;
 mod timer;
-mod tween;
+pub(crate) mod tween;
 mod wind;
 
-pub use audio::{AudioPlayer, MusicPlayer};
+pub use animation::{AnimationPlayer, PlayOptions};
+pub use audio::{AudioListener2D, AudioPlayer, MusicPlayer};
+pub use bones::{Bone2D, Skeleton2D};
 pub use camera::{Camera2D, FrameTarget, WorldView, whole_zoom};
 pub use canvas::CanvasItem;
 pub(crate) use canvas::tint;
 pub use canvas_layer::CanvasLayer;
 pub use carvable::{CarvableSprite, ConvexShapeSource, SpriteCarved, SpriteSplit, read_images};
 pub use decals::{Decals2D, MAX_DECAL_PICTURES, Stamp};
+pub use dissolve::Dissolve2D;
+pub use grains::Grains2D;
 pub use label::{Label2D, TextAlign};
 pub use light::{Darkness2D, Light2D, Occluder2D};
+pub use matter::{Matter2D, MatterEvent};
+pub use mesh::{Mesh2D, MeshFile, skeleton_of, to_skeleton};
 pub use nine_patch::{NinePatch, SliceFill, SliceMargins, draw_nine_slices, nine_slices};
 pub(crate) use parallax::rect_in_space;
 pub use parallax::{MAX_COPIES, Parallax, ParallaxLayer, ParallaxView};
@@ -90,9 +111,11 @@ pub use procgen::{
     ScatterMarker, ScatterSetup, WorldSeedNode, preview_procgen, preview_procgen_of, scatter_setup,
     world_seed,
 };
+pub use reach::{Reach2D, Spring2D};
 pub use rigid::{HingeJoint2D, JointBroken, RigidBody2D, WeldJoint2D};
 pub use screen::ScreenEffect;
 pub use shape::{Shape2D, ShapeKind};
+pub use skin::{Skin, SkinFile};
 pub use sky::{MAX_STARS, Sky2D, SkyLook};
 pub use snowfall::{MAX_FLAKES_PER_LAYER, MAX_SNOW_LAYERS, SnowLayer, Snowfall2D};
 pub use sprite::Sprite;

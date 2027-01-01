@@ -336,7 +336,7 @@ mod tests {
         let shape_b = world.shapes[shape_id_b as usize].clone();
 
         let mut contact_sim = world.solver_sets[AWAKE_SET as usize].contact_sims[0];
-        let touching = update_contact(
+        let touching = update_contact_on(
             &ctx,
             &mut contact_sim,
             &shape_a,
@@ -345,6 +345,7 @@ mod tests {
             &shape_b,
             transform_b,
             VEC2_ZERO,
+            world.ground_tops.get(&shape_id_a),
         );
         assert!(touching);
         assert_eq!(contact_sim.manifold.point_count, 2);

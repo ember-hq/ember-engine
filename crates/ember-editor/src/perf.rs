@@ -1106,7 +1106,7 @@ fn change_text(x: &Change) -> String {
 pub fn markdown(report: &Report, compared: Option<(&Report, &[Change], u32)>) -> String {
     let mut s = String::new();
     let failed_numbers = compared.is_some_and(|(_, c, _)| c.iter().any(|c| c.worse));
-    // Words, not emoji: the editor's font has none (tests/font.rs).
+    // Words, not emoji: the editor's font has none (tests/it/font.rs).
     let mark = if !report.failed.is_empty() || failed_numbers {
         ": FAILED"
     } else if compared.is_some() {
@@ -1831,6 +1831,7 @@ fn run_one(args: &PerfArgs, json: &Path, classes: ClassDB) -> i32 {
                 size: None,
                 seed: 1,
                 window: false,
+                sound: None,
                 backend: args.backend,
             };
             let (code, timed) =

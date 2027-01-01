@@ -10,9 +10,10 @@ use crate::host::Shared;
 use crate::node::{NodeHandle, located, node_arg};
 use ember_core::Variant;
 use ember_scene::{
-    AnimatedSprite, AudioPlayer, Camera2D, CarvableSprite, ChunkedTileMap, Decals2D, FrameTarget,
-    HingeJoint2D, MusicPlayer, Node, NoiseLayer, PackedScene, Particles2D, RigidBody2D, Scatter2D,
-    Sky2D, SurfaceLayer2D, TileMap, Timer, Tween, WeldJoint2D, WorldSeedNode,
+    AnimatedSprite, AnimationPlayer, AudioPlayer, Bone2D, Camera2D, CarvableSprite, ChunkedTileMap,
+    Decals2D, FrameTarget, Grains2D, HingeJoint2D, Matter2D, MusicPlayer, Node, NoiseLayer,
+    PackedScene, Particles2D, PlayOptions, RigidBody2D, Scatter2D, Sky2D, SurfaceLayer2D, TileMap,
+    Timer, Tween, WeldJoint2D, WorldSeedNode,
 };
 use glam::Vec2;
 use mlua::{AnyUserData, IntoLua, Lua, Table, Value, Vector};
@@ -43,9 +44,48 @@ const ANY: &[&str] = &[
 const DRAWN: &[&str] = &["material_param", "set_material_param"];
 
 /// The methods of one class.
+/// The options of an `AnimationPlayer`'s `play`, and its `speed`.
+fn play_options(opts: Option<&Table>) -> mlua::Result<(PlayOptions, Option<f32>)> {
+    let mut play = PlayOptions::default();
+    let Some(t) = opts else {
+        return Ok((play, None));
+    };
+    play.layer = t.get::<Option<u32>>("layer")?.unwrap_or(0);
+    play.blend = t.get::<Option<f32>>("blend")?.unwrap_or(0.0);
+    play.from = t.get::<Option<f32>>("from")?;
+    play.weight = t.get::<Option<f32>>("weight")?;
+    Ok((play, t.get::<Option<f32>>("speed")?))
+}
+
+/// A layer's number, when one was given.
+fn layer_of(value: Option<&mlua::Value>) -> Option<u32> {
+    match value {
+        Some(mlua::Value::Integer(n)) => u32::try_from(*n).ok(),
+        Some(mlua::Value::Number(n)) => Some(n.max(0.0) as u32),
+        _ => None,
+    }
+}
+
 const BY_CLASS: &[(&str, &[&str])] = &[
     ("Timer", &["start", "stop", "time_left"]),
     ("Tween", &["play", "stop", "is_playing"]),
+    (
+        "AnimationPlayer",
+        &[
+            "play",
+            "stop",
+            "pause",
+            "seek",
+            "is_playing",
+            "current",
+            "time",
+            "start_machine",
+            "state",
+            "set_param",
+            "param",
+            "trigger",
+        ],
+    ),
     (
         "AnimatedSprite",
         &[
@@ -72,6 +112,7 @@ const BY_CLASS: &[(&str, &[&str])] = &[
         ],
     ),
     ("Decals2D", &["stamp", "clear"]),
+    ("Bone2D", &["reset_pose"]),
     ("Sky2D", &["ambient"]),
     ("NoiseLayer", &["sample", "sample2", "noise"]),
     ("Scatter2D", &["points"]),
@@ -79,6 +120,8 @@ const BY_CLASS: &[(&str, &[&str])] = &[
     ("TileMap", TILE_EDITS),
     ("ChunkedTileMap", CHUNKED),
     ("SurfaceLayer2D", SURFACE),
+    ("Matter2D", MATTER),
+    ("Grains2D", GRAINS),
     (
         "RigidBody2D",
         &[
@@ -153,12 +196,40 @@ const SURFACE: &[&str] = &[
     "column_x",
 ];
 
+/// A `Matter2D`'s (ADR-153): what a game does to live pixels.
+const MATTER: &[&str] = &[
+    "put",
+    "pour",
+    "dig_circle",
+    "press_snow",
+    "layer_soil",
+    "matter_at",
+    "top_y",
+    "count_matter",
+    "lay",
+    "room_under",
+    "spark",
+    "blow",
+];
+
+/// A `Grains2D`'s (ADR-154): what a game does to loose grains.
+const GRAINS: &[&str] = &[
+    "fill_grains",
+    "pour_grains",
+    "push_grains",
+    "blast_grains",
+    "remove_grains",
+    "count_grains",
+];
+
 /// `node`'s class among [`BY_CLASS`].
 fn class_of(node: &dyn Node) -> Option<&'static str> {
     let n = node.as_any();
     Some(match () {
         _ if n.is::<Timer>() => "Timer",
         _ if n.is::<Tween>() => "Tween",
+        _ if n.is::<AnimationPlayer>() => "AnimationPlayer",
+        _ if n.is::<Bone2D>() => "Bone2D",
         _ if n.is::<AnimatedSprite>() => "AnimatedSprite",
         _ if n.is::<Particles2D>() => "Particles2D",
         _ if n.is::<AudioPlayer>() => "AudioPlayer",
@@ -170,6 +241,8 @@ fn class_of(node: &dyn Node) -> Option<&'static str> {
         _ if n.is::<TileMap>() => "TileMap",
         _ if n.is::<ChunkedTileMap>() => "ChunkedTileMap",
         _ if n.is::<SurfaceLayer2D>() => "SurfaceLayer2D",
+        _ if n.is::<Matter2D>() => "Matter2D",
+        _ if n.is::<Grains2D>() => "Grains2D",
         _ if n.is::<RigidBody2D>() => "RigidBody2D",
         _ if n.is::<HingeJoint2D>() => "HingeJoint2D",
         _ if n.is::<WeldJoint2D>() => "WeldJoint2D",
@@ -248,43 +321,73 @@ pub(crate) fn table(shared: &Rc<Shared>) -> mlua::Result<Table> {
     )?;
     t.raw_set(
         "play",
-        lua.create_function(|lua, (ud, clip): (AnyUserData, Option<String>)| {
-            let known = on(lua, &ud, "play", |n| {
-                if let Some(s) = cast::<AnimatedSprite>(n) {
-                    let clip = clip.clone().unwrap_or_else(|| s.clip().to_string());
-                    if clip.is_empty() {
-                        s.restart();
-                        return Some(true);
+        lua.create_function(
+            |lua, (ud, clip, opts): (AnyUserData, Option<String>, Option<Table>)| {
+                let (play, speed) = play_options(opts.as_ref())?;
+                let known = on(lua, &ud, "play", |n| {
+                    if let Some(s) = cast::<AnimatedSprite>(n) {
+                        let clip = clip.clone().unwrap_or_else(|| s.clip().to_string());
+                        if clip.is_empty() {
+                            s.restart();
+                            return Some(true);
+                        }
+                        return Some(s.play(&clip));
                     }
-                    return Some(s.play(&clip));
-                }
-                if let Some(x) = cast::<Tween>(n) {
-                    x.play();
-                } else if let Some(x) = cast::<AudioPlayer>(n) {
-                    x.play();
+                    if let Some(x) = cast::<AnimationPlayer>(n) {
+                        let name = clip.clone().unwrap_or_default();
+                        let name = if name.is_empty() {
+                            x.current_on(play.layer).to_string()
+                        } else {
+                            name
+                        };
+                        if name.is_empty() || !x.play_with(&name, play) {
+                            return Some(false);
+                        }
+                        if let Some(speed) = speed {
+                            x.speed = speed;
+                        }
+                    } else if let Some(x) = cast::<Tween>(n) {
+                        x.play();
+                    } else if let Some(x) = cast::<AudioPlayer>(n) {
+                        x.play();
+                    } else {
+                        cast::<MusicPlayer>(n)?.play();
+                    }
+                    Some(true)
+                })?;
+                if known {
+                    Ok(())
                 } else {
-                    cast::<MusicPlayer>(n)?.play();
+                    Err(located(
+                        lua,
+                        format!("`play`: no clip {:?}", clip.unwrap_or_default()),
+                    ))
                 }
-                Some(true)
-            })?;
-            if known {
-                Ok(())
-            } else {
-                Err(located(
-                    lua,
-                    format!("`play`: no clip {:?}", clip.unwrap_or_default()),
-                ))
-            }
-        })?,
+            },
+        )?,
     )?;
     t.raw_set(
         "stop",
-        lua.create_function(|lua, ud: AnyUserData| {
+        lua.create_function(|lua, (ud, opts): (AnyUserData, Option<mlua::Value>)| {
+            let stop = match &opts {
+                Some(mlua::Value::Table(t)) => (
+                    t.get::<Option<u32>>("layer")?,
+                    t.get::<Option<f32>>("blend")?,
+                ),
+                _ => (None, None),
+            };
             on(lua, &ud, "stop", |n| {
                 if let Some(x) = cast::<Timer>(n) {
                     x.stop();
                 } else if let Some(x) = cast::<Tween>(n) {
                     x.stop();
+                } else if let Some(x) = cast::<AnimationPlayer>(n) {
+                    match stop {
+                        (None, None) => x.stop(),
+                        (Some(layer), blend) => x.stop_layer(layer, blend.unwrap_or(0.0)),
+                        // Every layer above the base, over `blend`.
+                        (None, Some(blend)) => x.stop_all(blend),
+                    }
                 } else if let Some(x) = cast::<AnimatedSprite>(n) {
                     x.stop();
                 } else if let Some(x) = cast::<AudioPlayer>(n) {
@@ -323,8 +426,15 @@ pub(crate) fn table(shared: &Rc<Shared>) -> mlua::Result<Table> {
     )?;
     t.raw_set(
         "is_playing",
-        lua.create_function(|lua, ud: AnyUserData| {
+        lua.create_function(|lua, (ud, layer): (AnyUserData, Option<mlua::Value>)| {
+            let layer = layer_of(layer.as_ref());
             on(lua, &ud, "is_playing", |n| {
+                if let Some(x) = cast::<AnimationPlayer>(n) {
+                    return Some(match layer {
+                        Some(layer) => x.is_playing_on(layer),
+                        None => x.is_playing(),
+                    });
+                }
                 if let Some(x) = cast::<Tween>(n) {
                     return Some(x.is_running());
                 }
@@ -332,6 +442,110 @@ pub(crate) fn table(shared: &Rc<Shared>) -> mlua::Result<Table> {
                     return Some(x.is_playing());
                 }
                 cast::<MusicPlayer>(n).map(|x| x.is_playing())
+            })
+        })?,
+    )?;
+    t.raw_set(
+        "pause",
+        lua.create_function(|lua, (ud, layer): (AnyUserData, Option<mlua::Value>)| {
+            let layer = layer_of(layer.as_ref());
+            on(lua, &ud, "pause", |n| {
+                cast::<AnimationPlayer>(n).map(|x| match layer {
+                    Some(layer) => x.pause_layer(layer),
+                    None => x.pause(),
+                })
+            })
+        })?,
+    )?;
+    t.raw_set(
+        "seek",
+        lua.create_function(
+            |lua, (ud, seconds, layer): (AnyUserData, f32, Option<u32>)| {
+                on(lua, &ud, "seek", |n| {
+                    cast::<AnimationPlayer>(n).map(|x| x.seek_layer(layer.unwrap_or(0), seconds))
+                })
+            },
+        )?,
+    )?;
+    t.raw_set(
+        "current",
+        lua.create_function(|lua, (ud, layer): (AnyUserData, Option<mlua::Value>)| {
+            let layer = layer_of(layer.as_ref());
+            on(lua, &ud, "current", |n| {
+                cast::<AnimationPlayer>(n).map(|x| x.current_on(layer.unwrap_or(0)).to_string())
+            })
+        })?,
+    )?;
+    t.raw_set(
+        "time",
+        lua.create_function(|lua, (ud, layer): (AnyUserData, Option<mlua::Value>)| {
+            let layer = layer_of(layer.as_ref());
+            on(lua, &ud, "time", |n| {
+                cast::<AnimationPlayer>(n).map(|x| x.time_on(layer.unwrap_or(0)))
+            })
+        })?,
+    )?;
+    t.raw_set(
+        "start_machine",
+        lua.create_function(
+            |lua, (ud, name, opts): (AnyUserData, String, Option<Table>)| {
+                let (options, _) = play_options(opts.as_ref())?;
+                let known = on(lua, &ud, "start_machine", |n| {
+                    cast::<AnimationPlayer>(n).map(|x| x.start_machine(&name, options))
+                })?;
+                if known {
+                    Ok(())
+                } else {
+                    Err(located(
+                        lua,
+                        format!("`start_machine`: no machine {name:?}"),
+                    ))
+                }
+            },
+        )?,
+    )?;
+    t.raw_set(
+        "state",
+        lua.create_function(|lua, (ud, layer): (AnyUserData, Option<mlua::Value>)| {
+            let layer = layer_of(layer.as_ref());
+            on(lua, &ud, "state", |n| {
+                cast::<AnimationPlayer>(n).map(|x| x.state_on(layer.unwrap_or(0)).to_string())
+            })
+        })?,
+    )?;
+    t.raw_set(
+        "set_param",
+        lua.create_function(
+            |lua, (ud, name, value): (AnyUserData, String, mlua::Value)| {
+                let value = crate::bridge::from_lua(&value).map_err(|m| located(lua, m))?;
+                on(lua, &ud, "set_param", |n| {
+                    cast::<AnimationPlayer>(n).map(|x| x.set_param(&name, value.clone()))
+                })
+            },
+        )?,
+    )?;
+    t.raw_set(
+        "param",
+        lua.create_function(|lua, (ud, name): (AnyUserData, String)| {
+            let value = on(lua, &ud, "param", |n| {
+                cast::<AnimationPlayer>(n).map(|x| x.param(&name).cloned())
+            })?;
+            crate::bridge::to_lua(lua, &value.unwrap_or(Variant::Nil))
+        })?,
+    )?;
+    t.raw_set(
+        "trigger",
+        lua.create_function(|lua, (ud, name): (AnyUserData, String)| {
+            on(lua, &ud, "trigger", |n| {
+                cast::<AnimationPlayer>(n).map(|x| x.trigger(&name))
+            })
+        })?,
+    )?;
+    t.raw_set(
+        "reset_pose",
+        lua.create_function(|lua, ud: AnyUserData| {
+            on(lua, &ud, "reset_pose", |n| {
+                cast::<Bone2D>(n).map(|x| x.reset_pose())
             })
         })?,
     )?;
@@ -548,6 +762,9 @@ pub(crate) fn table(shared: &Rc<Shared>) -> mlua::Result<Table> {
     )?;
     tiles(lua, &t)?;
     surface(lua, &t)?;
+    matter(shared, &t)?;
+    firewood(shared, &t)?;
+    grains(shared, &t)?;
 
     // --- CarvableSprite (v0.5 C1): world positions in, a frame's catch-up out ---
 
@@ -1066,6 +1283,7 @@ fn pixels_now(lua: &Lua, shared: &Rc<Shared>, ud: &AnyUserData, method: &str) ->
     })?;
     let (paths, name) = wanted;
     let Some(paths) = paths else {
+        core_now(lua, shared, ud, method, &name)?;
         return inner_now(lua, shared, ud, method, &name);
     };
     let images = shared.with_ctx(|ctx, _| {
@@ -1077,7 +1295,35 @@ fn pixels_now(lua: &Lua, shared: &Rc<Shared>, ud: &AnyUserData, method: &str) ->
             cast::<CarvableSprite>(n).map(|c| c.load_images(paths, images))
         })?;
     }
+    core_now(lua, shared, ud, method, &name)?;
     inner_now(lua, shared, ud, method, &name)
+}
+
+/// The same for its `core_mask`, so it collides as it should at once.
+fn core_now(
+    lua: &Lua,
+    shared: &Rc<Shared>,
+    ud: &AnyUserData,
+    method: &str,
+    name: &str,
+) -> mlua::Result<()> {
+    let wanted = on(lua, ud, method, |n| {
+        cast::<CarvableSprite>(n).map(|c| c.core_to_load())
+    })?;
+    let Some(path) = wanted else {
+        return Ok(());
+    };
+    let paths = (path.clone(), String::new(), String::new());
+    let images = shared.with_ctx(|ctx, _| {
+        ctx.assets()
+            .map(|a| ember_scene::read_images(a, name, &paths))
+    })?;
+    if let Some((core, _, _)) = images {
+        on(lua, ud, method, |n| {
+            cast::<CarvableSprite>(n).map(|c| c.set_core_image(path, core))
+        })?;
+    }
+    Ok(())
 }
 
 /// The same for its `inner_texture`, so a cut made this frame shows it.
@@ -1387,6 +1633,405 @@ fn tiles(lua: &Lua, t: &Table) -> mlua::Result<()> {
         lua.create_function(|lua, ud: AnyUserData| {
             chunked(lua, &ud, "origin_cell", |m| m.origin())
         })?,
+    )?;
+    Ok(())
+}
+
+// --- Grains (ADR-154) ---
+
+/// Runs `f` on the `Grains2D` of `ud`, given the way from world space to
+/// its pixels.
+fn on_grains<R>(
+    lua: &Lua,
+    shared: &Rc<Shared>,
+    ud: &AnyUserData,
+    method: &str,
+    f: impl FnOnce(&mut Grains2D, ToLocal) -> R,
+) -> mlua::Result<R> {
+    let id = id_of(lua, ud, method)?;
+    let to_world = shared.with_ctx(|ctx, frame| {
+        // SAFETY: the running frame's node, lent by `LuaHost::run` for as
+        // long as the frame is set; only read, here.
+        let place = unsafe { &*frame.node }.transform().copied();
+        ctx.tree().note_place(frame.id, place);
+        ctx.tree().global_transform(id)
+    })?;
+    on(lua, ud, method, |n| {
+        cast::<Grains2D>(n).map(|g| f(g, ToLocal(to_world.inverse())))
+    })
+}
+
+/// The box from `at`, `size` wide, in a node's own pixels.
+fn local_box(to: &ToLocal, at: Vector, size: Vector) -> ember_core::math::Rect {
+    let (a, b) = (to.point(at), to.dir(size));
+    let (a, b) = (a.min(a + b), a.max(a + b));
+    ember_core::math::Rect::new(a.x, a.y, b.x - a.x, b.y - a.y)
+}
+
+fn grains(shared: &Rc<Shared>, t: &Table) -> mlua::Result<()> {
+    let lua = &shared.lua;
+    let s = shared.clone();
+    t.raw_set(
+        "fill_grains",
+        lua.create_function(
+            move |lua, (ud, at, size, color): (AnyUserData, Vector, Vector, Option<Table>)| {
+                on_grains(lua, &s, &ud, "fill_grains", |g, to| {
+                    g.fill(
+                        local_box(&to, at, size),
+                        color.as_ref().and_then(crate::bridge::color),
+                    )
+                })
+            },
+        )?,
+    )?;
+    let s = shared.clone();
+    type Pour = (
+        AnyUserData,
+        Vector,
+        f32,
+        usize,
+        Option<Vector>,
+        Option<Table>,
+    );
+    t.raw_set(
+        "pour_grains",
+        lua.create_function(move |lua, (ud, at, radius, count, speed, color): Pour| {
+            on_grains(lua, &s, &ud, "pour_grains", |g, to| {
+                let speed = speed.map_or(Vec2::ZERO, |v| to.dir(v));
+                g.pour(
+                    to.point(at),
+                    radius,
+                    count,
+                    speed,
+                    color.as_ref().and_then(crate::bridge::color),
+                )
+            })
+        })?,
+    )?;
+    let s = shared.clone();
+    t.raw_set(
+        "push_grains",
+        lua.create_function(
+            move |lua, (ud, at, radius, speed): (AnyUserData, Vector, f32, Vector)| {
+                on_grains(lua, &s, &ud, "push_grains", |g, to| {
+                    g.push(to.point(at), radius, to.dir(speed), 0.0)
+                })
+            },
+        )?,
+    )?;
+    let s = shared.clone();
+    t.raw_set(
+        "blast_grains",
+        lua.create_function(
+            move |lua, (ud, at, radius, speed): (AnyUserData, Vector, f32, f32)| {
+                on_grains(lua, &s, &ud, "blast_grains", |g, to| {
+                    g.push(to.point(at), radius, Vec2::ZERO, speed)
+                })
+            },
+        )?,
+    )?;
+    let s = shared.clone();
+    t.raw_set(
+        "remove_grains",
+        lua.create_function(
+            move |lua, (ud, at, radius): (AnyUserData, Option<Vector>, Option<f32>)| {
+                on_grains(lua, &s, &ud, "remove_grains", |g, to| {
+                    g.remove(at.map(|at| (to.point(at), radius.unwrap_or(0.0))))
+                })
+            },
+        )?,
+    )?;
+    let s = shared.clone();
+    t.raw_set(
+        "count_grains",
+        lua.create_function(
+            move |lua, (ud, at, size): (AnyUserData, Option<Vector>, Option<Vector>)| {
+                on_grains(lua, &s, &ud, "count_grains", |g, to| match (at, size) {
+                    (Some(at), Some(size)) => g.count_in(local_box(&to, at, size)),
+                    _ => g.count(),
+                })
+            },
+        )?,
+    )?;
+    Ok(())
+}
+
+// --- Matter (ADR-153) ---
+
+/// The row of the matter that is at world y `from` (none: the first).
+fn row_of(to: &glam::Affine2, x: f32, from: Option<f32>) -> i32 {
+    from.map_or(0, |y| {
+        to.transform_point2(glam::Vec2::new(x, y)).y.floor() as i32
+    })
+}
+
+/// Runs `f` on the `Matter2D` of `ud`, given the way from world space to
+/// its pixels.
+fn on_matter<R>(
+    lua: &Lua,
+    shared: &Rc<Shared>,
+    ud: &AnyUserData,
+    method: &str,
+    f: impl FnOnce(&mut ember_matter::World, &glam::Affine2) -> R,
+) -> mlua::Result<R> {
+    let id = id_of(lua, ud, method)?;
+    let to_world = shared.with_ctx(|ctx, frame| {
+        // SAFETY: the running frame's node, lent by `LuaHost::run` for as
+        // long as the frame is set; only read, here.
+        let place = unsafe { &*frame.node }.transform().copied();
+        ctx.tree().note_place(frame.id, place);
+        ctx.tree().global_transform(id)
+    })?;
+    on(lua, ud, method, |n| {
+        cast::<Matter2D>(n).map(|m| {
+            let to_world = m.cells_to_world(to_world);
+            f(m.world(), &to_world)
+        })
+    })
+}
+
+/// The matter called `name`, or an error that lists the names.
+fn stuff(lua: &Lua, name: &str) -> mlua::Result<ember_matter::Stuff> {
+    ember_matter::stuff(name).ok_or_else(|| {
+        let known = ember_matter::NAMES.join(", ");
+        located(
+            lua,
+            format!("no matter is called \"{name}\" (known: {known})"),
+        )
+    })
+}
+
+fn matter(shared: &Rc<Shared>, t: &Table) -> mlua::Result<()> {
+    let lua = &shared.lua;
+    let s = shared.clone();
+    t.raw_set(
+        "put",
+        lua.create_function(
+            move |lua, (ud, name, at, size): (AnyUserData, String, Vector, Vector)| {
+                let what = stuff(lua, &name)?;
+                on_matter(lua, &s, &ud, "put", |w, place| {
+                    let to = ToLocal(place.inverse());
+                    let (a, b) = (to.point(at), to.dir(size));
+                    let (a, b) = (a.min(a + b).round(), a.max(a + b).round());
+                    let size = (b - a).as_ivec2();
+                    w.fill_rect(a.x as i32, a.y as i32, size.x, size.y, what)
+                })
+            },
+        )?,
+    )?;
+    let s = shared.clone();
+    t.raw_set(
+        "pour",
+        lua.create_function(
+            move |lua, (ud, name, at, radius): (AnyUserData, String, Vector, f32)| {
+                let what = stuff(lua, &name)?;
+                on_matter(lua, &s, &ud, "pour", |w, place| {
+                    let p = ToLocal(place.inverse()).point(at);
+                    w.pour_circle(p.x, p.y, radius, what)
+                })
+            },
+        )?,
+    )?;
+    let s = shared.clone();
+    t.raw_set(
+        "dig_circle",
+        lua.create_function(
+            move |lua, (ud, at, radius, hard): (AnyUserData, Vector, f32, Option<bool>)| {
+                let out = on_matter(lua, &s, &ud, "dig_circle", |w, place| {
+                    let p = ToLocal(place.inverse()).point(at);
+                    w.dig_circle(p.x, p.y, radius, hard.unwrap_or(false))
+                })?;
+                let dug = lua.create_table()?;
+                for (mat, n) in ember_matter::mats::MATS.iter().zip(out) {
+                    if n > 0 {
+                        dug.raw_set(mat.name, n)?;
+                    }
+                }
+                Ok(dug)
+            },
+        )?,
+    )?;
+    let s = shared.clone();
+    t.raw_set(
+        "press_snow",
+        lua.create_function(
+            move |lua, (ud, x, width, from): (AnyUserData, f32, f32, Option<f32>)| {
+                on_matter(lua, &s, &ud, "press_snow", |w, place| {
+                    let to = place.inverse();
+                    let middle = to.transform_point2(glam::Vec2::new(x, 0.0)).x;
+                    let wide = to.transform_vector2(glam::Vec2::new(width, 0.0)).x.abs();
+                    w.press_down_from(
+                        (middle - wide / 2.0).round() as i32,
+                        wide.round().max(1.0) as i32,
+                        row_of(&to, x, from),
+                    )
+                })
+            },
+        )?,
+    )?;
+    let s = shared.clone();
+    t.raw_set(
+        "layer_soil",
+        lua.create_function(
+            move |lua, (ud, x, width): (AnyUserData, Option<f32>, Option<f32>)| {
+                on_matter(lua, &s, &ud, "layer_soil", |w, place| {
+                    let (Some(x), Some(width)) = (x, width) else {
+                        return w.layer_soil(0, w.w as i32);
+                    };
+                    let to = place.inverse();
+                    let [a, b] =
+                        [x, x + width].map(|x| to.transform_point2(glam::Vec2::new(x, 0.0)).x);
+                    let (from, end) = (a.min(b).round() as i32, a.max(b).round() as i32);
+                    w.layer_soil(from, end - from)
+                })
+            },
+        )?,
+    )?;
+    let s = shared.clone();
+    t.raw_set(
+        "matter_at",
+        lua.create_function(move |lua, (ud, at): (AnyUserData, Vector)| {
+            let look = on_matter(lua, &s, &ud, "matter_at", |w, place| {
+                let p = ToLocal(place.inverse()).point(at).floor();
+                w.look(p.x as i32, p.y as i32)
+            })?;
+            let Some(look) = look else {
+                return Ok(None);
+            };
+            let found = lua.create_table()?;
+            found.raw_set("name", look.name)?;
+            found.raw_set("water", look.water)?;
+            found.raw_set("degrees", look.degrees)?;
+            found.raw_set("melted", look.melted)?;
+            found.raw_set("layer", look.layer)?;
+            Ok(Some(found))
+        })?,
+    )?;
+    let s = shared.clone();
+    t.raw_set(
+        "top_y",
+        lua.create_function(move |lua, (ud, x, from): (AnyUserData, f32, Option<f32>)| {
+            on_matter(lua, &s, &ud, "top_y", |w, place| {
+                let to = place.inverse();
+                let px = to.transform_point2(glam::Vec2::new(x, 0.0)).x;
+                let y = w.surface_from(px.floor() as i32, row_of(&to, x, from))?;
+                Some(place.transform_point2(glam::Vec2::new(px, y as f32)).y)
+            })
+        })?,
+    )?;
+    let s = shared.clone();
+    t.raw_set(
+        "count_matter",
+        lua.create_function(
+            move |lua,
+                  (ud, name, at, size): (
+                AnyUserData,
+                String,
+                Option<Vector>,
+                Option<Vector>,
+            )| {
+                if let (Some(at), Some(size)) = (at, size) {
+                    return on_matter(lua, &s, &ud, "count_matter", |w, place| {
+                        let to = ToLocal(place.inverse());
+                        let (a, b) = (to.point(at), to.dir(size));
+                        let (a, b) = (a.min(a + b).round(), a.max(a + b).round());
+                        let size = (b - a).as_ivec2();
+                        w.count_in(a.x as i32, a.y as i32, size.x, size.y, &name)
+                    });
+                }
+                let what = stuff(lua, &name)?;
+                on_matter(lua, &s, &ud, "count_matter", |w, _| {
+                    w.count(what.mat) as u32
+                })
+            },
+        )?,
+    )?;
+    Ok(())
+}
+
+/// What the matter has under a `CarvableSprite`, as it is placed now.
+fn on_covered<R>(
+    lua: &Lua,
+    shared: &Rc<Shared>,
+    ud: &AnyUserData,
+    sprite: &AnyUserData,
+    method: &str,
+    f: impl FnOnce(&mut ember_matter::World, Vec<([i32; 2], [u8; 3])>) -> R,
+) -> mlua::Result<R> {
+    pixels_now(lua, shared, sprite, method)?;
+    let id = id_of(lua, sprite, method)?;
+    let to_picture = shared.with_ctx(|ctx, _| ctx.tree().global_transform(id).inverse())?;
+    // The matter first: it notes where the script's own node is now.
+    let to_world = on_matter(lua, shared, ud, method, |_, place| *place)?;
+    let covered = on(lua, sprite, method, |n| {
+        cast::<CarvableSprite>(n).map(|c| Matter2D::covered(c, to_picture * to_world))
+    })?;
+    on_matter(lua, shared, ud, method, |w, _| f(w, covered))
+}
+
+fn firewood(shared: &Rc<Shared>, t: &Table) -> mlua::Result<()> {
+    let lua = &shared.lua;
+    let s = shared.clone();
+    t.raw_set(
+        "lay",
+        lua.create_function(
+            move |lua,
+                  (ud, sprite, water, fuel): (
+                AnyUserData,
+                AnyUserData,
+                Option<f32>,
+                Option<f32>,
+            )| {
+                on_covered(lua, &s, &ud, &sprite, "lay", |w, covered| {
+                    let (water, fuel) = (water.unwrap_or(0.0), fuel.unwrap_or(0.7));
+                    let laid = covered.into_iter().filter(|&([x, y], colour)| {
+                        w.lay_wood(
+                            x,
+                            y,
+                            ember_matter::Log {
+                                colour,
+                                water,
+                                fuel,
+                            },
+                        )
+                    });
+                    laid.count() as u32
+                })
+            },
+        )?,
+    )?;
+    let s = shared.clone();
+    t.raw_set(
+        "room_under",
+        lua.create_function(move |lua, (ud, sprite): (AnyUserData, AnyUserData)| {
+            on_covered(lua, &s, &ud, &sprite, "room_under", |w, covered| {
+                w.room_under(covered.iter().map(|c| c.0))
+            })
+        })?,
+    )?;
+    let s = shared.clone();
+    t.raw_set(
+        "spark",
+        lua.create_function(
+            move |lua, (ud, at, radius): (AnyUserData, Vector, Option<f32>)| {
+                on_matter(lua, &s, &ud, "spark", |w, place| {
+                    let p = ToLocal(place.inverse()).point(at);
+                    w.spark(p.x, p.y, radius.unwrap_or(1.0)) > 0
+                })
+            },
+        )?,
+    )?;
+    let s = shared.clone();
+    t.raw_set(
+        "blow",
+        lua.create_function(
+            move |lua, (ud, at, radius, hard): (AnyUserData, Vector, f32, Option<f32>)| {
+                on_matter(lua, &s, &ud, "blow", |w, place| {
+                    let p = ToLocal(place.inverse()).point(at);
+                    w.blow(p.x, p.y, radius, hard.unwrap_or(1.0));
+                })
+            },
+        )?,
     )?;
     Ok(())
 }
