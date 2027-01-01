@@ -3,7 +3,7 @@
 //! change written by a script or an AI tool can be taken back the same way.
 
 use super::machine_view::GraphCommand;
-use super::timeline_view::{Lane, TimelineCommand, TimelineShow};
+use super::timeline_view::{KeysMore, Lane, TimelineCommand, TimelineShow};
 use super::{BottomTab, EditorApp};
 use crate::animations;
 use ember_core::Variant;
@@ -60,6 +60,8 @@ pub struct Timeline {
     /// The machine shown, and what is selected in it.
     pub machine: String,
     pub picked: Option<super::machine_view::Picked>,
+    /// The machines stay in the bottom dock, not over the centre.
+    pub small: bool,
     pub data: AnimationFile,
     /// The file's text as last read; `None` while there is no file.
     seen: Option<String>,
@@ -228,6 +230,10 @@ impl EditorApp {
             self.timeline.focused = false;
             return;
         }
+        // A file opened over the scene takes the centre from the machines.
+        if self.states_over() && (self.script_view || self.sprite_view || self.tile_view) {
+            self.timeline.states = false;
+        }
         let Some(root) = self.files_root() else {
             return;
         };
@@ -262,6 +268,7 @@ impl EditorApp {
                 file,
                 focused: t.focused,
                 states: t.states,
+                small: t.small,
                 ..Timeline::default()
             };
             t.look(&root);
@@ -463,7 +470,9 @@ impl EditorApp {
             .iter()
             .map(|track| Lane {
                 label: match track {
+                    Track::Value { node, property, .. } if node == "." => property.clone(),
                     Track::Value { node, property, .. } => format!("{node} · {property}"),
+                    Track::Call { node, .. } if node == "." => "Calls".into(),
                     Track::Call { node, .. } => format!("{node} · calls"),
                     Track::Sound { .. } => "Sounds".into(),
                 },
@@ -483,7 +492,7 @@ impl EditorApp {
             (None, ..) => "Add an AnimationPlayer node to the scene to animate it",
             (_, true, _) => "Set the player's File, for example anims/door.eanim",
             (_, _, None) => "Name a new animation above",
-            _ => "Press Record and change a node, or add a method or a sound above",
+            _ => "Press Record and change a node, or add a method or a sound at the right",
         };
         TimelineShow {
             graph: self.graph_show(),
@@ -509,11 +518,49 @@ impl EditorApp {
         }
     }
 
+    /// What the keys view shows beside [`TimelineShow`].
+    pub(super) fn keys_more(&self) -> KeysMore {
+        let t = &self.timeline;
+        let tree = self.doc.tree();
+        let base = t.player.and_then(|p| {
+            let path = tree.get(p)?.get_property("root")?;
+            tree.find(p, path.as_str()?)
+        });
+        let tracks = t.animation().map(|a| a.tracks.as_slice());
+        let icon = |track: &Track| match track {
+            Track::Value { node, .. } => {
+                let id = base.and_then(|b| tree.find(b, node));
+                let class = id.and_then(|id| self.doc.class_of(id)).unwrap_or("Node");
+                let placed = id
+                    .and_then(|id| tree.get(id))
+                    .is_some_and(|n| n.get_property("position").is_some());
+                crate::icons::class_icon(class, placed)
+            }
+            Track::Call { .. } => crate::icons::Icon::Script,
+            Track::Sound { .. } => crate::icons::Icon::AudioPlayer,
+        };
+        KeysMore {
+            animations: t.data.animations.keys().cloned().collect(),
+            eases: EASES
+                .iter()
+                .map(|e| match e {
+                    KeyEase::Curve(..) => "Curve".into(),
+                    e => animations::ease_name(*e),
+                })
+                .collect(),
+            icons: tracks.unwrap_or_default().iter().map(icon).collect(),
+        }
+    }
+
     pub(super) fn timeline_command(&mut self, command: TimelineCommand) {
         use TimelineCommand as C;
         let Some(root) = self.files_root() else {
             return;
         };
+        if command == C::Graph(GraphCommand::Toggle) && !self.timeline.states {
+            // The machines take the centre from a file shown there.
+            (self.script_view, self.sprite_view, self.tile_view) = (false, false, false);
+        }
         let t = &mut self.timeline;
         // The other view opens with nothing to show in it too.
         if t.file.is_empty() && command != C::Graph(GraphCommand::Toggle) {
@@ -546,6 +593,12 @@ impl EditorApp {
                     (t.time, t.selected, t.playing) = (0.0, None, false);
                 }
             }
+            C::Pick(name) => {
+                if t.data.animations.contains_key(&name) {
+                    t.animation = name;
+                    (t.time, t.selected, t.playing) = (0.0, None, false);
+                }
+            }
             C::New(new) => {
                 let new = new.trim().to_string();
                 if new.is_empty() {
@@ -568,6 +621,20 @@ impl EditorApp {
                 }),
                 _ => t.note = format!("{text:?} is not a length in seconds"),
             },
+            C::RepeatAs(text) => t.change(&root, |file| {
+                let all = [
+                    AnimationRepeat::Once,
+                    AnimationRepeat::Loop,
+                    AnimationRepeat::PingPong,
+                ];
+                let repeat = all.into_iter().find(|r| format!("{r:?}") == text);
+                let repeat =
+                    repeat.ok_or_else(|| format!("{text:?} is not Once, Loop or PingPong"))?;
+                on(file, &|a| {
+                    a.repeat = repeat;
+                    Ok(())
+                })
+            }),
             C::Repeat => t.change(&root, |file| {
                 on(file, &|a| {
                     a.repeat = match a.repeat {
@@ -640,6 +707,22 @@ impl EditorApp {
                 t.change(&root, |file| {
                     on(file, &|a| {
                         a.set_ease(&id, at, next);
+                        Ok(())
+                    })
+                });
+            }
+            C::EaseAs(name) => {
+                let named = |e: &&KeyEase| match e {
+                    KeyEase::Curve(..) => name == "Curve",
+                    e => animations::ease_name(**e) == name,
+                };
+                let (Some((id, at)), Some(&ease)) = (t.selected.clone(), EASES.iter().find(named))
+                else {
+                    return;
+                };
+                t.change(&root, |file| {
+                    on(file, &|a| {
+                        a.set_ease(&id, at, ease);
                         Ok(())
                     })
                 });

@@ -5426,7 +5426,18 @@ impl EditorApp {
             self.profile_history.paused = true;
         }
         let show = self.timeline_shown().then(|| self.timeline_show());
-        with_panel::<TimelinePanel>(ctx, p.timeline, |panel, ctx| panel.sync(ctx, show.as_ref()));
+        let (states, keys) = if show.is_some() {
+            (self.states_more(), self.keys_more())
+        } else {
+            Default::default()
+        };
+        let layout = self.layout;
+        with_panel::<TimelinePanel>(ctx, p.timeline, |panel, ctx| {
+            let graph = show.as_ref().and_then(|s| s.graph.as_ref());
+            panel.show_more(ctx, graph, &states, keys);
+            panel.sync(ctx, show.as_ref());
+            panel.place(ctx.tree(), &layout);
+        });
         if let Some(d) = self.settings.clone() {
             with_panel::<SettingsPanel>(ctx, p.settings, |sp, ctx| sp.sync(ctx, &d));
         }
@@ -6619,8 +6630,7 @@ impl Node for EditorApp {
             focused.is_some_and(|f| tree.get(f).is_some_and(|n| n.as_any().is::<TextEdit>()));
         // The timeline has the keys from a click in it to one elsewhere.
         if input.is_mouse_pressed(ember_input::MouseButton::Left) {
-            self.timeline.focused =
-                self.timeline_shown() && timeline_rect(&self.layout).contains(input.mouse_pos);
+            self.timeline.focused = self.in_timeline(input.mouse_pos);
         }
         let in_field =
             focused.is_some_and(|f| tree.get(f).is_some_and(|n| n.as_any().is::<TextInput>()));
@@ -6842,7 +6852,7 @@ impl Node for EditorApp {
             typing,
         };
         self.gizmo_hover = None;
-        if scripting || modal || spriting || tiling || self.timeline.focused {
+        if scripting || modal || spriting || tiling || self.timeline.focused || self.states_over() {
             // The script or sprite view covers the preview; a dialog
             // takes it.
         } else if self.scene_view_input(&input, keys, tree, panels) {
@@ -7173,6 +7183,12 @@ pub(crate) fn set_visible(tree: &mut NodeTree, id: NodeId, visible: bool) {
         any.downcast_mut::<TextInput>().map(|c| c.base_mut())
     } else if any.is::<TextEdit>() {
         any.downcast_mut::<TextEdit>().map(|c| c.base_mut())
+    } else if any.is::<OptionButton>() {
+        any.downcast_mut::<OptionButton>().map(|c| c.base_mut())
+    } else if any.is::<Segmented>() {
+        any.downcast_mut::<Segmented>().map(|c| c.base_mut())
+    } else if any.is::<atoms::Chip>() {
+        any.downcast_mut::<atoms::Chip>().map(|c| c.base_mut())
     } else if any.is::<setting_row::SettingRow>() {
         any.downcast_mut::<setting_row::SettingRow>()
             .map(|c| c.base_mut())
@@ -7318,13 +7334,14 @@ pub fn attach_editor(tree: &mut NodeTree, app: EditorApp) -> NodeId {
     let shell = ShellPanel::build(tree, ui_root, &layout);
     let console = ConsolePanel::build(tree, ui_root, &layout);
     let profiler = ProfilerPanel::build(tree, ui_root, &layout);
-    let timeline = TimelinePanel::build(tree, ui_root, &layout);
     let sound = SoundPanel::build(tree, ui_root, &layout);
     let live = LiveInspector::build(tree, ui_root, &layout);
-    let cover = add(tree, ui_root, frame::Frame::new(layout));
-    let docks = Docks::build(tree, ui_root, &layout);
     let zoom = ZoomBar::build(tree, ui_root);
     let tools = ToolStrip::build(tree, ui_root);
+    // Its state machines open over the scene view and its bars.
+    let timeline = TimelinePanel::build(tree, ui_root, &layout);
+    let cover = add(tree, ui_root, frame::Frame::new(layout));
+    let docks = Docks::build(tree, ui_root, &layout);
     // Popups go last so they draw (and take the pointer) over the panels.
     menu.build_dropdowns(tree, ui_root, &layout);
     toolbar.build_play_menu(tree, ui_root);

@@ -128,6 +128,23 @@ fn click(e: &mut Editor, id: ember_scene::NodeId) {
     assert!(r.w > 0.0, "laid out");
     click_at(e, centre(r));
 }
+
+/// The other of Keys and States, as their two halves are clicked.
+fn switch_view(e: &mut Editor) {
+    let states = app(e).timeline.states;
+    let t = timeline(e);
+    let mode = if states {
+        t.control("states_mode").unwrap()
+    } else {
+        t.mode
+    };
+    let s = e.tree.get_as::<Segmented>(mode).unwrap();
+    let to = s.segment_rect(usize::from(!states));
+    assert!(to.w > 0.0, "laid out");
+    click_at(e, centre(to));
+    assert_eq!(app(e).timeline.states, !states);
+}
+
 fn drag(e: &mut Editor, from: glam::Vec2, to: glam::Vec2) {
     let at = |e: &mut Editor, pos, pressed, down, released| {
         step(
@@ -200,8 +217,7 @@ fn state_centre(e: &Editor, name: &str) -> glam::Vec2 {
 #[test]
 fn a_machine_is_built_with_the_mouse() {
     let (mut e, dir) = editor();
-    let mode = timeline(&e).mode;
-    click(&mut e, mode);
+    switch_view(&mut e);
     assert!(graph(&e).rect().w > 400.0, "laid out");
     let lanes = e.tree.get_as::<Lanes>(timeline(&e).lanes).unwrap();
     assert!(!lanes.base().visible, "the keys are put away");
@@ -233,10 +249,14 @@ fn a_machine_is_built_with_the_mouse() {
     let c = timeline(&e).states;
     type_in(&mut e, c.when, "speed > 10, jump");
     // The click that left the field let go of the arrow: take it again.
-    let (a, b) = graph(&e).ends(0).unwrap();
-    click_at(&mut e, a.lerp(b, 0.5));
+    let pill = graph(&e).pill_of(0).unwrap();
+    click_at(&mut e, centre(pill));
     assert_eq!(app(&e).timeline.picked, Some(Picked::Transition(0)));
-    click(&mut e, c.at_end);
+    let at_end = e.tree.get_as::<Switch>(c.at_end).unwrap().rect();
+    click_at(
+        &mut e,
+        glam::Vec2::new(at_end.x + 8.0, at_end.y + at_end.h / 2.0),
+    );
     ask(&mut e, GraphCommand::Blend("0.2".into()));
     let t = machine(&dir).transitions[0].clone();
     assert_eq!((t.from.as_str(), t.to.as_str()), ("idle", "walk"));
@@ -275,8 +295,7 @@ fn a_machine_is_built_with_the_mouse() {
     let text = std::fs::read_to_string(dir.join("hero.eanim")).unwrap();
     assert!(text.starts_with("// The hero."), "{text}");
     // And back to the keys.
-    let mode = timeline(&e).mode;
-    click(&mut e, mode);
+    switch_view(&mut e);
     assert!(!app(&e).timeline.states);
 }
 
@@ -369,4 +388,54 @@ fn states_and_animations_are_renamed_reordered_and_deleted() {
     click(&mut e, delete);
     let text = std::fs::read_to_string(dir.join("hero.eanim")).unwrap();
     assert!(!text.contains("spare"), "{text}");
+}
+
+#[test]
+fn the_machines_take_the_centre_and_give_it_back() {
+    let (mut e, dir) = editor();
+    switch_view(&mut e);
+    let centre_rect = app(&e).layout.centre();
+    assert!(
+        graph(&e).rect().h > centre_rect.h - 60.0,
+        "the whole centre"
+    );
+    ask(&mut e, GraphCommand::New("hero".into()));
+    ask(&mut e, GraphCommand::New("door".into()));
+    ask(&mut e, GraphCommand::Pick("hero".into()));
+    assert_eq!(graph(&e).show.machine, "hero");
+    ask(&mut e, GraphCommand::SelectState("idle".into()));
+    ask(&mut e, GraphCommand::Plays("walk".into()));
+    assert_eq!(machine(&dir).states["idle"].animation, "walk");
+    // In the dock, the scene is in sight again.
+    ask(&mut e, GraphCommand::Fill);
+    let dock = app(&e).layout.bottom_dock();
+    let g = graph(&e).rect();
+    assert!(g.y > dock.y && g.y + g.h <= dock.y + dock.h + 0.5, "{g:?}");
+    let b = graph(&e).box_of("idle").unwrap();
+    assert!(
+        g.contains(centre(b)),
+        "the states come along: {b:?} in {g:?}"
+    );
+    ask(&mut e, GraphCommand::Fill);
+    // A script opened takes the centre from them.
+    std::fs::write(dir.join("a.luau"), "return {}").unwrap();
+    command(&mut e, EditorCommand::OpenScriptAt("a.luau".into(), 1));
+    assert!(!app(&e).timeline.states);
+    switch_view(&mut e);
+    assert!(!app(&e).script_view);
+}
+
+#[test]
+fn a_condition_is_added_changed_and_dropped_in_the_details() {
+    let (mut e, dir) = editor();
+    switch_view(&mut e);
+    ask(&mut e, GraphCommand::New("hero".into()));
+    ask(&mut e, GraphCommand::NewState(420.0, 20.0));
+    ask(&mut e, GraphCommand::Link("idle".into(), "walk".into()));
+    let when = timeline(&e).states.when;
+    type_in(&mut e, when, "jump");
+    ask(&mut e, GraphCommand::SelectTransition(0));
+    type_in(&mut e, when, "speed > 10");
+    let m = machine(&dir);
+    assert_eq!(write_conditions(&m.transitions[0].when), "jump, speed > 10");
 }
