@@ -545,7 +545,7 @@ impl EditorApp {
             tree,
             scrim,
             Panel::new()
-                .with_background(p.dialog)
+                .with_background(p.card)
                 .with_corner_radius(12.0)
                 .floating(),
         );

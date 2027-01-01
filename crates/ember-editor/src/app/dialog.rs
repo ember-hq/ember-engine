@@ -828,7 +828,7 @@ impl Shell {
 pub fn small_card() -> Panel {
     let p = style::palette();
     Panel::new()
-        .with_background(p.dialog)
+        .with_background(p.card)
         .with_border(1.0, Some(p.dialog_border))
         .with_corner_radius(RADIUS)
         .with_padding(space::dialog())
@@ -944,11 +944,7 @@ pub fn wide(tree: &mut NodeTree, control: NodeId) {
 
 /// A switch at the right of `row`.
 pub fn switch(tree: &mut NodeTree, row: NodeId, on: bool) -> NodeId {
-    add(
-        tree,
-        row,
-        Switch::new(on).with_min_size(ember_ui::widgets::SWITCH_SIZE),
-    )
+    add(tree, row, Switch::new(on).with_track(super::atoms::SWITCH))
 }
 
 /// A plain button (the board's "ghost" one).
