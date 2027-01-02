@@ -8,7 +8,9 @@ use ember_assets::AssetServer;
 use ember_core::math::Rect;
 use ember_core::{MainLoop, Variant};
 use ember_editor::Document;
-use ember_editor::app::{EditorApp, EditorCommand, Toolbar, build_app_tree, panel, preview};
+use ember_editor::app::{
+    DockSide, EditorApp, EditorCommand, Toolbar, build_app_tree, panel, preview,
+};
 use ember_input::{Input, InputSink, Key};
 use ember_scene::{NodeId, SceneLoop};
 use ember_servers::{MockAudio, MockRenderer, RecordedCall};
@@ -476,4 +478,39 @@ fn in_a_narrow_window_the_buttons_over_the_game_stay_in_view() {
             r.x + r.w
         );
     }
+}
+
+/// A button over the running game.
+fn over_game(e: &Editor, text: &str) -> ember_core::math::Rect {
+    let b = e.tree.iter().find_map(|(_, n)| {
+        let b = n.as_any().downcast_ref::<Button>()?;
+        (b.text == text && b.base().visible && b.base().rect.w > 0.0).then_some(b.base().rect)
+    });
+    b.unwrap_or_else(|| panic!("no {text}"))
+}
+
+#[test]
+fn the_buttons_over_the_game_keep_apart_and_inside_their_bar() {
+    let mut e = play(SHAPES);
+    // Room for the view's size too.
+    app_mut(&mut e).request(EditorCommand::ToggleDock(DockSide::Left));
+    settle(&mut e);
+    let bar = app(&e).layout.viewport();
+    let all = ["Shapes", "Free camera", "Pick"].map(|t| over_game(&e, t));
+    for r in &all {
+        assert_eq!(r.h, 24.0, "{all:?}");
+        assert!(r.y > bar.y + 3.0, "{all:?} in {bar:?}");
+        assert!(r.y + r.h < app(&e).layout.preview().y - 3.0, "{all:?}");
+    }
+    for pair in all.windows(2) {
+        assert!(pair[1].x - (pair[0].x + pair[0].w) >= 3.0, "{all:?}");
+    }
+    let info = panel::<Toolbar>(&e.tree).unwrap().view_info;
+    let info = e.tree.get_as::<Label>(info).unwrap().base();
+    assert!(info.visible);
+    let info = info.rect;
+    assert!(
+        info.x - (all[2].x + all[2].w) >= 6.0,
+        "{all:?}, then {info:?}"
+    );
 }

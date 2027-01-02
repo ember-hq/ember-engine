@@ -594,7 +594,8 @@ fn browse_picks_the_location_and_open_game_opens_a_project_folder() {
     assert_eq!(s.browse.as_ref().unwrap().1, games);
     let listed: Vec<_> = s.folders.iter().map(|(_, p)| p.clone()).collect();
     assert_eq!(listed, [made.clone(), games.join("plain")]);
-    assert!(button(&w, s.folders[0].0).text.starts_with('◆'));
+    let marks = [0, 1].map(|i| button(&w, s.folders[i].0).hint.clone());
+    assert_eq!(marks, ["game", ""]);
     click(&mut w, ui.choose);
     let s = screen(&w).unwrap();
     assert!(s.browse.is_none());

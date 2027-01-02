@@ -474,8 +474,7 @@ pub fn draw_held(ctx: &mut DrawContext, viewport: Option<Vec2>, layout: &EditorL
         );
         r.set_camera(camera);
     }
-    let frame = Rect::new(area.x + 1.0, area.y + 1.0, area.w - 2.0, area.h - 2.0);
-    r.draw_rect_outline(frame, 1.5, play_frame());
+    draw_play_frame(r, area, layout.viewport());
     r.pop_clip_rect();
 }
 
@@ -540,8 +539,27 @@ pub fn draw_play(
     }
     let r = ctx.render();
     r.set_camera(camera);
+    draw_play_frame(r, area, layout.viewport());
+    r.pop_clip_rect();
+}
+
+/// The frame around a running game: its bottom corners follow the
+/// panel's round ones, where the game reaches the panel's foot.
+fn draw_play_frame(r: &mut dyn RenderingServer, area: Rect, panel: Rect) {
+    const THICK: f32 = 1.0;
+    let color = play_frame();
     let frame = Rect::new(area.x + 1.0, area.y + 1.0, area.w - 2.0, area.h - 2.0);
-    r.draw_rect_outline(frame, 1.5, play_frame());
+    if area.y + area.h < panel.y + panel.h - 0.5 {
+        r.draw_rect_outline(frame, 2.0 * THICK, color);
+        return;
+    }
+    // Rounded all around, its top corners above what shows.
+    let radius = super::frame::RADIUS - 1.0;
+    let tall = Rect::new(frame.x, frame.y - radius, frame.w, frame.h + radius);
+    r.push_clip_rect(frame);
+    // Backends draw the half of an outline that is inside its rect.
+    r.draw_rect_rounded_outline(tall, radius, 2.0 * THICK, color);
+    r.draw_rect(Rect::new(frame.x, frame.y, frame.w, THICK), color);
     r.pop_clip_rect();
 }
 

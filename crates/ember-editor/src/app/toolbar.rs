@@ -167,6 +167,8 @@ pub const GROUP_W: f32 =
 /// The track's height.
 /// The playing pill's height.
 const PILL_H: f32 = 22.0;
+/// The height of the buttons over the running game.
+pub(super) const LOOK_H: f32 = 24.0;
 pub const TRACK_H: f32 = GROUP_H + 2.0 * GROUP_PAD;
 /// The Play menu's width.
 const PLAY_MENU_W: f32 = 270.0;
@@ -480,14 +482,28 @@ impl Toolbar {
             }
         }
         style::spacer(tree, row);
-        let pick = add(
+        // The buttons over the game: as high as a button, with a gap
+        // between them and before the view's size.
+        let over = (super::TAB_H - LOOK_H) / 2.0;
+        let look = add(
             tree,
             row,
+            HBox::new()
+                .collapsing_hidden()
+                .with_spacing(space::XS)
+                .with_padding(Margins::new(0.0, over, space::SM, over)),
+        );
+        let pick = add(
+            tree,
+            look,
             Button::new("Pick")
                 .flat()
                 .with_align(Alignment::Center)
-                .with_tooltip("Click a node in the game to inspect it. Cmd or Ctrl+click picks too")
-                .with_min_size(Vec2::new(56.0, 0.0)),
+                .with_padding(Vec2::ZERO)
+                .with_tooltip(
+                    "Pick a node: click one in the game to inspect it. Cmd or Ctrl+click picks too",
+                )
+                .with_min_size(Vec2::splat(LOOK_H)),
         );
         if let Some(b) = node_mut::<Button>(tree, pick) {
             b.base_mut().visible = false;
@@ -584,6 +600,7 @@ impl Toolbar {
             (self.dock_bottom, Icon::DockBottom, TOOL_ICON, TOOL_PADDING),
             (self.dock_right, Icon::DockRight, TOOL_ICON, TOOL_PADDING),
             (self.pause, Icon::Pause, SMALL_ICON, Vec2::ZERO),
+            (self.pick, Icon::Pick, space::ICON, Vec2::ZERO),
             (self.step, Icon::Step, SMALL_ICON, Vec2::ZERO),
             (self.play_more, Icon::ChevronDown, MORE_ICON, Vec2::ZERO),
         ] {
@@ -791,7 +808,12 @@ impl Toolbar {
             return true;
         };
         let mut taken = space::STRIP_PAD + space::PANEL_PAD;
-        for id in tree.children(row).to_vec() {
+        let mut ids = tree.children(row).to_vec();
+        if let Some(look) = tree.parent(self.pick) {
+            ids.extend(tree.children(look).to_vec());
+            taken += space::SM + 2.0 * space::XS;
+        }
+        for id in ids {
             if let Some(b) = node_mut::<Button>(tree, id)
                 && b.base().visible
             {
@@ -902,6 +924,11 @@ impl Toolbar {
         if let Some(b) = node_mut::<Button>(tree, self.pick) {
             b.base_mut().visible = game && !script;
             b.set_selected(text.picking);
+            b.text_color = Some(if text.picking {
+                p.accent_fg
+            } else {
+                p.text_muted
+            });
         }
         let edit = !game;
         for (id, on) in [

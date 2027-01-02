@@ -283,6 +283,25 @@ fn card_columns(w: f32) -> usize {
     (((w + CARD_GAP) / (CARD_W + CARD_GAP)) as usize).clamp(1, CARD_COLUMNS)
 }
 
+/// The folder of the last game opened, past those under `temps`: a try
+/// in a folder that will be cleaned is not where the games are.
+fn beside_last(recent: &RecentGames, temps: &[PathBuf]) -> Option<PathBuf> {
+    let lasting = |p: &&Path| p.is_dir() && !temps.iter().any(|t| p.starts_with(t));
+    let mut folders = recent.games.iter().filter_map(|g| g.path.parent());
+    folders.find(lasting).map(Path::to_path_buf)
+}
+
+/// The system's folders for temporary files, by all their names.
+fn temp_folders() -> Vec<PathBuf> {
+    let mut temps = vec![std::env::temp_dir()];
+    if cfg!(unix) {
+        temps.extend(["/tmp", "/var/tmp"].map(PathBuf::from));
+    }
+    let real: Vec<_> = temps.iter().filter_map(|t| t.canonicalize().ok()).collect();
+    temps.extend(real);
+    temps
+}
+
 /// One row of the recent list.
 #[derive(Debug, Clone)]
 pub struct RecentRow {
@@ -324,6 +343,7 @@ pub struct StartScreen {
     /// What the cards show, read once for each game.
     pictures: HashMap<PathBuf, CardPicture>,
     folders_stale: bool,
+    icons: Option<IconSheet>,
     mode: StartMode,
     pending: Vec<Event>,
 }
@@ -351,6 +371,7 @@ impl StartScreen {
             columns: CARD_COLUMNS,
             pictures: HashMap::new(),
             folders_stale: false,
+            icons: None,
             mode: StartMode::Home,
             pending: Vec::new(),
         }
@@ -639,10 +660,23 @@ impl StartScreen {
                 .file_name()
                 .map_or_else(String::new, |n| n.to_string_lossy().into_owned());
             let game = project_dir(&path).is_some();
-            let b = Button::new(format!("{}  {name}", if game { "◆" } else { "▶" }))
+            let mut b = Button::new(name)
                 .flat()
                 .with_hint(if game { "game" } else { "" })
                 .with_min_size(Vec2::new(0.0, ROW_H));
+            if let Some(sheet) = self.icons {
+                let p = style::palette();
+                let (icon, tint) = if game {
+                    (Icon::Game, p.accent_fg)
+                } else {
+                    (Icon::Folder, p.text_muted)
+                };
+                b.set_icon(Some(ButtonIcon {
+                    size: space::ICON,
+                    tint: Some(tint),
+                    ..ButtonIcon::new(sheet.image(icon))
+                }));
+            }
             self.folders
                 .push((ctx.spawn_child(ui.browser_list, b), path));
         }
@@ -713,11 +747,7 @@ impl StartScreen {
         if b == ui.new_game {
             self.open_form(ctx.tree());
         } else if b == ui.open_game {
-            let dir = self
-                .recent
-                .games
-                .first()
-                .and_then(|g| g.path.parent().map(Path::to_path_buf))
+            let dir = beside_last(&self.recent, &temp_folders())
                 .unwrap_or_else(|| self.default_location());
             self.open_browser(ctx.tree(), BrowseFor::Game, dir);
         } else if let Some(index) = ui.demos.iter().position(|&d| d == b) {
@@ -975,6 +1005,7 @@ impl Node for StartScreen {
         ctx.connect::<TextSubmitted>(me, |ctx, ev| queue(ctx, Event::Submit(ev.input)));
         // The dialogs' crosses get the sheet's ×.
         if let (Some(ui), Some(sheet)) = (self.ui.clone(), IconSheet::load(ctx.render())) {
+            self.icons = Some(sheet);
             let p = style::palette();
             let icon = |icon, size, tint| {
                 Some(ButtonIcon {
@@ -1503,7 +1534,7 @@ pub fn build_start_into(tree: &mut NodeTree, screen: StartScreen) -> NodeId {
     add(
         tree,
         hint_col,
-        Label::new("◆ marks a game folder (it holds game.eproject).")
+        Label::new("Pick a folder marked \u{201c}game\u{201d}: it holds game.eproject.")
             .with_role(TextRole::Caption)
             .with_ellipsis(),
     );
@@ -1555,4 +1586,26 @@ pub fn build_start_into(tree: &mut NodeTree, screen: StartScreen) -> NodeId {
         screen.find = Some(find);
     }
     root
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn open_a_folder_starts_by_the_last_game_outside_temporary_folders() {
+        let here = std::env::temp_dir().join(format!("ember-beside-{}", std::process::id()));
+        let (temp, games) = (here.join("temp"), here.join("games"));
+        std::fs::create_dir_all(&temp).unwrap();
+        std::fs::create_dir_all(&games).unwrap();
+        let mut recent = RecentGames::default();
+        recent.touch("Mine", &games.join("mine"), 1);
+        recent.touch("Gone", &here.join("gone/one"), 2);
+        recent.touch("Try", &temp.join("try"), 3);
+        let temps = [temp.clone()];
+        assert_eq!(beside_last(&recent, &temps), Some(games.clone()));
+        recent.remove(&games.join("mine"));
+        assert_eq!(beside_last(&recent, &temps), None);
+        std::fs::remove_dir_all(&here).unwrap();
+    }
 }
