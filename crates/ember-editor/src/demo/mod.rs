@@ -109,6 +109,27 @@ pub const BUILT_IN: &[BuiltIn] = &[
         sample_game: true,
         length: "1 min",
     },
+    BuiltIn {
+        id: "with-an-ai",
+        title: "Demo: Work with an AI",
+        script: include_str!("../../../../demos/with-an-ai.luau"),
+        sample_game: true,
+        length: "1 min",
+    },
+    BuiltIn {
+        id: "find-a-bug",
+        title: "Demo: Find a Bug",
+        script: include_str!("../../../../demos/find-a-bug.luau"),
+        sample_game: true,
+        length: "1 min",
+    },
+    BuiltIn {
+        id: "write-code",
+        title: "Demo: Write Code Faster",
+        script: include_str!("../../../../demos/write-code.luau"),
+        sample_game: true,
+        length: "1 min",
+    },
 ];
 
 macro_rules! sample {
@@ -306,6 +327,9 @@ impl<R: RenderingServer, A: AudioServer> InputSink for DemoLoop<R, A> {
             &self.inner.tree,
             self.inner.rendering().seen(),
         );
+        if let Some(call) = self.player.take_call() {
+            crate::app::hand_call(&mut self.inner.tree, call);
+        }
         self.inner.set_input(synthetic);
     }
 }

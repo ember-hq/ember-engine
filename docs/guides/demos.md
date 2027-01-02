@@ -11,7 +11,7 @@ Use it to show what Ember does (a trailer, a release video, a talk), to
 teach a feature, or to check that a whole flow still works: the same
 script plays in tests, with no window and at full speed.
 
-The engine ships seven. The editor's start screen offers them under
+The engine ships ten. The editor's start screen offers them under
 **Watch a demo**, with their length, and Help lists them too; either
 plays the demo in a new window.
 
@@ -38,6 +38,15 @@ plays the demo in a new window.
 - [`demos/look-inside.luau`](../../demos/look-inside.luau), about a
   minute. It plays the game, shows its collision shapes, goes back in
   time, looks around with a free camera, and changes a node as it runs.
+- [`demos/with-an-ai.luau`](../../demos/with-an-ai.luau), about a minute.
+  A script plays the part of an AI that changes the script and the scene;
+  one change is kept, the other rejected.
+- [`demos/find-a-bug.luau`](../../demos/find-a-bug.luau), about 85
+  seconds. A coin counts twice: a breakpoint, a watch and a step find the
+  line, going back in time shows it again ([guide](debugging.md)).
+- [`demos/write-code.luau`](../../demos/write-code.luau), about a minute.
+  It renames in five places at once, folds a function, and replaces a
+  name in the whole game ([guide](writing-code.md)).
 
 ## The Grand Tour
 
@@ -317,6 +326,7 @@ when it cannot go on; the demo stops there.
 | `demo.find(target)` | Where `target` is now, or `nil`: `{ text, kind, x, y, w, h, within, count }`. Does not wait |
 | `demo.wait_for(target, seconds?)` | Waits until `target` shows (default 5 s) |
 | `demo.wait_gone(target, seconds?)` | Waits until `target` no longer shows (default 5 s): a dialog closed |
+| `demo.ai(tool, args?)` | Plays the part of a connected AI, as "Demo AI": the editor gets the request as it would over the bridge, and lists the change for review. `tool` is `"start_task"`, `"run_luau"`, `"replace_in_project"` or `"check_scripts"`, with the arguments that MCP tool takes. Say in a caption that a script plays the AI |
 | `demo.dump(within?)` | Prints every target on screen, or inside `within` |
 
 `print` writes to the terminal that started the demo. The script is
@@ -360,6 +370,9 @@ rules (ADR-style note: [why](#why-these-rules)).
   built at run time (a variable, `..`, a function's result) is refused
   before the demo starts, so the list you agree to is the whole list.
   `--check` and tests always skip them.
+- **`demo.ai` is no AI and opens nothing.** It hands the editor's own
+  window one of four requests, all of which work on the demo's copy. The
+  bridge stays off and nothing goes over the network.
 - **Your games stay as they are.** The demo writes only in its work
   folder: a copy of the game you gave, and games New Game creates there.
 - **Sandboxed Luau.** A demo script cannot read or write files, start

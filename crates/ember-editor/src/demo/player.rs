@@ -15,12 +15,14 @@ use super::keys;
 use super::overlay::{Caption, Dialog, Overlay, Tone};
 use super::tap::Seen;
 use crate::app::shell_view::TerminalView;
+use crate::bridge::Call;
 use ember_input::{Input, Key};
 use ember_scene::NodeTree;
 use ember_script::demo::{Button, DemoCall, DemoScript, Found, Point, Reply, Step, Target};
 use ember_ui::prelude::*;
 use glam::Vec2;
 use std::collections::VecDeque;
+use std::sync::mpsc::{Receiver, TryRecvError};
 
 /// Frames a headless run simulates a second, for timeouts.
 const FAST_FPS: f64 = 60.0;
@@ -41,6 +43,8 @@ const AFTER_CLICK: f64 = 0.7;
 const AFTER_CHANGE: f64 = 1.1;
 /// After a scroll.
 const AFTER_SCROLL: f64 = 0.35;
+/// The longest `demo.ai` waits for the editor.
+const AI_WAIT: f64 = 10.0;
 /// A character typed: 12 a second, code 10.
 const TYPE_CHAR: f64 = 0.085;
 const TYPE_CODE: f64 = 0.1;
@@ -144,6 +148,9 @@ enum Op {
     },
     Find(Target),
     Dump(Option<String>),
+    /// Ask the editor as a connected AI does: the bridge's op and its
+    /// arguments.
+    Ai(String, serde_json::Value),
 }
 
 /// The running op's state.
@@ -230,6 +237,10 @@ pub struct Player {
     dialog_hover: Option<usize>,
     /// Lines for stdout: prints, the end, errors.
     log: Vec<String>,
+    /// A `demo.ai` on its way to the editor ([`Self::take_call`]), and
+    /// where its answer comes.
+    call: Option<Call>,
+    answer: Option<Receiver<crate::bridge::Reply>>,
 }
 
 impl Player {
@@ -280,6 +291,8 @@ impl Player {
             dialog_buttons: Vec::new(),
             dialog_hover: None,
             log: Vec::new(),
+            call: None,
+            answer: None,
         };
         if !p.opts.fast && p.status == Status::Playing {
             p.show_hint();
@@ -300,6 +313,12 @@ impl Player {
     /// The commands the demo types in the Shell.
     pub fn shell_commands(&self) -> &[String] {
         self.script.shell_commands()
+    }
+
+    /// What `demo.ai` asks, for the editor to answer as it answers the
+    /// bridge.
+    pub(crate) fn take_call(&mut self) -> Option<Call> {
+        self.call.take()
     }
 
     /// Lines to print since the last call.
@@ -461,6 +480,13 @@ impl Player {
         }
         match step {
             Ok(Step::Call(call)) => {
+                if let Some((tool, args)) = self.script.take_ai() {
+                    self.ops.push_back(Op::Chip(format!("Demo AI · {tool}")));
+                    self.ops.push_back(Op::Ai(
+                        crate::mcp::op_of(&tool).unwrap_or_default().into(),
+                        crate::app::variant_json(&args),
+                    ));
+                }
                 self.expand(call);
                 true
             }
@@ -985,6 +1011,35 @@ impl Player {
                     Done::Frame
                 } else {
                     Done::Again
+                }
+            }
+            Op::Ai(op, args) => {
+                let Some(answer) = &self.answer else {
+                    let (reply, answer) = std::sync::mpsc::channel();
+                    self.answer = Some(answer);
+                    self.call = Some(Call {
+                        op: op.clone(),
+                        args: args.clone(),
+                        client: "Demo AI".into(),
+                        reply,
+                    });
+                    return Done::Again;
+                };
+                let said = match answer.try_recv() {
+                    Ok(said) => said,
+                    Err(TryRecvError::Empty) if self.running.waited < AI_WAIT => {
+                        return Done::Again;
+                    }
+                    Err(_) => Err("no game is open to answer".into()),
+                };
+                self.answer = None;
+                match said {
+                    // A script that failed is an answer too.
+                    Ok(v) if v["error"].is_string() => {
+                        Done::Fail(format!("demo.ai: {}", v["error"].as_str().unwrap_or("")))
+                    }
+                    Ok(_) => Done::Next,
+                    Err(e) => Done::Fail(format!("demo.ai: {e}")),
                 }
             }
             Op::Chip(label) => {

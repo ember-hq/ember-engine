@@ -94,10 +94,11 @@ impl EditorApp {
     /// wire goes to Output, the calls waiting are answered, the chip
     /// follows.
     pub(super) fn poll_bridge(&mut self, ctx: &mut NodeContext) {
-        let (events, calls, locked) = match &self.bridge.bridge {
+        let (events, mut calls, locked) = match &self.bridge.bridge {
             Some(b) => (b.events(), b.calls(), b.locked()),
             None => (Vec::new(), Vec::new(), false),
         };
+        calls.append(&mut self.demo_calls);
         if !events.is_empty() || !calls.is_empty() {
             self.pace.poke();
         }

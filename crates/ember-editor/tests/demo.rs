@@ -4,7 +4,8 @@
 //! the closest texts; Shell steps are skipped without consent; the
 //! bridge has no way to start one.
 
-use ember_editor::app::build_app_tree;
+use ember_editor::app::{EditorApp, build_app_tree};
+use ember_editor::bridge::SessionAt;
 use ember_editor::demo::player::{Options, Player, ShellPolicy, Status};
 use ember_editor::demo::{self, Headless};
 use ember_script::demo::DemoScript;
@@ -31,12 +32,14 @@ fn game() -> PathBuf {
 /// The editor on `game`'s main scene, `source` playing on it, with no
 /// window and no editor settings of the user's.
 fn demo_on(game: &Path, source: &str, shell: ShellPolicy) -> Headless {
-    let opened = ember_editor::project::open_project_on(
+    let mut opened = ember_editor::project::open_project_on(
         game,
         None,
         std::sync::Arc::new(ember_scene::builtin_classes()),
     )
     .unwrap();
+    // What a review keeps goes beside the game, not in the user's folder.
+    opened.app.bridge.at = Some(SessionAt::In(game.with_extension("sessions")));
     let script = DemoScript::new("t.luau", source).unwrap();
     let opts = Options {
         fast: true,
@@ -53,6 +56,13 @@ fn play(game: &Path, source: &str) -> Headless {
     let mut d = demo_on(game, source, ShellPolicy::Skip);
     demo::run_headless(&mut d, 20_000);
     d
+}
+
+fn app(d: &Headless) -> &EditorApp {
+    let tree = &d.inner.tree;
+    tree.iter()
+        .find_map(|(id, _)| tree.get_as::<EditorApp>(id))
+        .unwrap()
 }
 
 #[test]
@@ -173,6 +183,83 @@ fn the_short_demos_leave_what_they_made() {
     assert!(mix.contains("rain") && mix.contains("Echo"), "{mix}");
     play_demo("aseprite");
     play_demo("look-inside");
+    // The AI's jump was kept, its moon put back.
+    let game = play_demo("with-an-ai");
+    let read = |game: &Path, path: &str| std::fs::read_to_string(game.join(path)).unwrap();
+    assert!(read(&game, "scripts/flame.luau").contains("jump = 340"));
+    assert!(!read(&game, "scenes/main.escene").contains("Float(34.0)"));
+    // The bug went in and out again.
+    let game = play_demo("find-a-bug");
+    let coin = read(&game, "scripts/coin.luau");
+    assert!(coin.contains("self.count += 1\n"), "{coin}");
+    let game = play_demo("write-code");
+    let coin = read(&game, "scripts/coin.luau");
+    assert!(!coin.contains("self.count"), "{coin}");
+    assert_eq!(coin.matches("self.total").count(), 5, "{coin}");
+    let flame = read(&game, "scripts/flame.luau");
+    assert!(
+        flame.contains("{ pace = 90") && !flame.contains("speed"),
+        "{flame}"
+    );
+}
+
+/// The Debug and AI changes panels lie over the left dock: a click in
+/// them is not one on the files behind.
+#[test]
+fn a_click_in_a_side_panel_leaves_the_files_behind_alone() {
+    let d = play(
+        &game(),
+        r#"
+        demo.click({ tab = "Project" })
+        demo.click({ text = "coin.luau", within = "left dock" })
+        demo.click({ tooltip = "AI changes" })
+        demo.click({ text = "No changes to review", within = "left dock" })
+        demo.click({ text = "AI changes", within = "left dock", dy = 120 })
+        assert(demo.find({ text = "drag it onto", within = "status bar" }) == nil)
+        demo.key("escape")
+        demo.wait_for({ text = "scripts/coin.luau", within = "left dock" }, 1)
+        "#,
+    );
+    assert_eq!(*d.player.status(), Status::Finished);
+}
+
+/// A scene whose only change was an AI's is saved again once that is
+/// rejected.
+#[test]
+fn rejecting_an_ai_s_only_change_leaves_the_scene_saved() {
+    let d = play(
+        &game(),
+        r#"
+        demo.ai("run_luau", { code = 'editor.set("Moon", "radius", 34)' })
+        demo.click({ text = "AI ·", within = "top bar" })
+        demo.click({ text = "Reject all", within = "left dock" })
+        demo.wait(0.5)
+        "#,
+    );
+    assert_eq!(*d.player.status(), Status::Finished);
+    assert!(!app(&d).doc.is_dirty());
+}
+
+#[test]
+fn a_demo_ai_has_only_its_tools_and_its_errors_stop_the_demo() {
+    for (code, said) in [
+        (r#"demo.ai("play_game")"#, "no tool `play_game`"),
+        (r#"demo.ai("run_luau", 3)"#, "args must be a table"),
+        (r#"demo.ai("start_task")"#, "`reason` says"),
+        (
+            r#"demo.ai("run_luau", { code = 'editor.set("Nobody", "radius", 1)' })"#,
+            "Nobody",
+        ),
+    ] {
+        let d = play(&game(), code);
+        let Status::Failed(message) = d.player.status() else {
+            panic!("{code}: {:?}", d.player.status());
+        };
+        assert!(
+            message.starts_with("t.luau:1:") && message.contains(said),
+            "{message}"
+        );
+    }
 }
 
 #[test]
