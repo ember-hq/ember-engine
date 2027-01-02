@@ -940,13 +940,7 @@ fn going_from_one_settings_page_to_another_never_flashes() {
         }
         // Two pictures at most: the page left and the page opened.
         frames.dedup();
-        for f in &frames[1..frames.len() - 1] {
-            let last = frames.last().unwrap();
-            let odd: Vec<_> = f.iter().filter(|t| !last.contains(t)).take(3).collect();
-            panic!(
-                "to {to}: a picture between the two, {} of them: {odd:#?}",
-                frames.len()
-            );
-        }
+        let n = frames.len();
+        assert_eq!(n, 2, "to {to}: a picture between the two");
     }
 }
