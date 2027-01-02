@@ -206,6 +206,53 @@ fn type_enter(e: &mut Editor, field: NodeId, text: &str) {
     idle(e);
 }
 
+fn type_in(e: &mut Editor, text: &str) {
+    step(
+        e,
+        Input {
+            chars_typed: text.chars().collect(),
+            ..Input::default()
+        },
+    );
+}
+
+/// Tab between X and Y lost the first number: only Enter took it.
+#[test]
+fn leaving_a_field_keeps_what_was_typed_and_escape_puts_it_back() {
+    let mut e = editor();
+    select(&mut e, "Back");
+    let fields = row(&e, "position").fields();
+    let before = prop(&e, "Back", "position").as_vec2().unwrap();
+    let steps = undo_len(&e);
+
+    // Tab selects the next field whole: typing takes its place.
+    click(&mut e, fields[0]);
+    e.tree
+        .get_as_mut::<TextInput>(fields[0])
+        .unwrap()
+        .set_text("");
+    type_in(&mut e, "31");
+    press(&mut e, Key::Tab);
+    type_in(&mut e, "47");
+    press(&mut e, Key::Enter);
+    idle(&mut e);
+    let now = prop(&e, "Back", "position").as_vec2().unwrap();
+    assert_eq!(now, Vec2::new(31.0, 47.0));
+    assert_eq!(undo_len(&e), steps + 2);
+
+    // Escape puts the value back, and the node stays selected.
+    click(&mut e, fields[0]);
+    type_in(&mut e, "9");
+    press(&mut e, Key::Escape);
+    idle(&mut e);
+    assert_eq!(field_text(&e, fields[0]), "31");
+    assert!(inspector(&e).node.is_some());
+    press(&mut e, Key::Tab);
+    idle(&mut e);
+    assert_eq!(prop(&e, "Back", "position").as_vec2().unwrap(), now);
+    assert_ne!(before, now);
+}
+
 fn field_text(e: &Editor, id: NodeId) -> String {
     e.tree.get_as::<TextInput>(id).unwrap().text().to_string()
 }

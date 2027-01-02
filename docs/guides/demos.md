@@ -11,7 +11,7 @@ Use it to show what Ember does (a trailer, a release video, a talk), to
 teach a feature, or to check that a whole flow still works: the same
 script plays in tests, with no window and at full speed.
 
-The engine ships three. The editor's start screen offers them under
+The engine ships seven. The editor's start screen offers them under
 **Watch a demo**, with their length, and Help lists them too; either
 plays the demo in a new window.
 
@@ -26,6 +26,18 @@ plays the demo in a new window.
   sample game's fox. It turns bones, cuts her tail into a mesh and curls
   it, leads her paw with a `Reach2D`, plays her idle animation and runs
   the scene.
+- [`demos/states.luau`](../../demos/states.luau), about 90 seconds, on
+  the same fox. It records a new animation, then a state machine goes
+  from one animation to the other ([guide](animation.md)).
+- [`demos/aseprite.luau`](../../demos/aseprite.luau), about a minute. It
+  drags an Aseprite file into the scene and plays its two tags
+  ([guide](aseprite.md)).
+- [`demos/mixer.luau`](../../demos/mixer.luau), about a minute, with
+  sound. It adds music, then moves a fader, mutes, adds an echo and makes
+  a group while the game plays ([guide](sound.md)).
+- [`demos/look-inside.luau`](../../demos/look-inside.luau), about a
+  minute. It plays the game, shows its collision shapes, goes back in
+  time, looks around with a free camera, and changes a node as it runs.
 
 ## The Grand Tour
 

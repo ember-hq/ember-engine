@@ -153,7 +153,26 @@ fn the_built_in_demos_are_the_files() {
     // The first plays on the sample game, the tour makes its own.
     assert!(demo::BUILT_IN[0].sample_game);
     assert!(!demo::BUILT_IN[1].sample_game);
-    assert!(demo::BUILT_IN[2].sample_game);
+    assert!(demo::BUILT_IN[2..].iter().all(|d| d.sample_game));
+}
+
+/// The short demos play to their end, with the steps they show done.
+#[test]
+fn the_short_demos_leave_what_they_made() {
+    let play_demo = |id: &str| {
+        let game = game();
+        let d = demo::BUILT_IN.iter().find(|d| d.id == id).unwrap();
+        let played = play(&game, d.script);
+        assert_eq!(*played.player.status(), Status::Finished, "{id}");
+        game
+    };
+    let anim = std::fs::read_to_string(play_demo("states").join("scenes/fox.eanim")).unwrap();
+    assert!(anim.contains("\"listen\""), "{anim}");
+    assert!(anim.contains("machines"), "{anim}");
+    let mix = std::fs::read_to_string(play_demo("mixer").join("sound.emix")).unwrap();
+    assert!(mix.contains("rain") && mix.contains("Echo"), "{mix}");
+    play_demo("aseprite");
+    play_demo("look-inside");
 }
 
 #[test]

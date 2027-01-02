@@ -837,6 +837,8 @@ pub struct EditorApp {
     pub console: crate::console::Console,
     /// Frames the console's line waits for the focus it asked for.
     console_focus_pending: u8,
+    /// The game was there last frame: what tells that Play starts.
+    played: bool,
     /// The Profiler tab turned the game's profiling on (D3).
     profiling_by_tab: bool,
     /// The last frames, for the Profiler tab's graph (ADR-106).
@@ -998,6 +1000,7 @@ impl EditorApp {
             box_path: None,
             console: crate::console::Console::default(),
             console_focus_pending: 0,
+            played: false,
             profiling_by_tab: false,
             profile_history: profiler_view::FrameHistory::default(),
             shells: Vec::new(),
@@ -5332,9 +5335,20 @@ impl EditorApp {
         // move focus or activate a button with them. The console's
         // line, once clicked, takes them (D2).
         let playing = self.game_here() && !self.play_script;
+        // Play starts with the keys in the game, even when a field of the
+        // editor had them; a click in one takes them after that.
+        let here = self.game_here();
+        let starts = here && !std::mem::replace(&mut self.played, here);
+        if starts
+            && self.field_focused(ctx.tree())
+            && !self.console_focused(ctx.tree())
+            && let Some(root) = node_mut::<UiRoot>(ctx.tree(), p.ui_root)
+        {
+            root.request_focus(None);
+        }
         let consoling = self.console_focused(ctx.tree())
             || self.console_focus_pending > 0
-            || self.live_focused(ctx.tree());
+            || self.field_focused(ctx.tree());
         self.console_focus_pending = self.console_focus_pending.saturating_sub(1);
         let game_keys = playing && !consoling;
         if let Some(root) = node_mut::<UiRoot>(ctx.tree(), p.ui_root)
@@ -6514,7 +6528,8 @@ impl Node for EditorApp {
         let shelling = !playing && self.shell_focused(ctx.tree());
         // The console's line takes the keys while focused (D2): Escape
         // gives them back (to the game while playing).
-        let consoling = self.console_focused(ctx.tree()) || self.live_focused(ctx.tree());
+        let consoling =
+            self.console_focused(ctx.tree()) || (playing && self.field_focused(ctx.tree()));
         // A click on the running game gives it the keys back, as Escape
         // does: a person clicks what they want to play.
         if playing

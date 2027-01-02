@@ -278,6 +278,45 @@ fn play_shows_what_sounds_and_mute_keeps_the_file() {
     std::fs::remove_dir_all(&dir).unwrap();
 }
 
+/// The keys were the game's while it played, so the name could be asked for
+/// but never typed.
+#[test]
+fn a_group_is_named_while_the_game_plays() {
+    let (mut e, dir) = editor();
+    command(&mut e, EditorCommand::PlayCurrent);
+    let over = strips(&e).strip_point(0, 0);
+    step(
+        &mut e,
+        Input {
+            mouse_pos: over,
+            mouse_wheel: glam::Vec2::new(-900.0, 0.0),
+            ..Input::default()
+        },
+    );
+    settle(&mut e);
+    let last = strips(&e).show.strips.len() - 1;
+    let add = strips(&e).strip_point(last, 0) + glam::Vec2::new(36.0 + 6.0 + 22.0, 20.0);
+    click_at(&mut e, add);
+    settle(&mut e);
+    step(
+        &mut e,
+        Input {
+            chars_typed: "rain".chars().collect(),
+            ..Input::default()
+        },
+    );
+    step(
+        &mut e,
+        Input {
+            keys_pressed: [ember_input::Key::Enter].into(),
+            ..Input::default()
+        },
+    );
+    settle(&mut e);
+    assert!(file(&dir).groups.contains_key("rain"));
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
 #[test]
 fn a_broken_mix_is_left_alone() {
     let (mut e, dir) = editor();
