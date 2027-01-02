@@ -61,6 +61,8 @@ pub struct Frame {
     name: String,
     base: ControlBase,
     layout: EditorLayout,
+    /// One view has the whole centre, the bottom dock's place too.
+    whole: bool,
 }
 
 editor_control!(Frame, "EditorFrame");
@@ -71,6 +73,7 @@ impl Frame {
             name: "Frame".into(),
             base: ControlBase::new(),
             layout,
+            whole: false,
         }
     }
 }
@@ -91,7 +94,10 @@ impl Control for Frame {
         let ground = style::palette().top_bar;
         let l = &self.layout;
         let centre = l.centre();
-        let bottom = l.bottom_dock();
+        let (view, bottom) = match self.whole {
+            true => (centre, Rect::new(0.0, 0.0, 0.0, 0.0)),
+            false => (l.viewport(), l.bottom_dock()),
+        };
         let (top, h, end) = (TOP_H, l.body_h(), l.window.x);
         let left = l.left_rail().w + l.outline_w();
         let right = centre.x + centre.w;
@@ -107,7 +113,7 @@ impl Control for Frame {
         if bottom.h > 0.0 {
             fill(bottom.x, bottom.y - GAP, bottom.w, GAP);
         }
-        for r in [l.outline(), l.viewport(), bottom, l.inspector()] {
+        for r in [l.outline(), view, bottom, l.inspector()] {
             if r.w > 0.0 && r.h > 0.0 {
                 // Over the panel's corners alone. What is drawn is the half
                 // of the line inside `around`.
@@ -259,10 +265,12 @@ impl EditorApp {
             self.frame.tool = None;
         }
         let tool = self.frame.tool;
+        let whole = self.states_over();
         if let Some(cover) = self.frame.cover
             && let Some(f) = node_mut::<Frame>(tree, cover)
         {
             f.layout = self.layout;
+            f.whole = whole;
             f.base_mut().min_size = self.layout.window;
         }
         let sheet = self.icon_sheet(tree);
