@@ -340,6 +340,14 @@ impl SceneEditor for Workspace {
         crate::typecheck::report(&self.dir, &self.classes, path).map(Variant::Array)
     }
 
+    fn find_in_project(&mut self, args: &crate::animations::Args) -> Result<Variant, String> {
+        crate::find::script_find(&self.dir, args)
+    }
+
+    fn replace_in_project(&mut self, args: &crate::animations::Args) -> Result<Variant, String> {
+        crate::find::script_replace(&self.dir, args)
+    }
+
     fn save_skin(&mut self, node: &str, name: &str) -> Result<usize, String> {
         let id = self.node(node)?;
         self.doc_mut()?.save_skin(id, name).map_err(text)

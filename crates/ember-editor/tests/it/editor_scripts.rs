@@ -1234,3 +1234,28 @@ fn a_script_mixes_the_sound() {
         file
     );
 }
+
+#[test]
+fn a_script_finds_and_replaces_text_in_the_game() {
+    let dir = game();
+    let door = || std::fs::read_to_string(dir.join("scripts/door.luau")).unwrap();
+    let path = "scripts/door.luau";
+    let code = r#"
+        local found = editor.find_in_project("SPEED", { path = "scripts" })
+        assert(found.total == 1 and found.files[1].path == "scripts/door.luau")
+        assert(found.files[1].matches[1].line == 1)
+        assert(editor.find_in_project("SPEED", { match_case = true }).total == 0)
+        local asked = editor.replace_in_project("(speed) =", "max_$1 =", { regex = true })
+        assert(not asked.applied)
+        assert(asked.files[1].matches[1].new_text:find("max_speed = 120", 1, true))
+    "#;
+    let mut ws = workspace(&dir);
+    script(&mut ws, code).unwrap();
+    assert_eq!(door(), DOOR, "only asked");
+    let code = r#"editor.replace_in_project("speed", "pace", { apply = true })"#;
+    script(&mut ws, code).unwrap();
+    assert_eq!(door(), DOOR.replace("speed", "pace"), "{path}");
+    let wrong = r#"editor.replace_in_project("speed", "pace", { sure = true })"#;
+    let said = script(&mut ws, wrong).unwrap_err();
+    assert!(said.contains("no option `sure`"), "{said}");
+}

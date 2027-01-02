@@ -77,6 +77,7 @@ mod review_view;
 pub(crate) mod running_view;
 mod script_assist;
 pub mod script_view;
+pub mod search_view;
 pub mod setting_row;
 pub mod settings_panel;
 pub mod shell_view;
@@ -436,7 +437,9 @@ pub enum EditorCommand {
     OpenDock(docks::DockPlace),
     /// A splitter dragged a dock to this size.
     ResizeDock(docks::DockSide, f32),
-    /// Shift+Cmd+F: the scene alone (every dock hidden), and back.
+    /// Shift+Cmd+F: the Search window (ADR-164).
+    FindInProject,
+    /// Opt+Cmd+F: the scene alone (every dock hidden), and back.
     SceneOnly,
     /// View > Reset Layout: the docks' first sizes and places.
     ResetLayout,
@@ -501,6 +504,8 @@ enum Request {
         key: &'static str,
         edit: Edit,
     },
+    /// The Search window's (ADR-164).
+    Search(search_view::SearchAction),
     Command(EditorCommand),
 }
 
@@ -887,6 +892,7 @@ pub struct EditorApp {
     presses: Presses,
     control: play_control::PlayControl,
     review: review_view::ReviewState,
+    search: search_view::SearchState,
     frame: frame::FrameState,
     debug: debug_view::DebugView,
     replay: replay_view::ReplayView,
@@ -1031,6 +1037,7 @@ impl EditorApp {
             presses: Presses::default(),
             control: Default::default(),
             review: Default::default(),
+            search: Default::default(),
             frame: Default::default(),
             debug: Default::default(),
             replay: Default::default(),
@@ -1721,6 +1728,7 @@ impl EditorApp {
             }
             if ctrl
                 && !shift
+                && !down(&[Key::LeftAlt, Key::RightAlt])
                 && pressed(Key::F)
                 && let Some(r) = node_mut::<UiRoot>(tree, panels.ui_root)
             {
@@ -4796,6 +4804,7 @@ impl EditorApp {
             Request::Review(action) => self.review_act(action, ctx),
             Request::Debug(action) => self.debug_action(action, ctx),
             Request::Look(action) => self.look_action(action, ctx.tree()),
+            Request::Search(action) => self.search_act(action, ctx),
             Request::Replay(action) => {
                 let (tree, render) = ctx.tree_and_render();
                 self.replay_act(action, tree, render);
@@ -4811,6 +4820,7 @@ impl EditorApp {
                 EditorCommand::Undo => self.undo(),
                 EditorCommand::Redo if self.paint_undo(true) => {}
                 EditorCommand::Redo => self.redo(),
+                EditorCommand::FindInProject => self.open_search(ctx.tree()),
                 EditorCommand::Delete => self.delete_selected(),
                 EditorCommand::Copy => self.copy_selected(),
                 EditorCommand::Paste => self.paste(),
@@ -6332,8 +6342,17 @@ impl Node for EditorApp {
                 queue(ctx, Request::Debug(debug_view::DebugAction::StopOnErrors));
             }
         });
+        ctx.connect::<search_view::RowPressed>(me, |ctx, ev| {
+            let action = search_view::SearchAction::Row(ev.row, ev.on_box);
+            queue(ctx, Request::Search(action));
+        });
         ctx.connect::<ember_ui::ButtonClicked>(me, |ctx, ev| {
             let me = ctx.current_id();
+            let action =
+                node_mut::<EditorApp>(ctx.tree(), me).and_then(|app| app.search.action(ev.button));
+            if let Some(action) = action {
+                queue(ctx, Request::Search(action));
+            }
             let entry =
                 node_mut::<EditorApp>(ctx.tree(), me).and_then(|app| app.control.entry(ev.button));
             if let Some(entry) = entry {
@@ -6441,6 +6460,7 @@ impl Node for EditorApp {
                 || self.replay_listing()
                 || self.add_node_open(ctx.tree(), panels)
                 || self.help_open(ctx.tree(), panels)
+                || self.searching()
                 || node_mut::<UnsavedAlert>(ctx.tree(), panels.alert)
                     .cloned()
                     .is_some_and(|a| a.is_open(ctx.tree())));
@@ -6596,6 +6616,11 @@ impl Node for EditorApp {
         if helping && !alerting && !modal && !prefs_open && !adding {
             self.help_keys(&input, escape, ctx.tree(), panels);
         }
+        // Search (ADR-164).
+        let searching = self.searching();
+        if searching && !alerting && !modal && !prefs_open && !adding && !helping {
+            self.search_frame(dt, &input, escape, ctx);
+        }
         self.watch_theme_file(ctx.tree(), panels);
         let command = input.is_key_down(Key::LeftControl)
             || input.is_key_down(Key::RightControl)
@@ -6625,6 +6650,7 @@ impl Node for EditorApp {
             || prefs_open
             || adding
             || helping
+            || searching
             || self.reviewing()
             || self.replay_listing();
         let escape = escape && !modal;
@@ -6977,6 +7003,7 @@ impl Node for EditorApp {
                 }
                 if ctrl
                     && !shift
+                    && !down(&[Key::LeftAlt, Key::RightAlt])
                     && pressed(Key::F)
                     && let Some(r) = node_mut::<UiRoot>(tree, panels.ui_root)
                 {
@@ -7633,6 +7660,7 @@ pub fn attach_editor(tree: &mut NodeTree, app: EditorApp) -> NodeId {
             .register::<ClassCard>()
             .register::<TopicList>()
             .register::<PageView>()
+            .register::<search_view::HitList>()
             .register::<image_view::PixelImage>()
             .register::<project_tab::NameLine>()
             .register::<procgen_view::NoiseThumbView>(),
@@ -7822,7 +7850,7 @@ pub(super) fn read_code(file: &std::path::Path) -> std::io::Result<String> {
 }
 
 /// Save a script's text with the line ends its file had.
-fn write_code(file: &std::path::Path, text: &str) -> std::io::Result<()> {
+pub(crate) fn write_code(file: &std::path::Path, text: &str) -> std::io::Result<()> {
     let windows = std::fs::read(file).is_ok_and(|old| old.windows(2).any(|w| w == b"\r\n"));
     if windows {
         write_file(file, text.replace('\n', "\r\n").as_bytes())

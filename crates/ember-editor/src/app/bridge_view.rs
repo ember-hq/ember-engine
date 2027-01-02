@@ -193,13 +193,7 @@ impl EditorApp {
         let Some(root) = self.files_root() else {
             return Err("no game is open".into());
         };
-        let Value::Object(given) = args else {
-            return Err("the arguments are an object".into());
-        };
-        let args: crate::animations::Args = given
-            .iter()
-            .map(|(k, v)| (k.clone(), variant_of(v)))
-            .collect();
+        let args = args_of(args)?;
         let out = crate::animations::run(&root, op, &args)?;
         if op != "read" && op != "machines" {
             self.status = format!("{who} changed an animation");
@@ -211,13 +205,7 @@ impl EditorApp {
         let Some(root) = self.files_root() else {
             return Err("no game is open".into());
         };
-        let Value::Object(given) = args else {
-            return Err("the arguments are an object".into());
-        };
-        let args: crate::animations::Args = given
-            .iter()
-            .map(|(k, v)| (k.clone(), variant_of(v)))
-            .collect();
+        let args = args_of(args)?;
         let out = crate::sounds::run(&root, op, &args)?;
         if op != "read" {
             self.status = format!("{who} changed the sound mix");
@@ -286,6 +274,11 @@ impl EditorApp {
             "start_task" => self.bridge_start_task(args, who),
             "review" => self.bridge_review(),
             "check_scripts" => self.bridge_check_scripts(args),
+            "find" => self.bridge_find_text(args, ctx.tree()),
+            "replace" if self.game_here() && super::review_view::replaces(args) => {
+                editing().map(|()| Value::Null)
+            }
+            "replace" => self.bridge_replace(args, who, ctx.tree()),
             "save_replay" => self.bridge_save_replay(args),
             "open_replay" => self.bridge_open_replay(args, ctx.render()),
             "seek" => self.bridge_seek(args, ctx.render()),
@@ -718,11 +711,13 @@ impl EditorApp {
         }
         let scene_before = self.doc.path().map(std::path::Path::to_path_buf);
         let mark = self.doc.history_mark();
-        let reply = {
+        let open = self.open_texts(ctx.tree());
+        let (reply, replaced) = crate::find::lending(open, || {
             let canvas = game_canvas(self.viewport, &self.layout);
             let mut rendering = ember_servers::Canvas::new(ctx.render(), canvas);
             self.run_console(code, &mut rendering)
-        };
+        });
+        self.take_changes(ctx.tree(), &replaced, Some(who));
         let same_scene = self.doc.path() == scene_before.as_deref();
         if same_scene {
             self.doc.group_since(mark);
@@ -840,6 +835,15 @@ fn clip(text: &str, max: usize) -> String {
     let mut out: String = text.chars().take(max).collect();
     out.push('…');
     out
+}
+
+/// The arguments of a call, by name.
+pub(super) fn args_of(args: &Value) -> Result<crate::animations::Args, String> {
+    let Value::Object(given) = args else {
+        return Err("the arguments are an object".into());
+    };
+    let own = |(k, v): (&String, &Value)| (k.clone(), variant_of(v));
+    Ok(given.iter().map(own).collect())
 }
 
 fn variant_of(v: &Value) -> Variant {

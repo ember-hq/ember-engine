@@ -1068,6 +1068,45 @@ impl TextEdit {
         true
     }
 
+    /// Put each text in place of the line (from 0) it is given with; it
+    /// may have several lines. One undo step; the cursors and the view
+    /// stay where they are in the text. `false` when nothing changes.
+    pub fn replace_lines(&mut self, lines: &[(usize, String)]) -> bool {
+        let changes = lines.iter().filter_map(|(l, new)| {
+            let old = self.lines.get(*l)?;
+            if old == new {
+                return None;
+            }
+            // Only what differs, so a cursor beside it stays.
+            let pairs = old.chars().zip(new.chars());
+            let head = pairs.take_while(|(a, b)| a == b).count();
+            let (long, wide) = (char_len(old), char_len(new));
+            let pairs = old.chars().rev().zip(new.chars().rev());
+            let tail = pairs.take_while(|(a, b)| a == b).count();
+            let tail = tail.min(long.min(wide) - head);
+            let text = new.chars().take(wide - tail).skip(head).collect();
+            Some(Change {
+                cursor: 0,
+                from: (*l, head),
+                to: (*l, long - tail),
+                text,
+            })
+        });
+        let changes: Vec<Change> = changes.collect();
+        let added = |c: &Change| c.text.matches('\n').count();
+        let above = changes.iter().filter(|c| c.from.0 < self.scroll);
+        let scroll = self.scroll + above.map(added).sum::<usize>();
+        let x = self.scroll_x();
+        let changed = self.change(false, changes, false);
+        if changed {
+            self.completions = None;
+            self.scroll = self.line_of(self.row_of(scroll));
+            let mut side = self.side();
+            (side.x, side.follow) = (x, false);
+        }
+        changed
+    }
+
     /// `text` at every cursor, in place of what it selects.
     fn put(&mut self, typing: bool, text: &str) -> bool {
         self.edit(typing, |_, c| Some((c.start(), c.end(), text.to_string())))
@@ -2966,5 +3005,19 @@ mod tests {
         let at = arrow(&e, 2) - Vec2::new(FOLD_W, 0.0);
         e.on_mouse_down(MouseButton::Left, at);
         assert_eq!(e.take_gutter_click(), Some(2));
+    }
+
+    #[test]
+    fn lines_are_replaced_in_one_step_and_the_caret_stays() {
+        let mut e = code("a = speed\nb\nspeed = speed");
+        e.set_caret(2, 6);
+        let new = [(0, "a = rate".into()), (2, "rate\n= speed".into())];
+        assert!(e.replace_lines(&new));
+        assert_eq!(e.text(), "a = rate\nb\nrate\n= speed");
+        assert_eq!(e.caret(), (3, 0));
+        assert!(!e.replace_lines(&[(1, "b".into()), (9, "x".into())]));
+        assert!(e.undo());
+        assert_eq!(e.text(), "a = speed\nb\nspeed = speed");
+        assert!(!e.can_undo());
     }
 }
