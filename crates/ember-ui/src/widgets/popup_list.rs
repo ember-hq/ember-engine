@@ -471,10 +471,15 @@ impl PopupList {
     ) {
         let window = ctx.viewport();
         let (tree, render) = ctx.tree_and_render();
-        let theme = tree
-            .get_as::<UiRoot>(ui_root)
-            .map(|r| r.theme().clone())
-            .unwrap_or_default();
+        // While the root tells of a click it is out of the tree: the list
+        // then has the theme it was last laid out with.
+        let theme = match tree.get_as::<UiRoot>(ui_root) {
+            Some(root) => root.theme().clone(),
+            None => tree
+                .get_as::<Panel>(self.panel)
+                .map(|p| Theme::clone(&p.base().theme))
+                .unwrap_or_default(),
+        };
         let m = Measure::new(render, &theme);
         self.open(tree, &m, ui_root, window, items, how);
     }

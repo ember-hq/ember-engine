@@ -20,6 +20,7 @@
 //!   undoable edit). Then a **lock**, shown on hover or while set: an
 //!   editor-only flag ([`crate::locks`]) that keeps the node from being
 //!   picked or dragged in the scene view (the tree still selects it).
+//!   A node with a script has its icon beside the eye: a click opens it.
 //!
 //!   Drag a row onto another to put it under that node, or between two
 //!   rows (an accent line shows where) to move it there: one undoable
@@ -69,8 +70,6 @@ pub const INDENT: f32 = 14.0;
 const ROW_ICON: f32 = space::ICON;
 /// The room above and below a row with an icon.
 const ROW_ICON_PAD: f32 = space::XXS;
-/// The mark of a node with a script.
-const MARK_ICON: f32 = 13.0;
 /// The names of the controls [`Outline`] finds again by name: a row's
 /// script mark, and the strip's node count and Add button.
 const MARK: &str = "ScriptMark";
@@ -932,16 +931,8 @@ impl Outline {
         );
         let b = if e.in_instance { b.disabled() } else { b };
         let button = ctx.spawn_child(hbox, b);
-        if let Some(sheet) = self.icons {
-            let mut mark = ember_ui::Icon::new(sheet.image(Icon::Script))
-                .with_size(MARK_ICON)
-                .with_tint(p.text_muted)
-                .with_min_size(Vec2::new(MARK_ICON + space::XS, 0.0));
-            mark.set_name(MARK.into());
-            mark.base_mut().visible = false;
-            ctx.spawn_child(hbox, mark);
-        }
-        // The lock before the eye: the eye is at the row's end.
+        // The eye is at the row's end, the script by it; the lock, which
+        // mostly does not show, comes first and leaves no hole.
         let lock = (e.parent.is_some() || e.visible.is_some()).then(|| {
             let mut b = Button::new("Lock")
                 .flat()
@@ -951,6 +942,16 @@ impl Outline {
             paint_lock(&mut b, self.icons, self.locked.contains(&e.node), false);
             ctx.spawn_child(hbox, b)
         });
+        // A node without a script keeps no room for one.
+        let slot = ctx.spawn_child(hbox, HBox::new().with_spacing(0.0).collapsing_hidden());
+        let mut mark = Button::new("Open script")
+            .flat()
+            .with_padding(Vec2::ZERO)
+            .with_min_size(Vec2::new(TOGGLE_W, ROW_H))
+            .hidden();
+        mark.set_name(MARK.into());
+        set_small_icon(&mut mark, self.icons, Icon::Script, p.text_muted, "s");
+        ctx.spawn_child(slot, mark);
         let eye = (e.visible.is_some() && !e.in_instance).then(|| {
             let mut b = Button::new("Visible")
                 .flat()
@@ -1073,11 +1074,16 @@ impl Outline {
                 paint_lock(b, self.icons, self.locked.contains(&row.node), is_hovered);
             }
             // A script came or went (an edit: every row is looked at).
-            if all
-                && let Some(mark) = named(tree, row.panel, MARK)
-                && let Some(mark) = node_mut::<ember_ui::Icon>(tree, mark)
-            {
-                mark.base_mut().visible = doc.tree().script(row.node).is_some();
+            if all && let Some(mark) = named(tree, row.panel, MARK) {
+                let script = doc.tree().script(row.node);
+                if let Some(b) = node_mut::<Button>(tree, mark) {
+                    b.base_mut().visible = script.is_some();
+                    if let Some(script) = script {
+                        b.base_mut().tooltip = format!("Open {}", script.path);
+                    }
+                    let tint = if is_hovered { p.text } else { p.text_muted };
+                    set_small_icon(b, self.icons, Icon::Script, tint, "s");
+                }
             }
             let target = self
                 .drag
@@ -1591,11 +1597,11 @@ pub(super) fn paint_panel(p: &mut Panel, selected: bool, hovered: bool, target: 
 fn named(tree: &NodeTree, parent: NodeId, name: &str) -> Option<NodeId> {
     let is = |id: &NodeId| tree.get(*id).is_some_and(|n| n.name() == name);
     let inside = tree.children(parent);
-    inside.iter().copied().find(is).or_else(|| {
-        inside
-            .iter()
-            .find_map(|&c| tree.children(c).iter().copied().find(is))
-    })
+    inside
+        .iter()
+        .copied()
+        .find(is)
+        .or_else(|| inside.iter().find_map(|&c| named(tree, c, name)))
 }
 
 /// A toggle at its normal value shows on the selected row, and bright on
@@ -1914,6 +1920,16 @@ impl ember_scene::Node for Outline {
             } else if let Some(i) = outline.menu.picked(ev.button) {
                 send = outline.menu_items.get(i).cloned().flatten();
                 outline.close_menu(ctx);
+            } else if let Some(row) = outline
+                .tree_rows
+                .iter()
+                .find(|r| named(ctx.tree(), r.panel, MARK) == Some(ev.button))
+            {
+                ctx.emit(NodeSelected {
+                    sender: me,
+                    node: row.node,
+                });
+                send = Some(EditorCommand::OpenScript);
             } else if let Some(row) = outline.row_of(ev.button).copied() {
                 if row.fold == Some(ev.button) {
                     outline.toggle_fold(ctx, row.entry);

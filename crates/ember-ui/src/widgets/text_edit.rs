@@ -12,6 +12,7 @@
 //! [`TextChanged`] with the whole text.
 
 use crate::{Control, ControlBase, FontRole, Measure, TextChanged, UiDrawContext};
+use super::scroll::{MIN_THUMB, SCROLLBAR_WIDTH, draw_bar};
 use ember_core::Color;
 use ember_core::math::Rect;
 use ember_input::{Key, MouseButton};
@@ -245,6 +246,8 @@ pub struct TextEdit {
     pub scroll: usize,
     /// Wheel points not yet a whole line.
     wheel: f32,
+    /// While the scrollbar's thumb is held: where on it.
+    grab: Option<f32>,
     /// Lines with an error, and its message: underlined in red.
     pub errors: Vec<(usize, String)>,
     /// `None` = `Theme::font_size`.
@@ -282,6 +285,7 @@ impl TextEdit {
             caret: (0, 0),
             scroll: 0,
             wheel: 0.0,
+            grab: None,
             errors: Vec::new(),
             size: None,
             plain: false,
@@ -646,6 +650,38 @@ impl TextEdit {
         self.show_caret();
     }
 
+    /// The lines that fit, as last drawn.
+    fn shown(&self) -> usize {
+        (*self.visible_lines.lock().unwrap_or_else(|e| e.into_inner())).max(1)
+    }
+
+    /// The scrollbar's thumb at the right edge, while there are more
+    /// lines than fit. Past the last page it stays at the bottom.
+    pub fn thumb(&self) -> Option<Rect> {
+        let (lines, shown) = (self.lines.len(), self.shown());
+        if lines <= shown {
+            return None;
+        }
+        let r = self.rect();
+        let h = (r.h * shown as f32 / lines as f32).max(MIN_THUMB).min(r.h);
+        let t = (self.scroll as f32 / (lines - shown) as f32).min(1.0);
+        let x = r.x + r.w - SCROLLBAR_WIDTH;
+        Some(Rect::new(x, r.y + (r.h - h) * t, SCROLLBAR_WIDTH, h))
+    }
+
+    /// Scroll so the thumb's top is at `top` (screen y).
+    fn thumb_to(&mut self, top: f32) {
+        let Some(thumb) = self.thumb() else { return };
+        let r = self.rect();
+        let travel = r.h - thumb.h;
+        if travel > 0.0 {
+            let t = ((top - r.y) / travel).clamp(0.0, 1.0);
+            self.scroll = (t * (self.lines.len() - self.shown()) as f32).round() as usize;
+            self.completions = None;
+            self.tip = None;
+        }
+    }
+
     /// Scroll so the caret's line is shown.
     fn show_caret(&mut self) {
         let shown = (*self.visible_lines.lock().unwrap_or_else(|e| e.into_inner())).max(1);
@@ -831,6 +867,19 @@ impl Control for TextEdit {
         if button != MouseButton::Left {
             return;
         }
+        if let Some(thumb) = self.thumb()
+            && pos.x >= thumb.x
+        {
+            // On the thumb: held there. On its track: it comes, held by
+            // its middle.
+            if (thumb.y..thumb.y + thumb.h).contains(&pos.y) {
+                self.grab = Some(pos.y - thumb.y);
+            } else {
+                self.grab = Some(thumb.h / 2.0);
+                self.thumb_to(pos.y - thumb.h / 2.0);
+            }
+            return;
+        }
         self.completions = None;
         let (line, col) = {
             let l = self.layout.lock().unwrap_or_else(|e| e.into_inner());
@@ -861,6 +910,16 @@ impl Control for TextEdit {
         };
         self.caret = (line, col.min(char_len(&self.lines[line])));
         self.typing = None;
+    }
+
+    fn on_mouse_drag(&mut self, pos: Vec2) {
+        if let Some(grab) = self.grab {
+            self.thumb_to(pos.y - grab);
+        }
+    }
+
+    fn on_mouse_up(&mut self, _button: MouseButton, _pos: Vec2) {
+        self.grab = None;
     }
 
     fn draw_control(&self, ui: &mut UiDrawContext) {
@@ -1025,6 +1084,10 @@ impl Control for TextEdit {
                 ui.draw_background(Rect::new(cx, y + 2.0, 1.5, line_h - 4.0), theme.text);
             }
             xs_all.push(xs);
+        }
+        if let Some(thumb) = self.thumb() {
+            let track = Rect::new(thumb.x, rect.y, thumb.w, rect.h);
+            draw_bar(ui, thumb, track, true, ui.is_hovered(), self.grab.is_some());
         }
         let layout = Layout {
             top: self.scroll,
@@ -1346,6 +1409,30 @@ mod tests {
         assert_eq!(e.caret(), (2, 0));
         assert!(e.undo());
         assert_eq!(e.text(), "if x then end");
+    }
+
+    #[test]
+    fn a_long_text_has_a_bar_to_drag() {
+        let mut e = TextEdit::new().with_text("one\ntwo");
+        e.set_rect(Rect::new(0.0, 0.0, 200.0, 100.0));
+        *e.visible_lines.lock().unwrap() = 10;
+        assert_eq!(e.thumb(), None, "it all fits");
+        e.set_text(&["line"; 40].join("\n"));
+        e.set_caret(0, 0);
+        let thumb = e.thumb().unwrap();
+        assert_eq!((thumb.x, thumb.y, thumb.h), (190.0, 0.0, 25.0));
+        // Held, it follows the pointer to the last page and no further.
+        e.on_mouse_down(MouseButton::Left, Vec2::new(195.0, 5.0));
+        e.on_mouse_drag(Vec2::new(195.0, 42.5));
+        assert_eq!(e.scroll, 15);
+        e.on_mouse_drag(Vec2::new(195.0, 400.0));
+        assert_eq!((e.scroll, e.caret()), (30, (0, 0)));
+        e.on_mouse_up(MouseButton::Left, Vec2::ZERO);
+        e.on_mouse_drag(Vec2::new(195.0, 0.0));
+        assert_eq!(e.scroll, 30, "let go");
+        // A press on the track brings it there.
+        e.on_mouse_down(MouseButton::Left, Vec2::new(195.0, 2.0));
+        assert_eq!(e.scroll, 0);
     }
 
     #[test]
