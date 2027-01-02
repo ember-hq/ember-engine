@@ -192,7 +192,7 @@ impl EditorApp {
 
 /// The mouse's shape over the corner `i` of a rectangle.
 pub(super) fn corner_cursor(i: usize) -> ember_core::CursorIcon {
-    gizmo::resize_cursor(if i % 2 == 0 {
+    gizmo::resize_cursor(if i.is_multiple_of(2) {
         Vec2::ONE
     } else {
         Vec2::new(1.0, -1.0)

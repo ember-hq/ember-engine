@@ -154,8 +154,8 @@ impl Cells {
             return found;
         }
         let mut cells: Vec<Vec<usize>> = vec![Vec::new(); nodes.len()];
-        for i in 0..count {
-            if let Some(cells) = cells.get_mut(owner[i] as usize) {
+        for (i, owner) in owner.iter().enumerate() {
+            if let Some(cells) = cells.get_mut(*owner as usize) {
                 cells.push(i);
             }
         }
