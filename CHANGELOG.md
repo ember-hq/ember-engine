@@ -19,7 +19,16 @@ the starter kit.
   the line's number or ⌥⌘[ and ⌥⌘]. A fold opens by itself for a search, a
   problem or a breakpoint's stop.
 - `Key::BracketLeft` and `Key::BracketRight`, and
-  `Control::on_mouse_down_with`, a press with the modifiers held.
+  `Control::on_mouse_down_with`, a press with the modifiers held;
+  `Winit::smallest_window`, for a tool's window.
+
+### Fixed
+
+- A click on the editor's own buttons no longer reaches the game playing in
+  it, nor does a wheel turned over its panels.
+- Deleting a script deletes its breakpoints.
+- The editor's window cannot be made smaller than 900 × 560, where its panels
+  were cut.
 
 ## [0.6.4] — 2027-01-02
 

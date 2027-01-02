@@ -159,6 +159,9 @@ use std::path::{Path, PathBuf};
 /// The window the editor opens with; it can be resized from there.
 pub const WINDOW_W: f32 = 1100.0;
 pub const WINDOW_H: f32 = 700.0;
+/// The editor's window cannot be made smaller: below this, panels have no
+/// room for what they show.
+pub const SMALLEST_WINDOW: (u32, u32) = (900, 560);
 
 // --- Editor signals (ADR-036: they carry their sender) ------------------
 

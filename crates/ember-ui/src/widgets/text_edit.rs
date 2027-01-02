@@ -1903,7 +1903,13 @@ impl Control for TextEdit {
                 .and_then(|row| columns.get(row)?.get(last.head.1))
                 .copied();
             if let (true, Some(at)) = (side.follow, caret) {
-                side.x = side.x.min(at - margin).max(at + margin - side.room);
+                // Back to the lines' start as soon as that shows it.
+                let need = (at + margin - side.room).max(0.0);
+                side.x = if need == 0.0 {
+                    0.0
+                } else {
+                    side.x.min(at - margin).max(need)
+                };
                 side.follow = false;
             }
             side.x = side.x.clamp(0.0, side.max.max(0.0));
