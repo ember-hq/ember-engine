@@ -997,6 +997,8 @@ impl TextEdit {
 
     fn changed(&mut self) {
         self.side().widest = None;
+        // The word a drag goes on from may be gone.
+        self.selecting = None;
         self.forget_regions();
         let text = self.text();
         self.base.emit(move |input| TextChanged { input, text });
@@ -1150,7 +1152,10 @@ impl TextEdit {
         let (word, line) = jumps(mods);
         self.erase(|e, (l, c)| {
             if c == 0 {
-                return e.left_of((l, c));
+                // The line before, hidden in a fold or not.
+                let before = l.saturating_sub(1);
+                let end = if l > 0 { char_len(&e.lines[before]) } else { 0 };
+                return (before, end);
             }
             let text = &e.lines[l];
             if line {
@@ -1178,7 +1183,9 @@ impl TextEdit {
         self.erase(|e, (l, c)| {
             let text = &e.lines[l];
             if c == char_len(text) {
-                e.right_of((l, c))
+                // The next line, hidden in a fold or not.
+                let last = l + 1 == e.lines.len();
+                if last { (l, c) } else { (l + 1, 0) }
             } else if line {
                 (l, char_len(text))
             } else if word {
@@ -1550,12 +1557,14 @@ impl Control for TextEdit {
         if plain && self.list_key(key) {
             return;
         }
+        if !plain {
+            self.completions = None;
+        }
         let (word, line) = jumps(mods);
         let extend = mods.shift;
         let both = mods.command && mods.alt;
         match key {
             Key::Up | Key::Down if both => {
-                self.completions = None;
                 self.add_cursor(key == Key::Up);
             }
             Key::BracketLeft if both => {
@@ -1565,7 +1574,6 @@ impl Control for TextEdit {
                 self.unfold(self.caret().0);
             }
             Key::D if mods.command && !mods.shift => {
-                self.completions = None;
                 self.select_next();
             }
             Key::A if mods.command => {
@@ -1717,7 +1725,9 @@ impl Control for TextEdit {
             }
             let line = l.lines.get(l.row(pos.y)).copied();
             let arrow = (l.arrows.0..l.arrows.1).contains(&pos.x);
-            let over = l.hidden.iter().find(|(_, r)| r.contains(pos));
+            // Scrolled sideways, the dots slide under the numbers.
+            let shown = pos.x >= l.left;
+            let over = l.hidden.iter().find(|(_, r)| shown && r.contains(pos));
             if let Some((first, _)) = over {
                 Hit::Fold(*first)
             } else if let (true, Some(line)) = (arrow, line) {
@@ -3019,5 +3029,74 @@ mod tests {
         assert!(e.undo());
         assert_eq!(e.text(), "a = speed\nb\nspeed = speed");
         assert!(!e.can_undo());
+    }
+
+    #[test]
+    fn backspace_and_delete_beside_a_fold_keep_what_it_hides() {
+        let mut e = code(FOLDS);
+        e.fold(1);
+        e.set_caret(5, 0);
+        e.on_key_press(Key::Backspace);
+        assert_eq!(e.text(), FOLDS.replace("end\nend", "endend"));
+        assert!(e.folded().is_empty(), "it opens: the edit is inside");
+        e.undo();
+        e.fold(1);
+        e.set_caret(1, 12);
+        e.on_key_press(Key::Delete);
+        assert_eq!(e.text(), FOLDS.replace("f()\n", "f()"));
+    }
+
+    #[test]
+    fn moving_with_a_modifier_closes_the_list() {
+        for mods in [
+            COMMAND,
+            BOTH,
+            KeyMods {
+                command: false,
+                ..BOTH
+            },
+        ] {
+            let mut e = code("local a = spe");
+            e.on_key_press(Key::End);
+            let item = CompletionItem {
+                label: "speed".into(),
+                ..CompletionItem::default()
+            };
+            e.set_completions(vec![item], 3);
+            e.on_key(Key::Left, mods);
+            assert!(e.completions().is_empty(), "{mods:?}");
+        }
+    }
+
+    #[test]
+    fn a_drag_goes_on_after_the_text_is_cut_under_it() {
+        let mut e = code("one\ntwo");
+        draw(&e);
+        let (at, to) = (spot(&e, 1, 1), spot(&e, 0, 1));
+        e.on_mouse_down(MouseButton::Left, at);
+        e.on_double_click(at);
+        e.on_key_press(Key::Backspace);
+        e.on_key_press(Key::Backspace);
+        assert_eq!(e.text(), "one");
+        draw(&e);
+        e.on_mouse_drag(to);
+        e.on_mouse_drag(to);
+        e.on_text_input('x');
+        assert_eq!(e.lines().len(), 1);
+    }
+
+    #[test]
+    fn a_number_is_clicked_where_the_dots_slid_under_it() {
+        let text = format!("local a\nfunction f()\n  g()\nend\n-- {}", "x".repeat(200));
+        let mut e = code(&text);
+        e.set_breakpoints(Some(Vec::new()));
+        e.fold(1);
+        draw(&e);
+        let dots = e.layout.lock().unwrap().hidden[0].1;
+        e.set_scroll_x(dots.x - 4.0);
+        draw(&e);
+        let dots = e.layout.lock().unwrap().hidden[0].1;
+        e.on_mouse_down(MouseButton::Left, Vec2::new(dots.x + 2.0, dots.y + 4.0));
+        assert_eq!((e.take_gutter_click(), e.folded()), (Some(1), vec![1]));
     }
 }

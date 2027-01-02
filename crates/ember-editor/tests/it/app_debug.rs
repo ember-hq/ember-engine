@@ -317,3 +317,25 @@ fn a_folded_function_opens_when_a_breakpoint_stops_in_it() {
     assert_eq!(line(&mut e), Some(7));
     assert_eq!(folded(&e), [1], "the other stays folded");
 }
+
+#[test]
+fn escape_with_several_cursors_stays_in_the_script() {
+    let mut e = editor("cursors");
+    frame(&mut e, Some(Key::F5));
+    app(&mut e).request(EditorCommand::OpenScriptFile("scripts/main.luau".into()));
+    for _ in 0..3 {
+        frame(&mut e, None);
+    }
+    let root = e.tree.root().unwrap();
+    let code = find::<TextEdit>(&mut e, root).unwrap();
+    let edit = |e: &mut Editor| e.tree.get_as_mut::<TextEdit>(code).unwrap().carets().len();
+    assert!(shows_script(&e));
+    e.tree
+        .get_as_mut::<TextEdit>(code)
+        .unwrap()
+        .add_cursor(false);
+    frame(&mut e, Some(Key::Escape));
+    assert_eq!((edit(&mut e), shows_script(&e)), (1, true));
+    frame(&mut e, Some(Key::Escape));
+    assert!(!shows_script(&e), "then back to the game");
+}

@@ -165,7 +165,13 @@ pub(super) fn regions(lines: &[String]) -> Vec<Region> {
                     s.wants_value = false;
                 }
                 _ if c.is_whitespace() => {}
-                ')' | ']' | ';' => s.wants_value = false,
+                // `number?` and `Array<number>` end a type.
+                ')' | ']' | ';' | '?' | '>' => s.wants_value = false,
+                // `..` joins; `...` is a value.
+                '.' => {
+                    let before = &line[..=i];
+                    s.wants_value = before.ends_with("..") && !before.ends_with("...");
+                }
                 _ => s.wants_value = !c.is_ascii_digit(),
             }
             i += c.len_utf8();
@@ -224,5 +230,24 @@ mod tests {
             [(1, 3)]
         );
         assert_eq!(found("end\nend\nlocal a"), []);
+    }
+
+    #[test]
+    fn an_if_after_a_type_or_the_varargs_is_a_block() {
+        for first in [
+            "function f(...)\n  local a = ...",
+            "function f(a): number?\n  g()",
+            "function f(a)\n  local b: number?",
+            "function f(a)\n  local b: Array<number>",
+        ] {
+            let text = format!("{first}\n  if a then\n    g()\n  end\n  h()\nend");
+            assert_eq!(found(&text), [(0, 6), (2, 4)], "{first}");
+        }
+        assert_eq!(
+            found("function f(): number?\n  if a then\n    g()\n  end\nend"),
+            [(0, 4), (1, 3)]
+        );
+        let text = "function f(a)\n  g(\"a\" .. if a then 1 else 2)\n  h()\nend";
+        assert_eq!(found(text), [(0, 3)]);
     }
 }
