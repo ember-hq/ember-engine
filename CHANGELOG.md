@@ -60,6 +60,8 @@ the starter kit.
   weights, save a skin, import from Spine.
 - **A day and night example** for `Dissolve2D`,
   `crates/ember-player/dissolvecheck`.
+- **Four more demos** in the Help menu and on the start screen: the timeline
+  and states, Aseprite, the sound mixer, and looking inside a running game.
 
 ### Fixed
 
@@ -102,6 +104,9 @@ the starter kit.
   longer reach the scene under an open menu, long file names are cut, an
   action's keys take as many lines as they need, the code follows a theme
   change, and Cancel puts `theme.json` back after an import.
+- **Editor, typing**: leaving a value with Tab or a click keeps what was
+  typed, and Escape puts it back. While a game plays, a text field you click
+  takes the keys, such as a new sound group's name; they went to the game.
 
 ## [0.6.3] — 2027-01-01
 
