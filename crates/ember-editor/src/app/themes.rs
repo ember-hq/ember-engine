@@ -141,7 +141,7 @@ pub fn resolve(settings: &EditorSettings, dir: &Path) -> (EditorTheme, Vec<Strin
             Ok(text) => {
                 let (t, p) = read_theme_file(&text);
                 problems.extend(p.into_iter().map(|m| format!("{THEME_FILE}: {m}")));
-                t
+                told_apart(&t)
             }
             Err(e) => {
                 problems.push(format!(
@@ -181,6 +181,46 @@ fn key(c: Color) -> [u8; 4] {
 /// Whether `token` colours text and marks, not a surface under them.
 fn is_ink(token: &str) -> bool {
     token.starts_with("text") || token.ends_with("_text") || token.starts_with("accent")
+}
+
+/// `theme` with no two tokens of one colour, but those a preset gives one
+/// colour too: a shared one moves by the least a screen shows, so
+/// [`restyle`] can tell them apart when the theme changes again.
+fn told_apart(theme: &EditorTheme) -> EditorTheme {
+    let Ok(mut all) = serde_json::to_value(theme) else {
+        return theme.clone();
+    };
+    let presets = [EditorTheme::ember_dark(), EditorTheme::ember_light()]
+        .map(|t| serde_json::to_value(t).unwrap_or_default());
+    let mut seen: HashMap<[u8; 4], &str> = HashMap::new();
+    for &token in EditorTheme::TOKENS {
+        let Some(Value::String(hex)) = all.get_mut(token) else {
+            continue;
+        };
+        let Ok(mut c) = parse_hex(hex) else { continue };
+        let first = key(c);
+        for step in 1..=255 {
+            match seen.get(&key(c)) {
+                None => {
+                    seen.insert(key(c), token);
+                    break;
+                }
+                Some(other) if presets.iter().any(|p| p[*other] == p[token]) => break,
+                Some(_) => {}
+            }
+            // Blue, then green, then red, toward the middle.
+            let part = match step % 3 {
+                1 => &mut c.b,
+                2 => &mut c.g,
+                _ => &mut c.r,
+            };
+            *part += if *part < 0.5 { 1.0 } else { -1.0 } / 255.0;
+        }
+        if key(c) != first {
+            *hex = super::style::hex_text(c);
+        }
+    }
+    serde_json::from_value(all).unwrap_or_else(|_| theme.clone())
 }
 
 /// Each colour token of `old` to the same token of `new`. Tokens of
@@ -245,6 +285,11 @@ pub fn restyle(tree: &mut NodeTree, root: NodeId, old: &EditorTheme, new: &Edito
             }
         } else if let Some(t) = any.downcast_mut::<TextInput>() {
             t.border_color.iter_mut().for_each(&swap);
+            t.prefix_color.iter_mut().for_each(&ink);
+        } else if let Some(t) = any.downcast_mut::<ember_ui::TextEdit>() {
+            if t.look.is_some() {
+                t.look = Some(super::script_view::code_look());
+            }
         } else if let Some(k) = any.downcast_mut::<Keycap>() {
             k.fill.iter_mut().for_each(&swap);
             k.border.iter_mut().for_each(&swap);
@@ -299,6 +344,29 @@ mod tests {
             assert!(problems[0].contains(about), "{text}: {problems:?}");
             assert_eq!(t.window, EditorTheme::ember_dark().window);
         }
+    }
+
+    /// A file whose tokens share one colour: each is still told apart,
+    /// so the next theme finds its own.
+    #[test]
+    fn tokens_of_one_colour_are_told_apart() {
+        let mut all = serde_json::to_value(EditorTheme::ember_dark()).unwrap();
+        for token in EditorTheme::TOKENS {
+            if all[token].is_string() {
+                all[token] = Value::String("#000000".into());
+            }
+        }
+        let black = told_apart(&serde_json::from_value(all).unwrap());
+        let all = serde_json::to_value(&black).unwrap();
+        for token in EditorTheme::TOKENS {
+            if let Some(Ok(c)) = all[token].as_str().map(parse_hex) {
+                assert!(key(c)[..3].iter().all(|&c| c < 100), "{token}");
+            }
+        }
+        let map = colour_map(&black, &EditorTheme::ember_light(), false);
+        let light = EditorTheme::ember_light();
+        assert_eq!(map[&key(black.dock)], light.dock);
+        assert_eq!(map[&key(black.window)], light.window);
     }
 
     #[test]

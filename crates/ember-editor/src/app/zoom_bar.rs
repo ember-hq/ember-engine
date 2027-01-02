@@ -329,6 +329,10 @@ impl ember_scene::Node for ZoomBar {
         if !self.menu_open(tree) {
             return;
         }
+        if input.is_key_pressed(ember_input::Key::Escape) {
+            set_visible(tree, self.menu, false);
+            return;
+        }
         // A press outside the menu and the percentage closes it.
         if input.mouse_left_pressed || input.mouse_right_pressed {
             let rect_of = |id: NodeId| {

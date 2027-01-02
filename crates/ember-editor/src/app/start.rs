@@ -129,6 +129,7 @@ pub struct StartUi {
     pub pixel: NodeId,
     pub smooth: NodeId,
     pub path_text: NodeId,
+    pub browser_hint: NodeId,
     pub error_text: NodeId,
     pub cancel: NodeId,
     pub create: NodeId,
@@ -567,11 +568,11 @@ impl StartScreen {
                 // and for who reads the tree.
                 let mut open = Button::new(game.name.as_str())
                     .flat()
+                    .with_ellipsis()
                     .with_tooltip(short_path(&game.path, PATH_CHARS))
                     .with_anchors(Anchors::FULL_RECT);
                 if !exists {
-                    let gone = format!("missing: {}", short_path(&game.path, 40));
-                    open = open.with_hint(gone).disabled();
+                    open = open.disabled();
                 }
                 let open = ctx.spawn_child(row, open);
                 let shown = self.pictures.entry(game.path.clone());
@@ -888,7 +889,7 @@ impl StartScreen {
                     button.set_selected(on);
                 }
             }
-            set_label(tree, ui.path_text, short_path(&form.path(), PATH_CHARS));
+            set_label(tree, ui.path_text, short_path(&form.path(), 44));
             let problem = self.create_error.clone().or_else(|| form.problem());
             set_label(tree, ui.error_text, problem.clone().unwrap_or_default());
             if let Some(button) = node_mut::<Button>(tree, ui.create)
@@ -899,6 +900,13 @@ impl StartScreen {
         }
         if let Some((what, dir)) = &self.browse {
             set_label(tree, ui.browser_path, short_path(dir, 56));
+            let hint = match what {
+                BrowseFor::Location => "The game gets its own folder in the one you choose.",
+                BrowseFor::Game => {
+                    "Pick a folder marked \u{201c}game\u{201d}: it holds game.eproject."
+                }
+            };
+            set_label(tree, ui.browser_hint, hint);
             let (text, enabled) = match what {
                 BrowseFor::Location => ("Choose this folder", true),
                 BrowseFor::Game => ("Open", project_dir(dir).is_some()),
@@ -1531,12 +1539,10 @@ pub fn build_start_into(tree: &mut NodeTree, screen: StartScreen) -> NodeId {
     let row = footer(tree, column);
     let hint_col = add(tree, row, VBox::new().expanding());
     style::spacer(tree, hint_col);
-    add(
+    let browser_hint = add(
         tree,
         hint_col,
-        Label::new("Pick a folder marked \u{201c}game\u{201d}: it holds game.eproject.")
-            .with_role(TextRole::Caption)
-            .with_ellipsis(),
+        Label::new("").with_role(TextRole::Caption).with_ellipsis(),
     );
     style::spacer(tree, hint_col);
     let browser_cancel = add(tree, row, ghost("Cancel"));
@@ -1566,6 +1572,7 @@ pub fn build_start_into(tree: &mut NodeTree, screen: StartScreen) -> NodeId {
         pixel,
         smooth,
         path_text,
+        browser_hint,
         error_text,
         cancel,
         create,

@@ -42,9 +42,20 @@ pub(super) struct ReplayView {
     target: Option<usize>,
     dragging: bool,
     said_differs: bool,
+    /// The frames whose prints and errors were shown.
+    told: usize,
+    /// Said that the recording ended before the game.
+    said_ended: bool,
+    /// The scene played, as it was: it may not be in its file.
+    played: Option<Played>,
     bar: Option<Bar>,
     list: Option<NodeId>,
     pub(super) actions: Vec<(NodeId, ReplayAction)>,
+}
+
+struct Played {
+    scene: ember_scene::PackedScene,
+    path: Option<PathBuf>,
 }
 
 #[derive(Clone, Copy)]
@@ -54,6 +65,7 @@ struct Bar {
     progress: NodeId,
     words: NodeId,
     take: NodeId,
+    save: NodeId,
 }
 
 impl ReplayView {
@@ -70,6 +82,22 @@ impl ReplayView {
         self.target = None;
         self.dragging = false;
         self.said_differs = false;
+        self.told = 0;
+        self.said_ended = false;
+    }
+
+    /// Play starts on `doc`.
+    pub(super) fn starts(&mut self, doc: &Document) {
+        self.reset();
+        self.played = doc.to_scene().ok().map(|scene| Played {
+            scene,
+            path: doc.path().map(Into::into),
+        });
+    }
+
+    /// The file of the scene played, if it has one.
+    pub(super) fn played_path(&self) -> Option<&std::path::Path> {
+        self.played.as_ref()?.path.as_deref()
     }
 }
 
@@ -134,6 +162,7 @@ impl EditorApp {
             progress,
             words,
             take,
+            save,
         });
         let Some(bar) = node_mut::<MenuBar>(tree, panels.menu).cloned() else {
             return;
@@ -239,7 +268,12 @@ impl EditorApp {
     fn save_replay(&mut self) {
         match self.save_replay_as(None) {
             Ok(path) => {
-                self.status = format!("Saved {path}");
+                let run = self.play.as_ref().or(self.backstage.as_ref());
+                let ended = run.and_then(|p| Some((p.recording_stopped()?, p.seconds())));
+                self.status = match ended {
+                    Some((why, at)) => format!("Saved {path}, up to {}: {why}", clock(at)),
+                    None => format!("Saved {path}"),
+                };
                 self.output.push(OutputLine::Info(self.status.clone()));
             }
             Err(e) => self.status = e,
@@ -260,16 +294,32 @@ impl EditorApp {
             .map(|s| (s.path.clone(), s.text.clone()))
             .collect();
         let scene = recording.header.scene.clone();
-        let opened = match &self.project {
-            Some((dir, _)) if !scene.is_empty() && dir.join(&scene).is_file() => {
+        let opened = match (&self.project, &self.replay.played) {
+            // Our own run: the scene as it was played.
+            (project, Some(played)) => {
+                let assets = match project {
+                    Some((dir, _)) => Some(AssetServer::new(dir).map_err(|e| e.to_string())?),
+                    None => None,
+                };
+                let doc = Document::of_scene(
+                    &played.scene,
+                    played.path.as_deref(),
+                    self.doc.shared_classes(),
+                    assets,
+                );
+                Some(doc.map_err(|e| e.to_string())?)
+            }
+            (Some((dir, _)), None) if !scene.is_empty() && dir.join(&scene).is_file() => {
                 let assets = AssetServer::new(dir).map_err(|e| e.to_string())?;
                 Some(
                     Document::open_with(dir.join(&scene), self.doc.shared_classes(), assets)
                         .map_err(|e| e.to_string())?,
                 )
             }
-            Some(_) => return Err(format!("the replay's scene, {scene}, is not in this game")),
-            None => None,
+            (Some(_), None) => {
+                return Err(format!("the replay's scene, {scene}, is not in this game"));
+            }
+            (None, None) => None,
         };
         let doc = opened.as_ref().unwrap_or(&self.doc);
         let mut play = PlaySession::start_replay_debugged(
@@ -281,8 +331,8 @@ impl EditorApp {
             Some(debugging.debugger()),
         )
         .map_err(|e| e.to_string())?;
-        play.take_output();
         play.set_mouse_touch(self.mouse_touch);
+        play.set_safe_area(self.phone());
         Ok(play)
     }
 
@@ -301,7 +351,14 @@ impl EditorApp {
         if self.running() {
             self.stop("Stopped to open a replay");
         }
-        let play = self.replay_session(recording.clone(), rendering)?;
+        let played = self.replay.played.take();
+        let mut play = match self.replay_session(recording.clone(), rendering) {
+            Ok(play) => play,
+            Err(e) => {
+                self.replay.played = played;
+                return Err(e);
+            }
+        };
         let engine = &recording.header.engine;
         self.begin_play_output(name);
         if *engine != env!("CARGO_PKG_VERSION") {
@@ -309,6 +366,7 @@ impl EditorApp {
                 "{name} was recorded with engine {engine}: it may go another way"
             )));
         }
+        self.output.extend(play.take_output());
         self.play = Some(play);
         self.paused = true;
         self.fps = 0.0;
@@ -322,6 +380,9 @@ impl EditorApp {
     /// Move to `frame` of the run, over the next editor frames.
     pub(super) fn seek_replay(&mut self, frame: usize) {
         let Some(play) = &self.play else { return };
+        if self.replay.timeline.is_none() {
+            self.replay.told = play.recorded_frames();
+        }
         let all = self.replay.timeline.get_or_insert_with(|| play.recording());
         self.replay.target = Some(frame.min(all.frames.len()));
         self.paused = true;
@@ -341,7 +402,10 @@ impl EditorApp {
 
     /// Run toward the frame sought, for a slice of this editor frame.
     pub(super) fn poll_seek(&mut self, rendering: &mut dyn RenderingServer) {
+        let at = self.play.as_ref().and_then(|p| p.replay_position());
         let Some(target) = self.replay.target else {
+            // What ran by itself was shown as it ran.
+            self.replay.told = self.replay.told.max(at.map_or(0, |(at, _)| at));
             return;
         };
         if self.play.is_none() {
@@ -359,7 +423,11 @@ impl EditorApp {
                 return;
             };
             match self.replay_session(all, rendering) {
-                Ok(play) => self.play = Some(play),
+                Ok(mut play) => {
+                    play.take_output();
+                    play.take_requests();
+                    self.play = Some(play);
+                }
                 Err(e) => {
                     self.replay.target = None;
                     self.status = e;
@@ -379,10 +447,18 @@ impl EditorApp {
             {
                 break;
             }
+            // What was shown, saved or copied the first time is not again.
+            let lines = play.take_output();
+            if play
+                .replay_position()
+                .is_some_and(|(at, _)| at > self.replay.told)
+            {
+                self.output.extend(lines);
+            } else {
+                play.take_requests();
+            }
         }
         play.set_quiet(false);
-        // Already said when it happened.
-        play.take_output();
         if play.replay_position().is_some_and(|(at, _)| at >= target) {
             self.replay.target = None;
         } else {
@@ -402,6 +478,15 @@ impl EditorApp {
         }
     }
 
+    /// The mouse is the time bar's, not the game's.
+    pub(super) fn on_time_bar(&self, tree: &NodeTree, mouse: Vec2) -> bool {
+        self.replay.dragging
+            || self.replay.bar.is_some_and(|bar| {
+                tree.get_as::<Panel>(bar.panel)
+                    .is_some_and(|p| p.base().visible && p.rect().contains(mouse))
+            })
+    }
+
     /// The bar's place, what it says, and a drag along it.
     pub(super) fn time_bar(&mut self, tree: &mut NodeTree, input: Option<&ember_input::Input>) {
         let Some(bar) = self.replay.bar else { return };
@@ -418,9 +503,23 @@ impl EditorApp {
             view.y + view.h - size.y - space::MD,
         );
         place::<Panel>(tree, bar.panel, at, size);
+        // What a narrow view has no room for.
+        set_visible(tree, bar.save, size.x >= 430.0);
+        set_visible(tree, bar.take, size.x >= 320.0);
+        set_visible(tree, bar.words, size.x >= 200.0);
         let Some((now, total)) = self.replay_at() else {
             return;
         };
+        if !self.replay.said_ended
+            && let Some(play) = &self.play
+            && let Some(why) = play.recording_stopped()
+        {
+            self.replay.said_ended = true;
+            let at = clock(play.seconds());
+            self.output.push(OutputLine::Info(format!(
+                "The time bar ends at {at}: {why}, and that is not recorded"
+            )));
+        }
         if let Some(track) = node_mut::<molecules::TimeTrack>(tree, bar.progress) {
             track.along = self.replay.target.unwrap_or(now) as f32 / total.max(1) as f32;
         }

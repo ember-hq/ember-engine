@@ -91,6 +91,18 @@ the starter kit.
   follow their lines and their file, an error in a required script is shown
   as that script's, warnings are amber, and Windows line ends are kept.
 
+- **Editor, play and replay**: the time bar replays the scene as it was
+  played, saved or not, works with Pick and the free camera on, keeps the
+  phone preview's safe area, and says where a recording ended. Stepping an
+  opened replay prints. A saved instance restarts Play. F7 on the Scene tab
+  lets the game go on.
+- **`ember-editor test`**: `test.replay` runs the recorded steps and canvas
+  of each frame, and the longer of two `test.hold` on one action wins.
+- **Editor, windows**: F5 no longer starts the game behind a dialog, keys no
+  longer reach the scene under an open menu, long file names are cut, an
+  action's keys take as many lines as they need, the code follows a theme
+  change, and Cancel puts `theme.json` back after an import.
+
 ## [0.6.3] — 2027-01-01
 
 Living worlds and animation: matter made of live pixels, loose grains, a

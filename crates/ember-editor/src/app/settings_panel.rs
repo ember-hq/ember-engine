@@ -54,6 +54,9 @@ impl SettingsPage {
     }
 }
 
+/// A line of an action's keys, with room after it for Add.
+const CAPS_W: f32 = 430.0;
+
 /// What the next press is bound as.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Listen {
@@ -966,7 +969,9 @@ impl SettingsPanel {
             } else {
                 ctx.spawn_child(
                     col,
-                    Label::new(a.name.as_str()).with_role(TextRole::Heading),
+                    Label::new(a.name.as_str())
+                        .with_role(TextRole::Heading)
+                        .with_ellipsis(),
                 );
                 None
             };
@@ -974,10 +979,19 @@ impl SettingsPanel {
             // The keycaps.
             let col = ctx.spawn_child(row, VBox::new().expanding());
             ctx.spawn_child(col, Panel::transparent().expanding());
-            let caps_row = ctx.spawn_child(col, HBox::new().with_spacing(space::XS));
+            // As many lines as the caps need, a letter about 7 wide.
+            let lines = ctx.spawn_child(col, VBox::new().with_spacing(space::XS));
             ctx.spawn_child(col, Panel::transparent().expanding());
+            let mut caps_row = ctx.spawn_child(lines, HBox::new().with_spacing(space::XS));
             let mut caps = Vec::new();
+            let mut wide = 0.0;
             for text in binding_caps(a) {
+                let cap_w = text.chars().count() as f32 * 7.0 + 36.0;
+                if wide > 0.0 && wide + cap_w > CAPS_W {
+                    caps_row = ctx.spawn_child(lines, HBox::new().with_spacing(space::XS));
+                    wide = 0.0;
+                }
+                wide += cap_w;
                 let cap = Keycap::new(text)
                     .closable()
                     .with_size(style::theme().font_size_small)

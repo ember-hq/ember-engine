@@ -1227,6 +1227,7 @@ impl EditorApp {
                         Document::open_with(dir.join(rel), self.doc.shared_classes(), assets)
                     })
                     .and_then(|doc| {
+                        self.replay.starts(&doc);
                         PlaySession::start_prepared(
                             &doc,
                             self.action_map.as_ref(),
@@ -1236,6 +1237,7 @@ impl EditorApp {
                     })
             }
             None => {
+                self.replay.starts(&self.doc);
                 PlaySession::start_prepared(&self.doc, self.action_map.as_ref(), unsaved, &debugger)
             }
         };
@@ -1573,7 +1575,11 @@ impl EditorApp {
         self.sprite_view = false;
         self.tile_view = false;
         self.inspector_stale = true;
-        self.status = "Playing — F5 stops".into();
+        self.status = if self.paused {
+            "The game holds: F7 goes on, F8 steps one frame".into()
+        } else {
+            "Playing — F5 stops".into()
+        };
     }
 
     /// One frame of the game held aside, when the Scene tab does not
@@ -1769,27 +1775,28 @@ impl EditorApp {
         rendering: &mut dyn ember_servers::RenderingServer,
     ) {
         self.sync_profiling();
+        let phone = self.phone();
         let Some(play) = self.play.as_mut() else {
             return;
         };
         if let Some(input) = input {
             play.set_input(input);
         }
-        // The game lays out and centres its camera on its own canvas,
-        // not the editor's window.
-        let canvas = game_canvas(self.viewport, &self.layout);
-        // The pretend phone's safe area (v0.5 H2), in canvas units.
-        let phone = {
-            let (preview, window) = self.safe_area_preview;
-            (!preview.is_off() && self.viewport.is_some()).then(|| {
-                preview
-                    .insets((canvas.w, canvas.h), (window.x, window.y))
-                    .shrink(canvas)
-            })
-        };
         play.set_safe_area(phone);
         self.ran_play = true;
         self.game_turn(dt, false, rendering);
+    }
+
+    /// The pretend phone's safe area (v0.5 H2), in units of the game's
+    /// own canvas.
+    fn phone(&self) -> Option<Rect> {
+        let (preview, window) = self.safe_area_preview;
+        let canvas = game_canvas(self.viewport, &self.layout);
+        (!preview.is_off() && self.viewport.is_some()).then(|| {
+            preview
+                .insets((canvas.w, canvas.h), (window.x, window.y))
+                .shrink(canvas)
+        })
     }
 
     /// What follows a turn of the game: a reload, its output, its end.
@@ -1837,6 +1844,11 @@ impl EditorApp {
             .is_some_and(|p| p.display().to_string() == scene);
         if current && own_file {
             self.status = format!("{scene} changed outside: Play runs the editor's copy");
+            return;
+        }
+        // Another scene was opened since (F6): this one is not its copy.
+        if current && self.doc.path() != self.replay.played_path() {
+            self.status = format!("{scene} changed: play again to see it");
             return;
         }
         let kept = std::mem::take(&mut self.output);
@@ -6399,7 +6411,18 @@ impl Node for EditorApp {
             Key::LeftSuper,
             Key::RightSuper,
         ]);
-        let mut f5 = input.is_key_pressed(Key::F5);
+        // A dialog in front keeps the game from starting behind it.
+        let covered = !self.running()
+            && (self.settings.is_some()
+                || self.prefs.open
+                || self.plugins.open
+                || self.replay_listing()
+                || self.add_node_open(ctx.tree(), panels)
+                || self.help_open(ctx.tree(), panels)
+                || node_mut::<UnsavedAlert>(ctx.tree(), panels.alert)
+                    .cloned()
+                    .is_some_and(|a| a.is_open(ctx.tree())));
+        let mut f5 = input.is_key_pressed(Key::F5) && !covered;
         // A stopped game takes the debugger's keys: F5 goes on.
         if self.debug.paused() {
             use ember_script::debug::Resume;
@@ -6425,7 +6448,9 @@ impl Node for EditorApp {
                 Some((PlayDefault::Editor, false))
             } else if asked(EditorCommand::PlayIn(PlayDefault::Window)) || (f5 && shift_held) {
                 Some((PlayDefault::Window, false))
-            } else if input.is_key_pressed(Key::F6) || asked(EditorCommand::PlayCurrent) {
+            } else if (input.is_key_pressed(Key::F6) && !covered)
+                || asked(EditorCommand::PlayCurrent)
+            {
                 Some((default, true))
             } else if f5 || asked(EditorCommand::TogglePlay) {
                 Some((default, false))
@@ -6435,7 +6460,7 @@ impl Node for EditorApp {
                 None
             };
         let restart = asked(EditorCommand::RestartGame)
-            || (cmd_held && !shift_held && input.is_key_pressed(Key::R));
+            || (cmd_held && !shift_held && !covered && input.is_key_pressed(Key::R));
         // Hold and step (F7, F8), playing here.
         if self.game_here() || self.backstage.is_some() {
             if input.is_key_pressed(Key::F7) || asked(EditorCommand::PauseGame) {
@@ -6443,7 +6468,9 @@ impl Node for EditorApp {
                 if self.control.driving() {
                     self.finish_drive(Some("the user pressed F7"));
                 } else {
-                    self.paused = !self.paused;
+                    // On the Scene tab it may hold for that alone.
+                    let aside = self.backstage.is_some() && std::mem::take(&mut self.scene_paused);
+                    self.paused = !self.paused && !aside;
                 }
                 self.status = if self.paused {
                     "The game holds: F7 goes on, F8 steps one frame".into()
@@ -6451,7 +6478,10 @@ impl Node for EditorApp {
                     "Playing — F5 stops".into()
                 };
             }
-            if self.paused && (input.is_key_pressed(Key::F8) || asked(EditorCommand::StepGame)) {
+            if self.paused
+                && self.play.is_some()
+                && (input.is_key_pressed(Key::F8) || asked(EditorCommand::StepGame))
+            {
                 // With Shift, ten.
                 let shift = input.is_key_down(Key::LeftShift) || input.is_key_down(Key::RightShift);
                 if shift {
@@ -6549,6 +6579,9 @@ impl Node for EditorApp {
             || input.is_key_down(Key::LeftSuper)
             || input.is_key_down(Key::RightSuper);
         if command && input.is_key_pressed(Key::Comma) && !modal && !prefs_open && !alerting {
+            if menu_open {
+                close_menu(ctx.tree(), panels);
+            }
             self.request(EditorCommand::OpenEditorSettings {
                 page: EditorPage::General,
             });
@@ -6560,7 +6593,11 @@ impl Node for EditorApp {
         if self.replay_listing() && !alerting && escape {
             self.dismiss_replays(ctx.tree());
         }
+        // An open menu takes the keys too.
+        let menu_up = menu_open
+            || node_mut::<Toolbar>(ctx.tree(), panels.toolbar).is_some_and(|t| t.play_menu_open);
         let modal = modal
+            || menu_up
             || alerting
             || prefs_open
             || adding
@@ -6613,8 +6650,12 @@ impl Node for EditorApp {
                 } else {
                     input.clone()
                 };
-                // The free camera takes the mouse whole.
-                if self.look_frame(&input, ctx.render()) {
+                // The time bar lies over the game; the free camera takes
+                // the mouse whole.
+                let mouse = input.clone();
+                if self.on_time_bar(ctx.tree(), input.mouse_pos)
+                    || self.look_frame(&input, ctx.render())
+                {
                     input = without_buttons(&input);
                     input.mouse_wheel = Vec2::ZERO;
                 } else if self.pick_frame(&input, ctx.render()) {
@@ -6623,7 +6664,7 @@ impl Node for EditorApp {
                 // Held (F7): no frame, unless steps were asked; a step is
                 // one fixed step (ADR-159). A client's frames use its
                 // input alone.
-                self.time_bar(ctx.tree(), Some(&input));
+                self.time_bar(ctx.tree(), Some(&mouse));
                 self.poll_seek(ctx.render());
                 if self.control.driving() {
                     self.drive_play(dt, ctx.render());

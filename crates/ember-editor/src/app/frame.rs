@@ -399,10 +399,49 @@ impl EditorApp {
         let p = style::palette();
         let name = |path: &str| path.rsplit('/').next().unwrap_or(path).to_string();
         let script = self.scripts.get(self.script_current);
+        let game = self.game_here() || self.backstage.is_some();
+        let looking = self.game_here() && !self.play_script;
+        // The names share what the other tabs and the buttons over the
+        // game leave, about a letter's width at a time; those buttons
+        // lose their words first.
+        const LETTER: f32 = 7.0;
+        const AROUND: f32 = 54.0;
+        let file = self.file_name();
+        let scripted = script.map_or_else(|| "Script".into(), |s| name(&s.path));
+        let open = !self.scripts.is_empty();
+        let shown = [(true, &file), (open, &scripted)];
+        let wants: f32 = shown
+            .iter()
+            .filter(|(on, _)| *on)
+            .map(|(_, t)| t.chars().count() as f32 * LETTER + AROUND)
+            .sum();
+        let others = [game, self.sprites.is_some(), self.tiles.is_some()];
+        let mut room = self.layout.viewport_tabs().w - 20.0;
+        room -= others.iter().filter(|on| **on).count() as f32 * 66.0;
+        let worded = looking && wants + 240.0 <= room;
+        if looking {
+            room -= if worded { 240.0 } else { 90.0 };
+        }
+        self.say_words(tree, worded);
+        let files = shown.iter().filter(|(on, _)| *on).count() as f32;
+        // A short name leaves its room to the long one.
+        let short = shown
+            .iter()
+            .filter(|(on, _)| *on)
+            .map(|(_, t)| t.chars().count() as f32 * LETTER + AROUND)
+            .filter(|w| *w <= room / files)
+            .fold(0.0, f32::max);
+        let each = if short > 0.0 && files > 1.0 {
+            room - short
+        } else {
+            room / files
+        };
+        let letters = (((each - AROUND) / LETTER).max(0.0) as usize).max(8);
+        let cut = |name: &str| super::alert::cut_middle(name, letters);
         for (id, text, dirty, icon, tint) in [
             (
                 t.scene_tab,
-                self.file_name(),
+                cut(&file),
                 self.doc.is_dirty(),
                 Icon::FileScene,
                 p.accent_fg,
@@ -410,7 +449,7 @@ impl EditorApp {
             (t.game_tab, "Game".into(), false, Icon::Play, p.playing_text),
             (
                 t.script_tab,
-                script.map_or_else(|| "Script".into(), |s| name(&s.path)),
+                cut(&scripted),
                 self.scripts.iter().any(|s| s.is_dirty()),
                 Icon::Script,
                 p.tone(Tone::Info).ink,
@@ -434,7 +473,14 @@ impl EditorApp {
                 }));
             }
         }
-        let game = self.game_here() || self.backstage.is_some();
+        for (id, whole) in [(t.scene_tab, &file), (t.script_tab, &scripted)] {
+            if let Some(b) = node_mut::<Button>(tree, id) {
+                let tip = if b.text == *whole { "" } else { whole };
+                if b.base().tooltip != tip {
+                    b.base_mut().tooltip = tip.into();
+                }
+            }
+        }
         set_visible(tree, t.game_tab, game);
     }
 }
