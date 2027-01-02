@@ -630,6 +630,22 @@ impl Mesh {
         (best.1 + self.origin).as_vec2()
     }
 
+    /// The pieces within `seen`, in the world.
+    pub fn free_places(&self, seen: ember_core::Aabb, take: &mut dyn FnMut([glam::Vec2; 4])) {
+        for p in &self.pieces {
+            let corners = [
+                (p.above[0], p.top),
+                (p.above[1], p.top),
+                (p.below[1], p.bottom),
+                (p.below[0], p.bottom),
+            ]
+            .map(|(x, y)| (DVec2::new(x, y) + self.origin).as_vec2());
+            if super::round(corners).overlaps(&seen) {
+                take(corners);
+            }
+        }
+    }
+
     /// What a search costs, in cells of a grid.
     pub fn work(&self) -> usize {
         self.pieces.len() * 2

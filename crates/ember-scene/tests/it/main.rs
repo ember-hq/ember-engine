@@ -42,6 +42,7 @@ mod motion_nodes;
 mod nav_agent;
 mod nav_map;
 mod nav_speed;
+mod nav_view;
 mod node_groups;
 mod normal_maps;
 mod packed_scene;

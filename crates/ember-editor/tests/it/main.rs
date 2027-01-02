@@ -61,6 +61,7 @@ mod instances;
 mod library;
 mod load_edit_save;
 mod lossless;
+mod nav_editor;
 mod node_extras;
 mod ogg;
 mod perf_game;

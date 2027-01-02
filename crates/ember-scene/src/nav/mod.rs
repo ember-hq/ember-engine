@@ -10,6 +10,7 @@
 pub(crate) mod grid;
 pub(crate) mod mesh;
 pub(crate) mod steer;
+pub(crate) mod why;
 
 use crate::library::physics::{CollisionShape2D, ShapeOwner, shape_owner};
 use crate::physics_world::carvable_boxes;
@@ -154,23 +155,37 @@ pub(crate) struct Look {
 /// Everything in the way of `look`, settled. `order` is the tree's physics
 /// nodes; `running` is the node whose callback asks, out of the tree
 /// meanwhile.
-///
-/// Areas do not block, nor do kinematic bodies: they are what walks.
 pub(crate) fn blockers(
     tree: &NodeTree,
     order: &[NodeId],
     look: &Look,
     running: Option<(NodeId, &dyn Node)>,
 ) -> Vec<Blocker> {
+    let mut out = Vec::new();
+    each_blocker(tree, order, look, running, &mut |_, b| out.push(b));
+    settle(&mut out);
+    out
+}
+
+/// Gives `take` everything in the way of `look`, with the node it is of:
+/// the body, the tile map or the matter.
+///
+/// Areas do not block, nor do kinematic bodies: they are what walks.
+pub(crate) fn each_blocker(
+    tree: &NodeTree,
+    order: &[NodeId],
+    look: &Look,
+    running: Option<(NodeId, &dyn Node)>,
+    take: &mut dyn FnMut(NodeId, Blocker),
+) {
     let get = |id: NodeId| match running {
         Some((r, node)) if r == id => Some(node),
         _ => tree.get(id),
     };
-    let mut out = Vec::new();
-    let mut add = |b: Blocker| {
+    let mut add = |of: NodeId, b: Blocker| {
         let known = b.corners.iter().all(|c| c.is_finite()) && b.radius.is_finite();
         if known && b.with.overlaps(&look.area) {
-            out.push(b);
+            take(of, b);
         }
     };
     let mut pieces = Vec::new();
@@ -182,11 +197,16 @@ pub(crate) fn blockers(
         if let Some(matter) = any.downcast_ref::<Matter2D>() {
             if matter.collision_layer & look.mask != 0 {
                 crate::matter_bodies::held_boxes(tree, id, matter, look, &mut |corners, tile| {
-                    add(Blocker {
-                        corners,
-                        radius: 0.0,
-                        with: round(tile),
-                    })
+                    let with = round(tile);
+                    let radius = 0.0;
+                    add(
+                        id,
+                        Blocker {
+                            corners,
+                            radius,
+                            with,
+                        },
+                    )
                 });
             }
             continue;
@@ -199,7 +219,7 @@ pub(crate) fn blockers(
                     map.collision_row_pieces(row, &mut pieces);
                     for piece in &pieces {
                         let (shape, center) = piece.placed(global);
-                        add(Blocker::of(&shape, center));
+                        add(id, Blocker::of(&shape, center));
                     }
                 });
             }
@@ -210,7 +230,7 @@ pub(crate) fn blockers(
         if shape.is_none() && sprite.is_none() {
             continue;
         }
-        let Some(body) = tree.parent(id).and_then(get) else {
+        let Some((of, body)) = tree.parent(id).and_then(|p| Some((p, get(p)?))) else {
             continue;
         };
         let Some(ShapeOwner::Body { layer }) = shape_owner(body) else {
@@ -221,7 +241,7 @@ pub(crate) fn blockers(
         }
         if let Some(sprite) = sprite {
             for (shape, center) in carvable_boxes(tree, id, sprite) {
-                add(Blocker::of(&shape, center));
+                add(of, Blocker::of(&shape, center));
             }
         } else if let Some(shape) = shape.filter(|s| !s.disabled) {
             let global = tree.global_transform(id);
@@ -230,9 +250,7 @@ pub(crate) fn blockers(
             } else {
                 shape.world_shape(global)
             };
-            add(Blocker::of(&shape, center));
+            add(of, Blocker::of(&shape, center));
         }
     }
-    settle(&mut out);
-    out
 }

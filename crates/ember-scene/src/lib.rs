@@ -7,6 +7,7 @@ pub mod ase_sprites;
 pub mod class_db;
 mod collision_view;
 mod context;
+mod nav_view;
 // The player's dev console (v0.4 D2).
 pub mod dev_console;
 // The profiler (v0.4 D3).
@@ -99,6 +100,7 @@ pub use library::{
 };
 // Finding a way (ADR-165).
 pub use library::{AgentArrived, AgentBlocked, Diagonals, NavAgent2D, NavMap2D, NavMode};
+pub use nav_view::NoWay;
 // Live pixels (ADR-153).
 pub use library::{Matter2D, MatterEvent};
 pub use matter_touch::{IceBroke, IceCreaked};

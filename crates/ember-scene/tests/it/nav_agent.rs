@@ -310,6 +310,24 @@ fn what_leans_on_a_wall_is_reached_beside_it() {
     assert_eq!(w.said(), []);
 }
 
+/// A door it can only get to from one side: it goes to that side.
+#[test]
+fn a_closed_door_is_reached_from_this_side() {
+    for mode in MODES {
+        let (mut w, _) = World::new(v(320.0, 160.0), mode);
+        w.wall(v(160.0, 30.0), v(12.0, 60.0));
+        w.wall(v(160.0, 130.0), v(12.0, 60.0));
+        w.wall(v(160.0, 80.0), v(8.0, 40.0));
+        for x in [40.0, 280.0] {
+            let (body, agent) = w.walker(v(x, 40.0));
+            w.agent(agent).go_to(v(160.0, 80.0));
+            w.until(300, |w| !w.agent(agent).is_walking());
+            assert_eq!(w.said(), [("arrived", agent)], "{mode:?}");
+            assert!(w.at(body).distance(v(160.0, 80.0)) < 24.0);
+        }
+    }
+}
+
 /// Of the maps it is on, the tightest it fits in; else the one it names.
 #[test]
 fn it_finds_its_map() {

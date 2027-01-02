@@ -374,15 +374,7 @@ impl Walker {
     /// Looks for a way; how many cells that took.
     fn search(&mut self, map: &mut NavMap2D) -> usize {
         let (at, goal) = (self.at, self.goal);
-        // What leans on a wall is reached beside it.
-        let end = if map.can_walk(goal) {
-            Some(goal)
-        } else {
-            let near = map.nearest(goal);
-            near.filter(|p| p.distance(goal) <= map.slack())
-        };
-        let tight = !self.walk.wide;
-        let (way, work) = end.map_or((None, 0), |end| map.way(at, end, tight));
+        let (way, work) = map.way(at, goal, !self.walk.wide);
         if let Some(way) = way {
             self.take(way, map.revision());
             return work;
@@ -524,13 +516,51 @@ fn unstick(all: &mut [Walker], dt: f32) {
 }
 
 /// Where a map is, to find the one an agent is on.
-struct Place {
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct Place {
     id: NodeId,
     extent: Aabb,
     radius: f32,
 }
 
+/// The map for an agent at `at` that names none: the one it is on; of
+/// several the tightest it fits in, then the widest. On none, the nearest.
+pub(crate) fn nearest_map(
+    places: impl Iterator<Item = Place>,
+    at: Vec2,
+    radius: f32,
+) -> Option<NodeId> {
+    let mut best: Option<((f32, bool, f32), NodeId)> = None;
+    for place in places {
+        let out = at.distance(at.clamp(place.extent.min, place.extent.max));
+        if !out.is_finite() || !place.radius.is_finite() {
+            continue;
+        }
+        let fits = place.radius >= radius;
+        let rank = (out, !fits, if fits { place.radius } else { -place.radius });
+        if best.is_none_or(|(old, _)| rank < old) {
+            best = Some((rank, place.id));
+        }
+    }
+    best.map(|(_, id)| id)
+}
+
 impl NodeTree {
+    /// Where the `NavMap2D` `id` is.
+    pub(crate) fn nav_place(&self, id: NodeId) -> Option<Place> {
+        let map = self.get_as::<NavMap2D>(id)?;
+        let (b, origin) = (map.extent(), self.global_position(id));
+        let (a, b) = (b.min + origin, b.max + origin);
+        Some(Place {
+            id,
+            extent: Aabb {
+                min: a.min(b),
+                max: a.max(b),
+            },
+            radius: map.agent_radius,
+        })
+    }
+
     /// Steers every `NavAgent2D` for a step of `dt` seconds.
     pub(crate) fn steer_agents(&mut self, servers: &mut Servers, dt: f32) {
         let (agents, maps) = self.nav_nodes();
@@ -541,19 +571,7 @@ impl NodeTree {
         let mut places = Vec::with_capacity(maps.len());
         for &id in maps.iter() {
             self.read_nav_map(id, true);
-            let origin = self.global_position(id);
-            if let Some(map) = self.get_as::<NavMap2D>(id) {
-                let b = map.extent();
-                let (a, b) = (b.min + origin, b.max + origin);
-                places.push(Place {
-                    id,
-                    extent: Aabb {
-                        min: a.min(b),
-                        max: a.max(b),
-                    },
-                    radius: map.agent_radius,
-                });
-            }
+            places.extend(self.nav_place(id));
         }
         let mut all = Vec::with_capacity(agents.len());
         for &id in agents.iter() {
@@ -722,21 +740,7 @@ impl NodeTree {
                 .filter(|id| self.get_as::<NavMap2D>(*id).is_some())
                 .ok_or_else(|| format!("`map` is {path:?}, where no NavMap2D is: it stands"));
         }
-        let mut best: Option<((f32, bool, f32), NodeId)> = None;
-        for place in places {
-            let out = (w.at).distance(w.at.clamp(place.extent.min, place.extent.max));
-            if !out.is_finite() || !place.radius.is_finite() {
-                continue;
-            }
-            // On it; then the tightest it fits in; then the widest.
-            let fits = place.radius >= w.radius;
-            let radius = if fits { place.radius } else { -place.radius };
-            let rank = (out, !fits, radius);
-            if best.is_none_or(|(old, _)| rank < old) {
-                best = Some((rank, place.id));
-            }
-        }
-        best.map(|(_, id)| id)
+        nearest_map(places.iter().copied(), w.at, w.radius)
             .ok_or_else(|| "there is no NavMap2D to walk on: it stands".into())
     }
 

@@ -60,6 +60,7 @@ mod machine;
 pub mod machine_view;
 pub mod menu;
 pub mod molecules;
+mod nav_view;
 pub mod outline;
 pub mod output;
 pub mod pace;
@@ -803,6 +804,8 @@ pub struct EditorApp {
     play_script: bool,
     /// Shapes and the free camera over the running game (ADR-164).
     running_view: running_view::RunningView,
+    /// What a selected `NavMap2D` shows (ADR-165).
+    nav: nav_view::NavView,
     /// The shown script's first compile error, and the text it was
     /// found in.
     pub script_error: String,
@@ -992,6 +995,7 @@ impl EditorApp {
             script_view: false,
             play_script: false,
             running_view: Default::default(),
+            nav: Default::default(),
             script_error: String::new(),
             note_anchor: None,
             script_checked: None,
@@ -7225,6 +7229,11 @@ impl Node for EditorApp {
         self.sync(ctx);
         self.timeline_preview();
         self.bones_preview();
+        let selection = self.selection();
+        self.nav.follow(&self.doc, &selection);
+        if self.nav.waits() {
+            self.pace.poke();
+        }
     }
 
     fn draw(&self, ctx: &mut DrawContext) {
@@ -7279,6 +7288,7 @@ impl Node for EditorApp {
                 drag: self.gizmo_drag.as_ref(),
                 font: self.shell_font,
             };
+            self.draw_selected_maps(ctx);
             if !self.draw_paint(ctx) {
                 gizmo::draw(ctx, &self.doc, &view, self.viewport, &self.layout);
             }

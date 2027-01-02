@@ -295,6 +295,50 @@ impl NavMap2D {
         }
     }
 
+    // --- For a tool ---
+
+    pub(crate) fn each_free_place(&self, seen: Aabb, least: f32, take: &mut dyn FnMut([Vec2; 4])) {
+        match &self.made {
+            Made::Nothing => {}
+            Made::Grid(grid) => grid.free_places(seen, least, take),
+            Made::Mesh(mesh) => mesh.free_places(seen, take),
+        }
+    }
+
+    /// A grid's columns and rows, and which cells cost too much to walk.
+    pub(crate) fn grid_cells(&self) -> Option<([usize; 2], Vec<bool>)> {
+        let Made::Grid(grid) = &self.made else {
+            return None;
+        };
+        let [columns, rows] = grid.cells_wide();
+        let closed = (0..columns * rows).map(|i| grid.costs_too_much(i % columns, i / columns));
+        Some(([columns, rows], closed.collect()))
+    }
+
+    /// Whether `p`, from the node, is in the outline.
+    pub(crate) fn in_outline(&self, p: Vec2) -> bool {
+        let corners = self.corners();
+        let crosses = |i: usize| {
+            let (a, b) = (corners[i], corners[(i + 1) % corners.len()]);
+            (a.y > p.y) != (b.y > p.y) && p.x < a.x + (p.y - a.y) / (b.y - a.y) * (b.x - a.x)
+        };
+        (0..corners.len()).filter(|i| crosses(*i)).count() % 2 == 1
+    }
+
+    /// What to ask the scene for, for all of the map.
+    pub(crate) fn look_all(&self, origin: Vec2) -> Look {
+        let b = self.extent();
+        let area = Aabb {
+            min: b.min + origin,
+            max: b.max + origin,
+        };
+        Look {
+            mask: self.collision_mask,
+            area: nav::grown(area, self.agent_radius),
+            matter: 1,
+        }
+    }
+
     // --- For a `NavAgent2D` ---
 
     /// How far from a free place one may be and still get a way: what leans
@@ -308,17 +352,34 @@ impl NavMap2D {
     }
 
     /// As [`path`](Self::path), or with more room round the corners; and
-    /// what it cost to find, in cells.
+    /// what it cost to find, in cells. To what leans on a wall it goes beside
+    /// it, on the side one can get to.
     pub(crate) fn way(&mut self, from: Vec2, to: Vec2, tight: bool) -> (Option<Vec<Vec2>>, usize) {
         let slack = self.slack();
-        match &mut self.made {
+        let beside = |map: &Self, p: Vec2| {
+            map.can_walk(p) || map.nearest(p).is_some_and(|n| n.distance(p) <= slack)
+        };
+        let near = !self.can_walk(to);
+        if near && !(beside(self, from) && beside(self, to)) {
+            return (None, 0);
+        }
+        let (way, work) = match &mut self.made {
             Made::Nothing => (None, 0),
             Made::Grid(grid) => {
-                let way = grid.way(from, to, slack, false, tight);
+                let way = grid.way(from, to, slack, near, tight);
                 (way, grid.take_work())
             }
-            Made::Mesh(mesh) => (mesh.path(from, to, slack, false), mesh.work()),
-        }
+            Made::Mesh(mesh) => (mesh.path(from, to, slack, near), mesh.work()),
+        };
+        let reaches = |way: &Vec<Vec2>| way.last().is_some_and(|p| p.distance(to) <= slack);
+        (way.filter(|way| !near || reaches(way)), work)
+    }
+
+    /// The way a `NavAgent2D` takes from `from` to `to`: as
+    /// [`path`](Self::path), and to something that leans on a wall, or is
+    /// one, to the nearest place beside it, if that is a step away at most.
+    pub fn path_beside(&mut self, from: Vec2, to: Vec2) -> Option<Vec<Vec2>> {
+        self.way(from, to, true).0
     }
 
     /// Whether the straight line between two places is free; with `best`,

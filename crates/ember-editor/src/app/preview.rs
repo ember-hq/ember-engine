@@ -144,7 +144,7 @@ pub fn node_rect(doc: &Document, id: NodeId) -> Option<Rect> {
 /// highest `z`, then latest in draw (outline) order. A `TileMap` covers
 /// its whole level, so it is picked only when no other node is under
 /// the point: a click on a mote in front of the ground picks the mote,
-/// whatever the map's `z`.
+/// whatever the map's `z`. A `NavMap2D` shows nothing and comes after it.
 pub fn pick(
     doc: &Document,
     viewport: Option<Vec2>,
@@ -173,8 +173,8 @@ pub fn pick_unless(
     }
     let p = preview_camera(viewport, layout).screen_to_world(screen);
     let tree = doc.tree();
-    // `(not a map, z)`: anything else beats a map, then the higher z.
-    let mut best: Option<((bool, f32), NodeId)> = None;
+    // `(what it is, z)`: anything else beats a map, then the higher z.
+    let mut best: Option<((u8, f32), NodeId)> = None;
     for &id in doc.node_ids().iter() {
         let hidden = std::iter::successors(Some(id), |&id| tree.parent(id))
             .any(|id| tree.get(id).is_some_and(|n| !n.visible()));
@@ -188,9 +188,16 @@ pub fn pick_unless(
         if !rect.contains(to_scene.inverse().transform_point2(p)) {
             continue;
         }
-        let rank = (doc.tile_map(id).is_none(), tree.global_z(id));
-        let wins = best
-            .is_none_or(|((solid, z), _)| (rank.0 && !solid) || (rank.0 == solid && rank.1 >= z));
+        let what = if tree.get_as::<ember_scene::NavMap2D>(id).is_some() {
+            0
+        } else if doc.tile_map(id).is_some() {
+            1
+        } else {
+            2
+        };
+        let rank = (what, tree.global_z(id));
+        let wins =
+            best.is_none_or(|((other, z), _)| what > other || (what == other && rank.1 >= z));
         if wins {
             best = Some((rank, id));
         }
@@ -662,7 +669,7 @@ pub fn live_camera(
 
 /// The running node under the window point `screen` (ADR-106): the
 /// topmost visible one whose box holds it, by canvas layer, then `z`,
-/// then the later in draw order. A `TileMap`, and a node that draws
+/// then the later in draw order. A `TileMap`, a `NavMap2D` and a node that draws
 /// nothing itself (a layout box of the HUD, a bare `Node2D`), is picked
 /// only when nothing else is under the point, so a click on the player
 /// in front of the ground or under a full-screen HUD picks the player.
@@ -702,7 +709,9 @@ pub fn pick_live(
                 (!n.is_ui() && (n.local_bounds().is_some() || n.get_property("size").is_some()))
                     || drawn_by(tree, id, fonts).is_some()
             });
-            let solid = draws && tree.get_as::<TileMap>(id).is_none();
+            let ground = tree.get_as::<TileMap>(id).is_some()
+                || tree.get_as::<ember_scene::NavMap2D>(id).is_some();
+            let solid = draws && !ground;
             let rank = (solid, layer_of(tree, id), tree.global_z(id));
             let wins = best.is_none_or(|(b, _)| {
                 (rank.0, rank.1)

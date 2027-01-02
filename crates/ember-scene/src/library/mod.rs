@@ -65,7 +65,7 @@ mod matter;
 mod matter_glow;
 mod mesh;
 pub(crate) mod nav;
-mod nav_agent;
+pub(crate) mod nav_agent;
 mod nine_patch;
 mod parallax;
 mod particles;

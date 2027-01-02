@@ -212,6 +212,59 @@ impl Grid {
         changed
     }
 
+    // --- For a tool ---
+
+    /// How many columns and rows there are.
+    pub fn cells_wide(&self) -> [usize; 2] {
+        [self.columns, self.rows]
+    }
+
+    /// Whether the cell at this column and row costs too much to walk.
+    pub fn costs_too_much(&self, x: usize, y: usize) -> bool {
+        self.cost[y * self.columns + x] == 0
+    }
+
+    /// The open cells within `seen` as boxes in the world, those beside and
+    /// below each other in one. Boxes smaller than `least` are left out or
+    /// drawn together, by the cell in their corner.
+    pub fn free_places(&self, seen: Aabb, least: f32, take: &mut dyn FnMut([Vec2; 4])) {
+        let [columns, rows] = self.middles_in(super::grown(seen, self.cell as f32));
+        let by = ((f64::from(least) / self.cell).ceil() as usize).max(1);
+        // From one place on, so that they stay as the view moves.
+        let (left, top) = (columns.start / by * by, rows.start / by * by);
+        // The runs of the row above: from, to, and where they began.
+        let mut above: Vec<[usize; 3]> = Vec::new();
+        let mut done = |[a, b, from]: [usize; 3], to: usize| {
+            let world = |x: usize, y: usize| {
+                let cell = DVec2::new(x.min(self.columns) as f64, y.min(self.rows) as f64);
+                self.to_world(cell)
+            };
+            take([world(a, from), world(b, from), world(b, to), world(a, to)]);
+        };
+        for y in (top..rows.end).step_by(by) {
+            let mut runs: Vec<[usize; 3]> = Vec::new();
+            for x in (left..columns.end).step_by(by) {
+                if !self.is_open(y * self.columns + x) {
+                    continue;
+                }
+                match runs.last_mut().filter(|r| r[1] == x) {
+                    Some(run) => run[1] = x + by,
+                    None => runs.push([x, x + by, y]),
+                }
+            }
+            for old in above {
+                match runs.iter_mut().find(|r| r[..2] == old[..2]) {
+                    Some(run) => run[2] = old[2],
+                    None => done(old, y),
+                }
+            }
+            above = runs;
+        }
+        for run in above {
+            done(run, rows.end.next_multiple_of(by));
+        }
+    }
+
     // --- What it costs ---
 
     /// Gives the cells whose middle is in `area` a cost. Whether any changed.
