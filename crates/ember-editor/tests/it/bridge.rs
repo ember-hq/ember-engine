@@ -274,6 +274,8 @@ fn the_tools_are_described_and_none_reaches_a_shell_or_a_file() {
             "start_task",
             "review_changes",
             "check_scripts",
+            "find_in_project",
+            "replace_in_project",
             "set_breakpoints",
             "debug_state",
             "debug_step",
@@ -1491,17 +1493,17 @@ fn a_client_stops_the_game_and_reads_what_is_wrong() {
     let ended = answer(&mut e, &sessions, "debug_step", json!({ "action": "stop" }));
     assert_eq!(ended["playing"], false, "{ended}");
 
-    // Fast frames end at a breakpoint and say so.
-    tool(
-        &mut e,
-        &sessions,
-        "set_breakpoints",
-        json!({
-            "path": "scripts/main.luau",
-            "breakpoints": [{ "line": 6, "condition": "(function() self.n = (self.n or 0) + 1 return self.n > 12 end)()" }]
-        }),
-    );
+    // Fast frames end at a breakpoint and say so. The game is held while
+    // it is set, so however slow the machine, no frame reaches it first.
+    let breakpoints = |e: &mut Editor, list: Value| {
+        let args = json!({ "path": "scripts/main.luau", "breakpoints": list });
+        tool(e, &sessions, "set_breakpoints", args);
+    };
+    breakpoints(&mut e, json!([]));
     tool(&mut e, &sessions, "play_game", json!({}));
+    tool(&mut e, &sessions, "pause_game", json!({}));
+    let later = "(function() self.n = (self.n or 0) + 1 return self.n > 12 end)()";
+    breakpoints(&mut e, json!([{ "line": 6, "condition": later }]));
     let fast = answer(
         &mut e,
         &sessions,
@@ -1527,4 +1529,193 @@ fn answer(e: &mut Editor, sessions: &Path, name: &str, args: Value) -> Value {
     let reply = tool(e, sessions, name, args);
     let text = reply["content"][0]["text"].as_str().unwrap_or_default();
     serde_json::from_str(text).unwrap_or_else(|_| panic!("{reply}"))
+}
+
+// --- Find and replace (ADR-164) ---
+
+/// Two more scripts, one of them open with unsaved work.
+fn with_scripts(e: &mut Editor) -> PathBuf {
+    let dir = app(e).doc.path().unwrap().parent().unwrap().to_path_buf();
+    std::fs::write(dir.join("scripts/a.luau"), "local gold = 1\nprint(gold)\n").unwrap();
+    std::fs::write(dir.join("scripts/b.luau"), "return gold\n").unwrap();
+    app_mut(e).request(EditorCommand::OpenScriptFile("scripts/b.luau".into()));
+    settle(e);
+    for (keys, chars) in [
+        (vec![], "-- mine gold"),
+        (vec![ember_input::Key::Enter], ""),
+    ] {
+        e.set_input(Input {
+            keys_pressed: keys,
+            chars_typed: chars.chars().collect(),
+            ..Input::default()
+        });
+        e.process(1.0 / 60.0);
+        e.draw();
+    }
+    settle(e);
+    assert_eq!(open_text(e), "-- mine gold\nreturn gold\n");
+    dir
+}
+
+fn open_text(e: &Editor) -> &str {
+    &app(e).scripts[0].text
+}
+
+#[test]
+fn a_client_finds_then_replaces_then_puts_back() {
+    let sessions = temp("replace-sessions");
+    let mut e = editor(&sessions);
+    bridge_on(&mut e);
+    let dir = with_scripts(&mut e);
+    let read = |rel: &str| std::fs::read_to_string(dir.join(rel)).unwrap();
+    let ask = |e: &mut Editor, name: &str, args: Value| text(&tool(e, &sessions, name, args));
+
+    let r = ask(&mut e, "find_in_project", json!({ "find": "gold" }));
+    assert_eq!(r["total"], 4, "{r}");
+    assert_eq!(r["files"][0]["path"], "scripts/a.luau");
+    let second = json!({ "line": 2, "column": 7, "text": "print(gold)" });
+    assert_eq!(r["files"][0]["matches"][1], second, "{r}");
+    assert_eq!(r["files"][1]["unsaved"], true, "what is on screen: {r}");
+
+    // First only what it would do, and no task for it.
+    let what = json!({ "find": "gold", "replace": "coins", "leave_out": ["scripts/a.luau:1"] });
+    let r = ask(&mut e, "replace_in_project", what.clone());
+    assert_eq!(
+        (&r["applied"], &r["replacements"]),
+        (&json!(false), &json!(3))
+    );
+    assert_eq!(r["files"][0]["matches"][0]["left_out"], true, "{r}");
+    assert_eq!(r["files"][0]["matches"][1]["new_text"], "print(coins)");
+    assert_eq!(read("scripts/a.luau"), "local gold = 1\nprint(gold)\n");
+    let r = ask(&mut e, "review_changes", json!({}));
+    assert_eq!(r["task"], Value::Null, "{r}");
+
+    let mut apply = what;
+    apply["apply"] = json!(true);
+    let r = ask(&mut e, "replace_in_project", apply);
+    assert_eq!(r["applied"], true, "{r}");
+    assert_eq!(r["not_saved"], json!(["scripts/b.luau"]));
+    assert_eq!(read("scripts/a.luau"), "local gold = 1\nprint(coins)\n");
+    assert_eq!(
+        read("scripts/b.luau"),
+        "return gold\n",
+        "not saved for them"
+    );
+    assert_eq!(open_text(&e), "-- mine coins\nreturn coins\n");
+
+    // The user reviews both.
+    let r = ask(&mut e, "review_changes", json!({}));
+    let files = r["task"]["files"].as_array().unwrap();
+    assert_eq!(files.len(), 2, "{r}");
+
+    let r = ask(&mut e, "replace_in_project", json!({ "undo": true }));
+    let both = json!(["scripts/a.luau", "scripts/b.luau"]);
+    assert_eq!(r["put_back"], both, "{r}");
+    assert_eq!(read("scripts/a.luau"), "local gold = 1\nprint(gold)\n");
+    assert_eq!(open_text(&e), "-- mine gold\nreturn gold\n");
+    let r = tool(
+        &mut e,
+        &sessions,
+        "replace_in_project",
+        json!({ "undo": true }),
+    );
+    assert_eq!(r["isError"], true, "{r}");
+
+    for (args, says) in [
+        (json!({ "find": "(", "regex": true }), "unclosed group"),
+        (json!({ "find": "" }), "`find` is empty"),
+        (json!({ "find": "a", "wrong": 1 }), "wrong"),
+    ] {
+        let r = tool(&mut e, &sessions, "find_in_project", args);
+        assert!(r.to_string().contains(says), "{says}: {r}");
+    }
+}
+
+#[test]
+fn a_replacement_in_unsaved_text_is_rejected_and_restored() {
+    let sessions = temp("replace-review");
+    let mut e = editor(&sessions);
+    bridge_on(&mut e);
+    let dir = with_scripts(&mut e);
+    let read = |rel: &str| std::fs::read_to_string(dir.join(rel)).unwrap();
+    // From a script this time.
+    let code = r#"
+        local r = editor.replace_in_project("gold", "coins", { whole_word = true, apply = true })
+        print(r.replacements, #editor.find_in_project("coins").files)
+    "#;
+    let r = text(&tool(
+        &mut e,
+        &sessions,
+        "run_luau",
+        json!({ "code": code }),
+    ));
+    assert!(
+        r["printed"].to_string().contains("4\\t2") || r["printed"].to_string().contains("4 2"),
+        "{r}"
+    );
+    assert_eq!(open_text(&e), "-- mine coins\nreturn coins\n");
+    let asked = text(&tool(&mut e, &sessions, "review_changes", json!({})));
+    assert_eq!(
+        asked["task"]["files"].as_array().unwrap().len(),
+        2,
+        "{asked}"
+    );
+
+    click(&mut e, "AI · 2 changes");
+    click(&mut e, "Reject all");
+    assert_eq!(
+        open_text(&e),
+        "-- mine gold\nreturn gold\n",
+        "their own work stays"
+    );
+    assert_eq!(read("scripts/a.luau"), "local gold = 1\nprint(gold)\n");
+    assert_eq!(read("scripts/b.luau"), "return gold\n");
+    click(&mut e, "Restore");
+    assert_eq!(open_text(&e), "-- mine coins\nreturn coins\n");
+    assert_eq!(read("scripts/a.luau"), "local coins = 1\nprint(coins)\n");
+    assert_eq!(read("scripts/b.luau"), "return gold\n");
+}
+
+#[test]
+fn a_client_does_not_replace_while_the_game_plays() {
+    let sessions = temp("replace-play");
+    let mut e = editor(&sessions);
+    bridge_on(&mut e);
+    tool(&mut e, &sessions, "play_game", json!({}));
+    let args = json!({ "find": "hello", "replace": "bye", "apply": true });
+    let r = tool(&mut e, &sessions, "replace_in_project", args);
+    assert!(r.to_string().contains("stop_game"), "{r}");
+    let args = json!({ "find": "hello", "replace": "bye" });
+    let r = tool(&mut e, &sessions, "replace_in_project", args);
+    assert_eq!(text(&r)["replacements"], 1, "{r}");
+}
+
+#[test]
+fn a_client_does_not_undo_the_users_replacement() {
+    let sessions = temp("replace-users");
+    let mut e = editor(&sessions);
+    bridge_on(&mut e);
+    app_mut(&mut e).request(EditorCommand::FindInProject);
+    settle(&mut e);
+    let w = app(&e).search_window().unwrap().clone();
+    for (field, text) in [(w.find, "hello"), (w.replace_with, "bye")] {
+        let input = e.tree.get_as_mut::<ember_ui::TextInput>(field).unwrap();
+        input.set_text(text);
+    }
+    let begun = std::time::Instant::now();
+    while button(&e, "Replace 1").is_none() {
+        step(&mut e);
+        assert!(begun.elapsed() < Duration::from_secs(20), "no answer");
+    }
+    click(&mut e, "Replace 1");
+    settle(&mut e);
+    let find = |e: &mut Editor| {
+        let r = tool(e, &sessions, "find_in_project", json!({ "find": "bye" }));
+        text(&r).to_string().contains("bye from the game")
+    };
+    assert!(find(&mut e), "the user replaced it");
+    let undo = json!({ "undo": true });
+    let r = tool(&mut e, &sessions, "replace_in_project", undo);
+    assert!(r.to_string().contains("only they undo it"), "{r}");
+    assert!(find(&mut e), "and it stays");
 }

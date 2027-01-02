@@ -77,6 +77,7 @@ mod review_view;
 pub(crate) mod running_view;
 mod script_assist;
 pub mod script_view;
+pub mod search_view;
 pub mod setting_row;
 pub mod settings_panel;
 pub mod shell_view;
@@ -144,7 +145,7 @@ use ember_assets::storage::{Storage, write_file};
 use ember_core::Variant;
 use ember_core::main_loop::FIXED_DT;
 use ember_core::math::Rect;
-use ember_input::{ActionMap, Input, Key};
+use ember_input::{ActionMap, Input, Key, TouchPhase};
 use ember_scene::{
     DrawContext, Node, NodeContext, NodeId, NodeName, NodeTree, SceneChange, SceneError,
     SceneLibrary, Servers,
@@ -159,6 +160,9 @@ use std::path::{Path, PathBuf};
 /// The window the editor opens with; it can be resized from there.
 pub const WINDOW_W: f32 = 1100.0;
 pub const WINDOW_H: f32 = 700.0;
+/// The editor's window cannot be made smaller: below this, panels have no
+/// room for what they show.
+pub const SMALLEST_WINDOW: (u32, u32) = (900, 560);
 
 // --- Editor signals (ADR-036: they carry their sender) ------------------
 
@@ -433,7 +437,9 @@ pub enum EditorCommand {
     OpenDock(docks::DockPlace),
     /// A splitter dragged a dock to this size.
     ResizeDock(docks::DockSide, f32),
-    /// Shift+Cmd+F: the scene alone (every dock hidden), and back.
+    /// Shift+Cmd+F: the Search window (ADR-164).
+    FindInProject,
+    /// Opt+Cmd+F: the scene alone (every dock hidden), and back.
     SceneOnly,
     /// View > Reset Layout: the docks' first sizes and places.
     ResetLayout,
@@ -498,6 +504,8 @@ enum Request {
         key: &'static str,
         edit: Edit,
     },
+    /// The Search window's (ADR-164).
+    Search(search_view::SearchAction),
     Command(EditorCommand),
 }
 
@@ -881,8 +889,10 @@ pub struct EditorApp {
     /// one step (F8).
     pub paused: bool,
     step_once: bool,
+    presses: Presses,
     control: play_control::PlayControl,
     review: review_view::ReviewState,
+    search: search_view::SearchState,
     frame: frame::FrameState,
     debug: debug_view::DebugView,
     replay: replay_view::ReplayView,
@@ -1024,8 +1034,10 @@ impl EditorApp {
             backstage: None,
             paused: false,
             step_once: false,
+            presses: Presses::default(),
             control: Default::default(),
             review: Default::default(),
+            search: Default::default(),
             frame: Default::default(),
             debug: Default::default(),
             replay: Default::default(),
@@ -1716,6 +1728,7 @@ impl EditorApp {
             }
             if ctrl
                 && !shift
+                && !down(&[Key::LeftAlt, Key::RightAlt])
                 && pressed(Key::F)
                 && let Some(r) = node_mut::<UiRoot>(tree, panels.ui_root)
             {
@@ -4791,6 +4804,7 @@ impl EditorApp {
             Request::Review(action) => self.review_act(action, ctx),
             Request::Debug(action) => self.debug_action(action, ctx),
             Request::Look(action) => self.look_action(action, ctx.tree()),
+            Request::Search(action) => self.search_act(action, ctx),
             Request::Replay(action) => {
                 let (tree, render) = ctx.tree_and_render();
                 self.replay_act(action, tree, render);
@@ -4806,6 +4820,7 @@ impl EditorApp {
                 EditorCommand::Undo => self.undo(),
                 EditorCommand::Redo if self.paint_undo(true) => {}
                 EditorCommand::Redo => self.redo(),
+                EditorCommand::FindInProject => self.open_search(ctx.tree()),
                 EditorCommand::Delete => self.delete_selected(),
                 EditorCommand::Copy => self.copy_selected(),
                 EditorCommand::Paste => self.paste(),
@@ -5920,6 +5935,9 @@ impl EditorApp {
                 }
                 match files.delete(&rel) {
                     Ok(deleted) => {
+                        for path in self.debug.of_deleted(&rel) {
+                            self.set_breakpoints(&path, Vec::new());
+                        }
                         self.files_stale = true;
                         self.refresh_scenes();
                         if let (Some(cur), true) = (
@@ -6324,8 +6342,17 @@ impl Node for EditorApp {
                 queue(ctx, Request::Debug(debug_view::DebugAction::StopOnErrors));
             }
         });
+        ctx.connect::<search_view::RowPressed>(me, |ctx, ev| {
+            let action = search_view::SearchAction::Row(ev.row, ev.on_box);
+            queue(ctx, Request::Search(action));
+        });
         ctx.connect::<ember_ui::ButtonClicked>(me, |ctx, ev| {
             let me = ctx.current_id();
+            let action =
+                node_mut::<EditorApp>(ctx.tree(), me).and_then(|app| app.search.action(ev.button));
+            if let Some(action) = action {
+                queue(ctx, Request::Search(action));
+            }
             let entry =
                 node_mut::<EditorApp>(ctx.tree(), me).and_then(|app| app.control.entry(ev.button));
             if let Some(entry) = entry {
@@ -6433,6 +6460,7 @@ impl Node for EditorApp {
                 || self.replay_listing()
                 || self.add_node_open(ctx.tree(), panels)
                 || self.help_open(ctx.tree(), panels)
+                || self.searching()
                 || node_mut::<UnsavedAlert>(ctx.tree(), panels.alert)
                     .cloned()
                     .is_some_and(|a| a.is_open(ctx.tree())));
@@ -6588,6 +6616,11 @@ impl Node for EditorApp {
         if helping && !alerting && !modal && !prefs_open && !adding {
             self.help_keys(&input, escape, ctx.tree(), panels);
         }
+        // Search (ADR-164).
+        let searching = self.searching();
+        if searching && !alerting && !modal && !prefs_open && !adding && !helping {
+            self.search_frame(dt, &input, escape, ctx);
+        }
         self.watch_theme_file(ctx.tree(), panels);
         let command = input.is_key_down(Key::LeftControl)
             || input.is_key_down(Key::RightControl)
@@ -6617,6 +6650,7 @@ impl Node for EditorApp {
             || prefs_open
             || adding
             || helping
+            || searching
             || self.reviewing()
             || self.replay_listing();
         let escape = escape && !modal;
@@ -6675,6 +6709,16 @@ impl Node for EditorApp {
                     input.mouse_wheel = Vec2::ZERO;
                 } else if self.pick_frame(&input, ctx.render()) {
                     input = without_buttons(&input);
+                } else {
+                    // Nor is a press on the editor's own buttons, until
+                    // it is let go.
+                    let own = !self.over_game(input.mouse_pos)
+                        || menu_up
+                        || self.covered(ctx.tree(), panels, input.mouse_pos);
+                    let layout = &self.layout;
+                    input = self
+                        .presses
+                        .game(input, own, |p| layout.preview().contains(p));
                 }
                 // Held (F7): no frame, unless steps were asked; a step is
                 // one fixed step (ADR-159). A client's frames use its
@@ -6959,6 +7003,7 @@ impl Node for EditorApp {
                 }
                 if ctrl
                     && !shift
+                    && !down(&[Key::LeftAlt, Key::RightAlt])
                     && pressed(Key::F)
                     && let Some(r) = node_mut::<UiRoot>(tree, panels.ui_root)
                 {
@@ -7313,6 +7358,65 @@ fn without_keys(input: &Input) -> Input {
     input
 }
 
+/// Whose the mouse's buttons and the fingers that are down are: the
+/// game's or the editor's, for as long as they are held.
+#[derive(Default)]
+struct Presses {
+    /// The buttons (left, right, middle) pressed on the editor.
+    buttons: [bool; 3],
+    /// The fingers that came down on it.
+    fingers: Vec<u64>,
+}
+
+impl Presses {
+    /// What the game gets of `input`, whose pointer is over the editor's
+    /// own parts when `own`; a finger is where `over_game` says not.
+    fn game(&mut self, mut input: Input, own: bool, over_game: impl Fn(Vec2) -> bool) -> Input {
+        let buttons = [
+            (
+                &mut input.mouse_left_pressed,
+                &mut input.mouse_left_down,
+                &mut input.mouse_left_released,
+            ),
+            (
+                &mut input.mouse_right_pressed,
+                &mut input.mouse_right_down,
+                &mut input.mouse_right_released,
+            ),
+            (
+                &mut input.mouse_middle_pressed,
+                &mut input.mouse_middle_down,
+                &mut input.mouse_middle_released,
+            ),
+        ];
+        for (held, (pressed, down, released)) in self.buttons.iter_mut().zip(buttons) {
+            if *pressed {
+                *held = own;
+            }
+            if std::mem::take(held) {
+                // Until it is up, with the frame that says so.
+                *held = *down;
+                (*pressed, *down, *released) = (false, false, false);
+            }
+        }
+        if own {
+            input.mouse_wheel = Vec2::ZERO;
+        }
+        let fingers = &mut self.fingers;
+        input.touch_points.retain(|t| {
+            if t.phase == TouchPhase::Started && !over_game(t.position) {
+                fingers.push(t.id);
+            }
+            let theirs = fingers.contains(&t.id);
+            if matches!(t.phase, TouchPhase::Ended | TouchPhase::Cancelled) {
+                fingers.retain(|id| *id != t.id);
+            }
+            !theirs
+        });
+        input
+    }
+}
+
 /// `input` with no mouse buttons or touches: what the game gets while
 /// the editor picks with the mouse (ADR-106). The pointer still moves.
 fn without_buttons(input: &Input) -> Input {
@@ -7556,6 +7660,7 @@ pub fn attach_editor(tree: &mut NodeTree, app: EditorApp) -> NodeId {
             .register::<ClassCard>()
             .register::<TopicList>()
             .register::<PageView>()
+            .register::<search_view::HitList>()
             .register::<image_view::PixelImage>()
             .register::<project_tab::NameLine>()
             .register::<procgen_view::NoiseThumbView>(),
@@ -7745,7 +7850,7 @@ pub(super) fn read_code(file: &std::path::Path) -> std::io::Result<String> {
 }
 
 /// Save a script's text with the line ends its file had.
-fn write_code(file: &std::path::Path, text: &str) -> std::io::Result<()> {
+pub(crate) fn write_code(file: &std::path::Path, text: &str) -> std::io::Result<()> {
     let windows = std::fs::read(file).is_ok_and(|old| old.windows(2).any(|w| w == b"\r\n"));
     if windows {
         write_file(file, text.replace('\n', "\r\n").as_bytes())

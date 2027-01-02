@@ -67,6 +67,22 @@ pub trait SceneEditor {
     fn check(&mut self, _path: Option<&str>) -> Result<Variant, String> {
         Err("this editor cannot check scripts".into())
     }
+    /// Where a text is in the game's files (ADR-164): `find`, and the
+    /// options of `editor.find_in_project`.
+    fn find_in_project(
+        &mut self,
+        _args: &std::collections::BTreeMap<String, Variant>,
+    ) -> Result<Variant, String> {
+        Err("the game's files are not open to this script".into())
+    }
+    /// What replacing `find` with `replace` changes, and with `apply` the
+    /// change itself (ADR-164).
+    fn replace_in_project(
+        &mut self,
+        _args: &std::collections::BTreeMap<String, Variant>,
+    ) -> Result<Variant, String> {
+        Err("the game's files are not open to this script".into())
+    }
     /// The open scene, if any.
     fn scene(&self) -> Option<String>;
     /// Every scene of the project, sorted.
@@ -190,6 +206,16 @@ pub const ENTRIES: &[(&str, &str, &str)] = &[
         "check",
         "editor.check(path?) -> { problems }",
         "Type checks the game's saved scripts, or the one at `path`: `{ file, line, column, severity, message }` each.",
+    ),
+    (
+        "find_in_project",
+        "editor.find_in_project(find, { match_case?, whole_word?, regex?, path?, limit? }?) -> table",
+        "Finds a text in the game's scripts, shaders, notes, scenes and data: `{ files = { { path, unsaved, matches = { { line, column, text } } } }, total, more, too_long }`. `path` keeps to a file or a folder; `limit` is 200 unless given. A match lies on one line. Text not saved yet in the Script view is what is searched.",
+    ),
+    (
+        "replace_in_project",
+        "editor.replace_in_project(find, replace, { match_case?, whole_word?, regex?, path?, leave_out?, apply? }?) -> table",
+        "What replacing a text in the scripts, shaders and notes would change, each match with its `new_text`; with `apply = true`, changes it. Scenes and data files are listed, never changed. `leave_out` lists files or places (`\"scripts/a.luau:12\"`) to keep. With `regex`, `$1` is a group. Files are written at once, but one with unsaved work in the Script view stays unsaved (`not_saved`). **Undo Replace** in the Search window puts them back.",
     ),
     (
         "show_shapes",
@@ -534,6 +560,24 @@ pub(crate) fn api<'scope, 'env, 'a: 'env, 'b: 'env>(
         "check",
         scope.create_function(move |lua, path: Option<String>| {
             let report = ed.borrow_mut().check(path.as_deref());
+            let report = report.map_err(|m| located(lua, m))?;
+            crate::bridge::to_lua(lua, &report)
+        })?,
+    )?;
+    t.set(
+        "find_in_project",
+        scope.create_function(move |lua, values: mlua::MultiValue| {
+            let args = named_args(lua, &["find"], values)?;
+            let report = ed.borrow_mut().find_in_project(&args);
+            let report = report.map_err(|m| located(lua, m))?;
+            crate::bridge::to_lua(lua, &report)
+        })?,
+    )?;
+    t.set(
+        "replace_in_project",
+        scope.create_function(move |lua, values: mlua::MultiValue| {
+            let args = named_args(lua, &["find", "replace"], values)?;
+            let report = ed.borrow_mut().replace_in_project(&args);
             let report = report.map_err(|m| located(lua, m))?;
             crate::bridge::to_lua(lua, &report)
         })?,

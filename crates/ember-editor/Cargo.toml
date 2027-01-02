@@ -33,6 +33,8 @@ alacritty_terminal.workspace = true
 # The bridge (D6, ADR-103): MCP's JSON-RPC, and the session's token.
 serde_json.workspace = true
 getrandom.workspace = true
+# Find in Project (ADR-164).
+regex.workspace = true
 corosensei = "0.3.4"
 
 # The Output panel's timestamps in local time (D7.3).

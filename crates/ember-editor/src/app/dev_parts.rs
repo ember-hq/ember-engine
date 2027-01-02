@@ -96,6 +96,7 @@ impl EditorApp {
             get(p.alert)
                 .and_then(|n| n.downcast_ref::<super::alert::UnsavedAlert>())
                 .map(|a| a.alert.card),
+            self.search_window().map(|s| s.card),
         ];
         let dialog = cards
             .into_iter()

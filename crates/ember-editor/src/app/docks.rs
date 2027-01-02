@@ -15,7 +15,7 @@
 //!   (the bottom dock on its top edge); a double click puts the default
 //!   size back.
 //! - **Hide and show:** the toolbar's dock buttons, View menu items and
-//!   shortcuts (Cmd+B left, Opt+Cmd+B right, Cmd+J bottom, Shift+Cmd+F
+//!   shortcuts (Cmd+B left, Opt+Cmd+B right, Cmd+J bottom, Opt+Cmd+F
 //!   the scene alone; Ctrl for Cmd off macOS). A hidden side dock leaves
 //!   a [`RAIL_W`] rail of its tabs' icons, a hidden bottom dock a
 //!   [`STRIP_H`] strip of its tabs' names: a click shows the dock on
@@ -195,7 +195,7 @@ pub struct DockLayout {
     pub left_tab: LeftTab,
     pub right_tab: RightTab,
     pub bottom_tab: BottomTab,
-    /// Shift+Cmd+F hid the docks: which were shown, for the next press
+    /// Opt+Cmd+F hid the docks: which were shown, for the next press
     /// to bring back. Not saved.
     pub scene_only: Option<[bool; 3]>,
 }
@@ -307,7 +307,7 @@ impl DockLayout {
         self.set_shown(side, on);
     }
 
-    /// Shift+Cmd+F: hide every dock; again, bring back those it hid.
+    /// Opt+Cmd+F: hide every dock; again, bring back those it hid.
     /// With every dock already hidden, it shows them all.
     pub fn toggle_scene_only(&mut self) {
         match self.scene_only.take() {
@@ -871,8 +871,8 @@ impl super::EditorApp {
     }
 
     /// The dock shortcuts in this frame's keys: Cmd+B (left), Opt+Cmd+B
-    /// (right), Cmd+J (bottom), Shift+Cmd+F (the scene alone); Ctrl for
-    /// Cmd off macOS. Heard while playing too; not while the shell has
+    /// (right), Cmd+J (bottom), Opt+Cmd+F (the scene alone), Shift+Cmd+F
+    /// (Search); Ctrl for Cmd off macOS. Heard while playing too; not while the shell has
     /// the keys.
     pub(super) fn dock_keys(
         &self,
@@ -903,8 +903,11 @@ impl super::EditorApp {
         if input.is_key_pressed(Key::J) && !shift && !alt {
             out.push(EditorCommand::ToggleDock(DockSide::Bottom));
         }
-        if input.is_key_pressed(Key::F) && shift && !alt {
+        if input.is_key_pressed(Key::F) && alt && !shift {
             out.push(EditorCommand::SceneOnly);
+        }
+        if input.is_key_pressed(Key::F) && shift && !alt {
+            out.push(EditorCommand::FindInProject);
         }
         out
     }

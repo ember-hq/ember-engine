@@ -26,6 +26,16 @@ use ember_servers::host::{FetchStep, Fetched, Host};
 /// A winit window drawn with wgpu.
 pub struct Winit;
 
+static SMALLEST: std::sync::Mutex<Option<(u32, u32)>> = std::sync::Mutex::new(None);
+
+impl Winit {
+    /// Windows opened from now on cannot be made smaller than this, in
+    /// logical pixels: for a tool whose panels need the room.
+    pub fn smallest_window(width: u32, height: u32) {
+        *SMALLEST.lock().unwrap_or_else(|e| e.into_inner()) = Some((width, height));
+    }
+}
+
 impl Host for Winit {
     type Renderer = WgpuRenderer;
 

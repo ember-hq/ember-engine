@@ -78,6 +78,8 @@ const KEYS: &[(&str, Key)] = &[
     ("Equal", Key::Equal),
     ("Minus", Key::Minus),
     ("Comma", Key::Comma),
+    ("BracketLeft", Key::BracketLeft),
+    ("BracketRight", Key::BracketRight),
     ("ShiftLeft", Key::LeftShift),
     ("ShiftRight", Key::RightShift),
     ("ControlLeft", Key::LeftControl),
@@ -348,7 +350,7 @@ mod tests {
         let mut e = Events::new();
         e.press(press("KeyQ", "a"));
         e.press(press("Enter", "Enter"));
-        e.press(press("BracketLeft", "Dead"));
+        e.press(press("IntlRo", "Dead"));
         let i = seen(&mut e);
         assert_eq!(i.keys_pressed, [Key::Q, Key::Enter]);
         assert_eq!(i.chars_typed, ['a'], "the layout's letter");

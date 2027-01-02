@@ -81,6 +81,8 @@ vorbis_rs = "0.5"
 # token from the system's randomness. Both were already in the tree.
 serde_json = "1"
 getrandom  = "0.4"
+# Find in Project (ADR-164): its two halves were already in the tree.
+regex = "1"
 # The Output panel's local clock (D7.3): already in the tree
 # (alacritty_terminal).
 libc = "0.2"

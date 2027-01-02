@@ -139,6 +139,17 @@ impl DebugView {
         }
     }
 
+    /// The scripts with breakpoints that are `deleted`, a file or a
+    /// folder, or in it.
+    pub(super) fn of_deleted(&self, deleted: &str) -> Vec<String> {
+        let gone = |path: &str| {
+            path.strip_prefix(deleted)
+                .is_some_and(|rest| rest.is_empty() || rest.starts_with('/'))
+        };
+        let paths = self.breakpoints.keys().filter(|p| gone(p)).cloned();
+        paths.collect()
+    }
+
     /// Files moved: `follow` gives a path its new name.
     pub(super) fn follow_rename(&mut self, follow: impl Fn(&mut String) -> bool) {
         for (mut path, list) in std::mem::take(&mut self.breakpoints) {

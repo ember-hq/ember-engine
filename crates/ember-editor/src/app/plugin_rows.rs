@@ -346,8 +346,11 @@ impl EditorApp {
         };
         let from = self.doc.path().map(std::path::Path::to_path_buf);
         let revision = self.doc.revision();
-        let (reply, replaced) =
-            self.with_lent(|classes, lent| plugin_editors::act(classes, lent, ask));
+        let open = self.open_texts(ctx.tree());
+        let ((reply, replaced), texts) = crate::find::lending(open, || {
+            self.with_lent(|classes, lent| plugin_editors::act(classes, lent, ask))
+        });
+        self.take_changes(ctx.tree(), &texts, None);
         let changed = self.doc.revision() != revision;
         let canvas = super::game_canvas(self.viewport, &self.layout);
         let mut rendering = ember_servers::Canvas::new(ctx.render(), canvas);
