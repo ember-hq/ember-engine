@@ -275,3 +275,80 @@ fn look_at(source: &'static str, line: u32, look: &'static str) -> Vec<String> {
     assert!(errors.is_empty(), "{errors:?}");
     seen.take()
 }
+
+/// Where "stop on errors" stops in `main`, two frames, and the errors left.
+fn errors_at(main: &'static str, util: &'static str, on: bool) -> (Vec<String>, Vec<String>) {
+    let seen = Rc::new(RefCell::new(Vec::new()));
+    let log = seen.clone();
+    let debugger = Debugger::new(move |stop| {
+        let top = &stop.frames[0];
+        let Reason::Error(said) = &stop.reason else {
+            panic!("{:?}", stop.reason);
+        };
+        let n = stop.eval(0, "n").map_or("-".into(), |a| a.value.value);
+        log.borrow_mut()
+            .push(format!("{}:{} n={n} {said}", top.path, top.line));
+        Resume::Continue
+    });
+    debugger.set_stop_on_error(on);
+    let host = LuaHost::from_sources([("scripts/main.luau", main), ("scripts/util.luau", util)])
+        .unwrap()
+        .with_debugger(&debugger);
+    let mut tree = NodeTree::with_root(Node2D::default());
+    tree.set_script(tree.root().unwrap(), ScriptRef::new("scripts/main.luau"));
+    let (mut render, mut audio, mut physics) =
+        (MockRenderer::new(), MockAudio::new(), LinearPhysics::new());
+    let input = Input::default();
+    let mut servers = Servers {
+        rendering: &mut render,
+        audio: &mut audio,
+        physics: &mut physics,
+        input: &input,
+        assets: None,
+        scripts: Some(&host),
+    };
+    tree.flush(&mut servers);
+    tree.process(&mut servers, 0.1);
+    let errors = tree.take_script_errors();
+    let errors = errors.iter().map(|e| format!("{e:?}")).collect();
+    (seen.take(), errors)
+}
+
+#[test]
+fn stops_where_an_error_is_raised() {
+    const MAIN: &str =
+        "function process(self, dt)\n  local n = 7\n  local a = nil\n  a.b = n\nend\n";
+    let (seen, errors) = errors_at(MAIN, "", true);
+    assert_eq!(seen.len(), 1, "{seen:?}");
+    assert!(seen[0].starts_with("scripts/main.luau:4 n=7 "), "{seen:?}");
+    assert!(seen[0].contains("nil"), "{seen:?}");
+    // The same error is told as without it.
+    let (none, plain) = errors_at(MAIN, "", false);
+    assert!(none.is_empty(), "{none:?}");
+    assert_eq!(errors.len(), 1);
+    assert_eq!(errors, plain);
+}
+
+#[test]
+fn stops_at_an_error_a_script_catches() {
+    const MAIN: &str = "function process(self, dt)\n  local ok, e = pcall(function(n)\n    error(\"no \" .. n)\n  end, 3)\n  self.said = e\n  assert(not ok)\nend\n";
+    let (seen, errors) = errors_at(MAIN, "", true);
+    assert_eq!(seen.len(), 1, "{seen:?}");
+    assert!(seen[0].starts_with("scripts/main.luau:3 n=3 "), "{seen:?}");
+    assert!(seen[0].ends_with("no 3"), "{seen:?}");
+    assert!(errors.is_empty(), "{errors:?}");
+}
+
+/// Once, where it is raised, not again in each script it goes up through.
+#[test]
+fn an_error_in_a_module_stops_once_in_the_module() {
+    const MAIN: &str = "local util = require(\"scripts/util\")\nfunction process(self, dt)\n  local n = 1\n  util.go(n)\nend\n";
+    const UTIL: &str = "local M = {}\nfunction M.go(n)\n  error(\"broken\")\nend\nreturn M\n";
+    let (seen, _) = errors_at(MAIN, UTIL, true);
+    assert_eq!(seen.len(), 1, "{seen:?}");
+    assert!(seen[0].starts_with("scripts/util.luau:3 n=1"), "{seen:?}");
+    const LOAD: &str = "local n = 5\nerror(\"broken\")\nreturn {}\n";
+    let (seen, _) = errors_at(MAIN, LOAD, true);
+    assert_eq!(seen.len(), 1, "{seen:?}");
+    assert!(seen[0].starts_with("scripts/util.luau:2 n=5"), "{seen:?}");
+}

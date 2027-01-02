@@ -723,7 +723,11 @@ impl LuaHost {
         node: &mut dyn Node,
         ctx: &mut NodeContext,
     ) -> mlua::Result<Value> {
-        let result = self.with_frame(instance, node, ctx, || function.call::<MultiValue>(args));
+        let debugger = self.shared.debugger.borrow().clone();
+        let result = self.with_frame(instance, node, ctx, || match debugger {
+            Some(debugger) => debugger.call::<MultiValue>(function, args),
+            None => function.call::<MultiValue>(args),
+        });
         Ok(result?.into_iter().next().unwrap_or(Value::Nil))
     }
 

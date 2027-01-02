@@ -21,6 +21,22 @@ use std::time::{Duration, Instant};
 
 /// Where the hook is kept for the VM's C callbacks.
 const HOOK: &CStr = c"ember.debug";
+/// Luau tells of an error before the stack is gone in a coroutine only, so
+/// "stop on errors" looks at it in a message handler: of every script the
+/// host runs, and of every `pcall`.
+const GUARD: &str = r#"
+local xpcall, pcall, error, on, seen = ...
+local function pass(ok, ...)
+    if ok then return ... end
+    error((...), 0)
+end
+return function(f, ...)
+    if on() then return xpcall(f, seen, ...) end
+    return pcall(f, ...)
+end, function(f, ...)
+    return pass(xpcall(f, seen, ...))
+end
+"#;
 /// The most entries of a table shown.
 const CHILDREN: usize = 100;
 
@@ -165,6 +181,10 @@ struct Inner {
     /// Inside the handler or an expression: nothing stops.
     busy: Cell<bool>,
     host: RefCell<Option<Host>>,
+    /// Runs a function so that its errors are seen ([`GUARD`]).
+    guard: RefCell<Option<Function>>,
+    /// The error last stopped at: it goes up through other scripts.
+    raised: RefCell<Option<String>>,
 }
 
 /// Breakpoints for a VM, and what to do at them. Give it to
@@ -219,9 +239,31 @@ impl Debugger {
             .set_optimization_level(0);
         lua.set_compiler(compiler);
         let inner: Weak<Inner> = Rc::downgrade(&self.0);
-        let hook = lua.create_function(move |lua, error: bool| {
+        let (on, seen) = (inner.clone(), inner.clone());
+        let on = lua.create_function(move |_, ()| {
+            Ok(on.upgrade().is_some_and(|inner| inner.stop_on_error.get()))
+        })?;
+        let seen = lua.create_function(move |lua, error: Value| {
+            if let Some(inner) = seen.upgrade() {
+                // What went wrong in the script matters more.
+                let _ = inner.stopped(lua, Some(error.clone()));
+            }
+            Ok(error)
+        })?;
+        let globals = lua.globals();
+        let global = |name: &str| globals.get::<Function>(name);
+        let (pcall, guard): (Function, Function) = lua.load(GUARD).set_name("=debug").call((
+            global("xpcall")?,
+            global("pcall")?,
+            global("error")?,
+            on,
+            seen,
+        ))?;
+        globals.set("pcall", pcall)?;
+        *self.0.guard.borrow_mut() = Some(guard);
+        let hook = lua.create_function(move |lua, (error, value): (bool, Value)| {
             if let Some(inner) = inner.upgrade() {
-                inner.stopped(lua, error)?;
+                inner.stopped(lua, error.then_some(value))?;
             }
             Ok(())
         })?;
@@ -234,6 +276,22 @@ impl Debugger {
                 (*callbacks).debugbreak = Some(at_line);
                 (*callbacks).debugprotectederror = Some(at_error);
             })
+        }
+    }
+
+    /// Call `function`, stopping at its errors when they are wanted.
+    pub(crate) fn call<R: mlua::FromLuaMulti>(
+        &self,
+        function: &Function,
+        mut args: mlua::MultiValue,
+    ) -> mlua::Result<R> {
+        let guard = self.0.guard.borrow().clone();
+        match guard.filter(|_| self.0.stop_on_error.get()) {
+            Some(guard) => {
+                args.push_front(Value::Function(function.clone()));
+                guard.call(args)
+            }
+            None => function.call(args),
         }
     }
 
@@ -250,6 +308,7 @@ impl Debugger {
 
     /// Set what changed since the last run.
     pub(crate) fn sync(&self, lua: &Lua) {
+        self.0.raised.borrow_mut().take();
         if self.0.dirty.replace(false) {
             self.0.place_all(lua);
         }
@@ -273,14 +332,20 @@ unsafe extern "C-unwind" fn at_error(state: *mut ffi::lua_State) {
 unsafe fn call_hook(state: *mut ffi::lua_State, error: bool) {
     // SAFETY: room is made first, and the stack is left as it was.
     unsafe {
-        if ffi::lua_checkstack(state, 4) == 0 {
+        if ffi::lua_checkstack(state, 5) == 0 {
             return;
         }
         let top = ffi::lua_gettop(state);
         ffi::lua_getfield(state, ffi::LUA_REGISTRYINDEX, HOOK.as_ptr());
         if ffi::lua_isfunction(state, -1) != 0 {
             ffi::lua_pushboolean(state, c_int::from(error));
-            ffi::lua_pcall(state, 1, 0, 0);
+            // The error is the last value of the thread it was raised in.
+            if error && top > 0 {
+                ffi::lua_pushvalue(state, top);
+            } else {
+                ffi::lua_pushnil(state);
+            }
+            ffi::lua_pcall(state, 2, 0, 0);
         }
         ffi::lua_settop(state, top);
     }
@@ -393,8 +458,16 @@ impl Inner {
         value.map_err(|e| crate::ScriptError::from(e).message)
     }
 
-    fn stopped(&self, lua: &Lua, error: bool) -> mlua::Result<()> {
-        if self.busy.get() || (error && !self.stop_on_error.get()) {
+    fn stopped(&self, lua: &Lua, error: Option<Value>) -> mlua::Result<()> {
+        if self.busy.get() || (error.is_some() && !self.stop_on_error.get()) {
+            return Ok(());
+        }
+        let error = match error {
+            Some(Value::Error(e)) => Some(crate::ScriptError::from(*e).message),
+            Some(value) => Some(value.to_string()?),
+            None => None,
+        };
+        if error.is_some() && *self.raised.borrow() == error {
             return Ok(());
         }
         let stack = walk(lua)?;
@@ -461,8 +534,9 @@ impl Inner {
             scopes.push(scope);
         }
 
-        let reason = if error {
-            Reason::Error(stack.get::<Option<String>>("error")?.unwrap_or_default())
+        let reason = if let Some(error) = error {
+            *self.raised.borrow_mut() = Some(error.clone());
+            Reason::Error(error)
         } else {
             let breakpoint = self
                 .placed
@@ -531,24 +605,15 @@ impl Inner {
     }
 }
 
-/// The running thread's Luau frames: `{ depth, error, frames = { { path,
+/// The running thread's Luau frames: `{ depth, frames = { { path,
 /// line, function, env, locals, upvalues } } }`.
 fn walk(lua: &Lua) -> mlua::Result<Table> {
     // SAFETY: only the stack of `state` is used, and one table is left on
     // it for mlua to take.
     unsafe {
         lua.exec_raw((), |state| {
-            let error = if ffi::lua_gettop(state) > 0 {
-                ffi::lua_tostring(state, -1)
-            } else {
-                std::ptr::null()
-            };
             ffi::lua_newtable(state);
             let result = ffi::lua_gettop(state);
-            if !error.is_null() {
-                ffi::lua_pushstring(state, error);
-                ffi::lua_setfield(state, result, c"error".as_ptr());
-            }
             ffi::lua_newtable(state);
             let frames = ffi::lua_gettop(state);
             let mut count = 0;

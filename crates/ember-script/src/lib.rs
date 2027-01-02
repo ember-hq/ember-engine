@@ -189,8 +189,10 @@ impl ScriptVm {
             .into_function()?;
         if let Some(debugger) = &self.debugger {
             debugger.loaded(&self.lua, path, source, &function);
+            debugger.call::<()>(&function, mlua::MultiValue::new())?;
+        } else {
+            function.call::<()>(())?;
         }
-        function.call::<()>(())?;
         Ok(Script {
             path: path.to_string(),
             env,

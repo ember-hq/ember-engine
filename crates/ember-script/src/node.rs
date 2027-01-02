@@ -318,7 +318,11 @@ pub(crate) fn methods(shared: &Rc<Shared>) -> mlua::Result<Table> {
                     let mut values = MultiValue::new();
                     values.push_back(Value::UserData(ud));
                     values.extend(args);
-                    return f.call::<Value>(values);
+                    let debugger = s.debugger.borrow().clone();
+                    return match debugger {
+                        Some(debugger) => debugger.call(&f, values),
+                        None => f.call::<Value>(values),
+                    };
                 }
                 let args = args_from_lua(lua, &args)?;
                 let result = s.with_ctx(|ctx, _| ctx.call_script(id, &method, args))?;

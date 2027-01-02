@@ -1579,6 +1579,7 @@ fn require(lua: &Lua, shared: &Rc<Shared>) -> mlua::Result<mlua::Function> {
             .and_then(|function| {
                 if let Some(debugger) = &debugger {
                     debugger.loaded(lua, &path, &text, &function);
+                    return debugger.call(&function, mlua::MultiValue::new());
                 }
                 function.call::<Value>(())
             });

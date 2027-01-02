@@ -829,6 +829,10 @@ pub struct EditorApp {
     placed: Option<EditorLayout>,
     /// The bottom tab scrolled into its strip, and the strip's width then.
     chip_shown: Option<(BottomTab, f32)>,
+    /// The open scripts not in the box: their caret, scroll and undo.
+    edits: std::collections::HashMap<String, ember_ui::widgets::TextEditState>,
+    /// The script whose text is in the box.
+    box_path: Option<String>,
     /// The console's lines and history (kept across Play), D2.
     pub console: crate::console::Console,
     /// Frames the console's line waits for the focus it asked for.
@@ -990,6 +994,8 @@ impl EditorApp {
             layout_saved: None,
             placed: None,
             chip_shown: None,
+            edits: Default::default(),
+            box_path: None,
             console: crate::console::Console::default(),
             console_focus_pending: 0,
             profiling_by_tab: false,
@@ -1275,7 +1281,7 @@ impl EditorApp {
             .collect();
         for i in dirty {
             let s = &mut self.scripts[i];
-            if let Err(e) = write_file(&dir.join(&s.path), s.text.as_bytes()) {
+            if let Err(e) = write_code(&dir.join(&s.path), &s.text) {
                 self.status = format!("Cannot export: {}: {e}", s.path);
                 return;
             }
@@ -1391,7 +1397,7 @@ impl EditorApp {
                 continue;
             }
             let s = &mut self.scripts[i];
-            if let Err(e) = write_file(&dir.join(&s.path), s.text.as_bytes()) {
+            if let Err(e) = write_code(&dir.join(&s.path), &s.text) {
                 self.status = format!("Cannot play in a window: {}: {e}", s.path);
                 self.output.push(OutputLine::Error(self.status.clone()));
                 return;
@@ -1609,6 +1615,19 @@ impl EditorApp {
         if !self.play_script {
             return false;
         }
+        // Escape in the Find field goes back to the code first.
+        let find = self.panels.and_then(|p| {
+            let v = panel_of::<ScriptPanel>(ctx.tree(), p.script).map(|v| (v.editor, v.find));
+            v.map(|(editor, find)| (p.ui_root, editor, find))
+        });
+        let mut escape = escape;
+        if let (true, Some((root, editor, find))) = (escape, find)
+            && let Some(r) = node_mut::<UiRoot>(ctx.tree(), root)
+            && r.focused() == Some(find)
+        {
+            r.request_focus(Some(editor));
+            escape = false;
+        }
         let back = escape || self.pending.contains(&Request::Command(C::ViewGame));
         if toggle || quit || back || ctx.input().close_requested {
             self.store_script_text(ctx.tree());
@@ -1628,6 +1647,22 @@ impl EditorApp {
             ) = request
             {
                 self.script_command(c, ctx);
+            } else if let Request::Command(C::SaveScript) = request {
+                if self.save_script(ctx.tree()) {
+                    self.push_scripts_to_play(false);
+                }
+            } else if let Request::Command(
+                c @ (C::FindInScript(_)
+                | C::CloseScript(_)
+                | C::ReloadScript
+                | C::ExternalScript
+                | C::ToggleNoteText
+                | C::FollowNoteLink(_)),
+            ) = request
+            {
+                self.script_command(c, ctx);
+                // The last one closed: back to the game.
+                self.play_script = !self.scripts.is_empty();
             } else if self.debug.paused()
                 && let Some(panels) = self.panels
                 && match &request {
@@ -1657,8 +1692,12 @@ impl EditorApp {
         self.store_script_text(tree);
         self.check_script(tree);
         let code = panel_of::<ScriptPanel>(tree, panels.script).map(|v| (v.editor, v.find));
+        let focused = node_mut::<UiRoot>(tree, panels.ui_root).and_then(|r| r.focused());
+        let in_field = focused.is_some_and(|f| tree.get_as::<TextInput>(f).is_some());
         if let Some((editor, find)) = code {
-            if let Some(e) = node_mut::<TextEdit>(tree, editor) {
+            if let Some(e) = node_mut::<TextEdit>(tree, editor)
+                && !in_field
+            {
                 if ctrl && pressed(Key::Z) && !shift {
                     e.undo();
                 }
@@ -1683,6 +1722,7 @@ impl EditorApp {
     /// Give the running game the open scripts' texts (the unsaved ones;
     /// the saved ones from their files) and reload what changed.
     fn push_scripts_to_play(&mut self, quiet_status: bool) {
+        self.tell_breakpoints();
         let Some(play) = self.play.as_mut() else {
             return;
         };
@@ -3583,7 +3623,7 @@ impl EditorApp {
         let read = if picture {
             image_view::Picture::load(&file).map(|p| (String::new(), Some(p)))
         } else {
-            std::fs::read_to_string(&file)
+            read_code(&file)
                 .map(|t| (t, None))
                 .map_err(|e| e.to_string())
         };
@@ -3647,12 +3687,23 @@ impl EditorApp {
     /// The current script's text, put in the text box: what the box
     /// holds is taken back as that script's text
     /// ([`Self::store_script_text`]), so the two must agree.
-    pub(super) fn fill_script_box(&self, tree: &mut NodeTree) {
+    pub(super) fn fill_script_box(&mut self, tree: &mut NodeTree) {
         if let (Some(p), Some(s)) = (self.panels, self.scripts.get(self.script_current))
             && let Some(editor) = node_mut::<ScriptPanel>(tree, p.script).map(|v| v.editor)
             && let Some(e) = node_mut::<TextEdit>(tree, editor)
         {
-            e.set_text(&s.text);
+            // Another script's caret and undo steps wait for it.
+            let here = self.box_path.as_ref() == Some(&s.path) && e.text() == s.text;
+            if !here {
+                let state = e.take_state();
+                if let Some(left) = self.box_path.replace(s.path.clone()) {
+                    self.edits.insert(left, state);
+                }
+                match self.edits.remove(&s.path) {
+                    Some(state) if state.text() == s.text => e.put_state(state),
+                    _ => e.set_text(&s.text),
+                }
+            }
             e.plain = s.view() != script_view::DocView::Code;
             e.errors.clear();
         }
@@ -3791,6 +3842,7 @@ impl EditorApp {
         ) {
             let text = e.text();
             if s.text != text {
+                self.debug.follow_edit(&s.path, &s.text, &text);
                 s.text = text;
             }
         }
@@ -3846,7 +3898,10 @@ impl EditorApp {
             Ok(_) => None,
             Err(e) => Some(e.lines().next().unwrap_or("").to_string()),
         };
-        let line = error.as_deref().and_then(error_line);
+        // In this file, or in one it requires.
+        let place = error.as_deref().and_then(error_place);
+        let here = place.is_none_or(|(file, _)| file == path);
+        let line = error.as_deref().filter(|_| here).and_then(error_line);
         self.script_error = error.unwrap_or_default();
         if let Some(p) = self.panels
             && let Some(editor) = panel_of::<ScriptPanel>(tree, p.script).map(|v| v.editor)
@@ -3889,11 +3944,14 @@ impl EditorApp {
             return false;
         };
         let file = root.join(&s.path);
-        match write_file(&file, s.text.as_bytes()) {
+        match write_code(&file, &s.text) {
             Ok(()) => {
                 s.saved = s.text.clone();
                 s.stamp = std::fs::metadata(&file).and_then(|m| m.modified()).ok();
                 let path = s.path.clone();
+                if self.play_window.is_some() {
+                    self.tell_breakpoints();
+                }
                 self.assist.forget();
                 self.shaders_saved |= path.ends_with(".eshader");
                 self.script_infos.remove(&path);
@@ -3941,7 +3999,7 @@ impl EditorApp {
                 }
                 continue;
             }
-            let Ok(text) = std::fs::read_to_string(&file) else {
+            let Ok(text) = read_code(&file) else {
                 continue;
             };
             if text == s.saved {
@@ -3955,6 +4013,7 @@ impl EditorApp {
                     s.path
                 );
             } else {
+                self.debug.follow_edit(&s.path, &s.text, &text);
                 s.text = text.clone();
                 s.saved = text;
                 self.status = format!("{} changed outside: reloaded", s.path);
@@ -4036,6 +4095,11 @@ impl EditorApp {
                     return;
                 }
                 let path = self.scripts.remove(i).path;
+                // Its undo steps go with it.
+                self.edits.remove(&path);
+                if self.box_path.as_ref() == Some(&path) {
+                    self.box_path = None;
+                }
                 self.status = format!("Closed {path}");
                 if self.scripts.is_empty() {
                     self.script_view = false;
@@ -4061,8 +4125,9 @@ impl EditorApp {
                     return;
                 };
                 let file = root.join(&s.path);
-                match std::fs::read_to_string(&file) {
+                match read_code(&file) {
                     Ok(text) => {
+                        self.debug.follow_edit(&s.path, &s.text, &text);
                         s.text = text.clone();
                         s.saved = text;
                         s.stamp = std::fs::metadata(&file).and_then(|m| m.modified()).ok();
@@ -4098,7 +4163,11 @@ impl EditorApp {
                 let found =
                     node_mut::<TextEdit>(tree, editor).is_some_and(|e| e.find_next(&needle));
                 if found {
-                    if let Some(r) = node_mut::<UiRoot>(tree, p.ui_root) {
+                    // Enter again in the field finds the next one.
+                    let find = panel_of::<ScriptPanel>(tree, p.script).map(|v| v.find);
+                    if let Some(r) = node_mut::<UiRoot>(tree, p.ui_root)
+                        && r.focused() != find
+                    {
                         r.request_focus(Some(editor));
                     }
                     self.status.clear();
@@ -5358,10 +5427,11 @@ impl EditorApp {
             && (!self.game_here() || self.play_script)
             && !self.scripts.is_empty();
         // What does not compile, else what the checker finds.
-        let error = if self.script_error.is_empty() {
-            self.assist.listed.first().cloned().unwrap_or_default()
+        let (error, tone) = if self.script_error.is_empty() {
+            let first = self.assist.listed.first().cloned();
+            first.unwrap_or((String::new(), style::Tone::Error))
         } else {
-            self.script_error.clone()
+            (self.script_error.clone(), style::Tone::Error)
         };
         let view = self
             .scripts
@@ -5380,7 +5450,7 @@ impl EditorApp {
             None
         };
         with_panel::<ScriptPanel>(ctx, p.script, |v, ctx| {
-            v.show(ctx, shown, &tabs, &error, view);
+            v.show(ctx, shown, &tabs, (&error, tone), view);
             if let Some(z) = zoom
                 && let Some(img) = node_mut::<image_view::PixelImage>(ctx.tree(), v.picture)
             {
@@ -5951,6 +6021,14 @@ impl EditorApp {
         for s in &mut self.scripts {
             follow(&mut s.path);
         }
+        if let Some(path) = self.box_path.as_mut() {
+            follow(path);
+        }
+        for (mut path, state) in std::mem::take(&mut self.edits) {
+            follow(&mut path);
+            self.edits.insert(path, state);
+        }
+        self.debug.follow_rename(follow);
         if let Some(d) = self.sprites.as_mut() {
             follow(&mut d.path);
             follow(&mut d.saved.texture);
@@ -6808,13 +6886,20 @@ impl Node for EditorApp {
         } else if scripting {
             let code = panel_of::<ScriptPanel>(tree, panels.script).map(|v| (v.editor, v.find));
             if let Some((editor, find)) = code {
-                if let Some(e) = node_mut::<TextEdit>(tree, editor) {
+                if let Some(e) = node_mut::<TextEdit>(tree, editor).filter(|_| !in_field) {
                     if undo {
                         e.undo();
                     }
                     if redo {
                         e.redo();
                     }
+                }
+                // Escape in the Find field goes back to the code.
+                if pressed(Key::Escape)
+                    && focused == Some(find)
+                    && let Some(r) = node_mut::<UiRoot>(tree, panels.ui_root)
+                {
+                    r.request_focus(Some(editor));
                 }
                 if ctrl
                     && !shift
@@ -7597,6 +7682,30 @@ pub const BUILTIN_SIGNALS: &[(&str, &[&str])] = &[
     ("SurfaceLayer2D", &["surface_needed", "surface_changed"]),
     ("Matter2D", &["matter_needed", "ice_creaked", "ice_broke"]),
 ];
+
+/// A script's text, its lines ended by `\n` whatever the file has.
+pub(super) fn read_code(file: &std::path::Path) -> std::io::Result<String> {
+    std::fs::read_to_string(file).map(|t| t.replace("\r\n", "\n"))
+}
+
+/// Save a script's text with the line ends its file had.
+fn write_code(file: &std::path::Path, text: &str) -> std::io::Result<()> {
+    let windows = std::fs::read(file).is_ok_and(|old| old.windows(2).any(|w| w == b"\r\n"));
+    if windows {
+        write_file(file, text.replace('\n', "\r\n").as_bytes())
+    } else {
+        write_file(file, text.as_bytes())
+    }
+}
+
+/// The file and the line (from 1) `message` names: `scripts/x.luau:12:`.
+pub(super) fn error_place(message: &str) -> Option<(&str, usize)> {
+    message.split_whitespace().find_map(|word| {
+        let (path, line) = word.strip_suffix(':')?.rsplit_once(':')?;
+        let code = path.ends_with(".luau") || path.ends_with(".eshader");
+        code.then_some((path, line.parse().ok()?))
+    })
+}
 
 /// The line (from 0) a Luau error names: `file:12: …` or
 /// `[string "…"]:12: …`.

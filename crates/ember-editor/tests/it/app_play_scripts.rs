@@ -517,3 +517,38 @@ fn a_shader_saved_while_playing_reloads_and_a_broken_one_is_an_error() {
         texts(&e)
     );
 }
+
+/// The Script tab's own buttons work while a game plays.
+#[test]
+fn the_script_tabs_buttons_work_while_playing() {
+    let (mut e, dir) = editor();
+    key(&mut e, Key::F6);
+    app_mut(&mut e).request(EditorCommand::OpenScriptFile("scripts/level.luau".into()));
+    settle(&mut e);
+    let editor = panel::<ember_editor::app::ScriptPanel>(&e.tree)
+        .unwrap()
+        .editor;
+    let code = |e: &mut Editor| {
+        let code = e.tree.get_as_mut::<ember_ui::TextEdit>(editor).unwrap();
+        (code.caret(), code.text())
+    };
+    e.tree
+        .get_as_mut::<ember_ui::TextEdit>(editor)
+        .unwrap()
+        .set_text(FIXED);
+    app_mut(&mut e).request(EditorCommand::SaveScript);
+    settle(&mut e);
+    let saved = std::fs::read_to_string(dir.join("scripts/level.luau")).unwrap();
+    assert_eq!(saved, FIXED);
+    assert!(texts(&e).contains(&"Reloaded scripts/level.luau".to_string()));
+    let before = code(&mut e).0;
+    app_mut(&mut e).request(EditorCommand::FindInScript("fixed".into()));
+    settle(&mut e);
+    assert_ne!(code(&mut e).0, before);
+    // The last tab closed: the game again.
+    app_mut(&mut e).request(EditorCommand::CloseScript(0));
+    settle(&mut e);
+    assert!(app(&e).scripts.is_empty());
+    assert!(app(&e).play_session().is_some());
+    assert!(texts(&e).contains(&"fixed".to_string()), "{:?}", texts(&e));
+}

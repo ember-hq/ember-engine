@@ -512,7 +512,7 @@ impl EditorApp {
                 }
                 Kind::Script => {
                     let file = root.join(&item.rel);
-                    let on_disk = std::fs::read_to_string(&file).unwrap_or_default();
+                    let on_disk = super::read_code(&file).unwrap_or_default();
                     let stamp = std::fs::metadata(&file).and_then(|m| m.modified()).ok();
                     match self.scripts.iter_mut().find(|s| s.path == item.rel) {
                         Some(s) => s.text = text,
