@@ -151,7 +151,9 @@ machines: {
 },
 ```
 
-Set the player's `machine` to `hero`, then tell it what happens:
+Set the player's `machine` to `hero`, then tell it what happens (a
+`StateMachine` node runs the same machine for a script instead: a guard's
+mind, a boss's phases; see [state-machines.md](state-machines.md)):
 
 ```lua
 local anim = self:get_node("Anim")

@@ -159,6 +159,36 @@ The tree's clock.
 | `time.real_delta() → number` | This step's seconds before the time scale: it keeps going while `tree.set_time_scale(0)` freezes the game (a hit-stop), for a script's own timers. |
 | `time.real_now() → number` | Seconds of real time the tree has run, the time scale aside. |
 
+## `task`
+
+Code that waits without stopping the game (ADR-166): cutscenes, attacks in steps, tutorials. A task belongs to the script that started it: it stands still while the node is paused, is dropped with it, and its errors are the script's. Luau's own `coroutine` library is there too. See docs/guides/tasks.md.
+
+| Call | |
+|---|---|
+| `task.start(fn: (...any) -> (), …) → any` | Runs `fn` with the other arguments as a task: now, until its first wait. Gives the task back, for `task.stop` and `task.is_running`. |
+| `task.stop(t: any)` | Ends a task where it waits. Nothing happens for one that is over. A task that stops itself goes on until its next wait: write `return` instead. |
+| `task.is_running(t: any) → boolean` | Whether the task is not over: it runs or waits. |
+| `task.wait(seconds: number?) → number` | In a task: goes on after that much game time, or in the next frame without `seconds`. Returns the `dt` of the frame it goes on in, as `process` gets it. |
+| `task.wait_signal(source: any, signal: string, timeout: number?) → (boolean, ...any)` | In a task: goes on when `source` (a node, or a path from this one) emits the signal. Returns `true` and the signal's arguments, or `false` once `timeout` seconds have passed. |
+| `task.wait_until(done: () -> boolean, timeout: number?) → boolean` | In a task: goes on once `done()` is true, asked now and then every frame. Returns `true`, or `false` once `timeout` seconds have passed. |
+
+## `paint`
+
+Drawing from a script (ADR-166), in its `draw(self)`: a function the engine calls once a frame, after everything has moved. Places are in the node's own space (a UI control's from its top left); what it draws lies over the node and under its children, and stays until the next `draw`. Colours are `{ r =, g =, b =, a = }`, white without one; an `outline` is how wide the shape's line is, filled without one. See docs/guides/drawing.md.
+
+| Call | |
+|---|---|
+| `paint.line(from: vector, to: vector, color: any, width: number?)` | A straight line, 1 wide without `width`. |
+| `paint.polyline(points: { vector }, color: any, opts: { width: number?, end_width: number?, end_color: any, closed: boolean?, joint: string?, cap: string?, dash: number?, gap: number?, dash_offset: number? }?)` | A line through a list of points. `opts` takes `width`, `end_width`, `end_color`, `closed`, `joint` (`"Sharp"`, `"Bevel"`, `"Round"`), `cap` (`"Flat"`, `"Square"`, `"Round"`), `dash`, `gap` and `dash_offset`, as a `Line2D` has them. |
+| `paint.rect(center: vector, size: vector, color: any, outline: number?)` | A rectangle. |
+| `paint.circle(center: vector, radius: number, color: any, outline: number?)` | A circle. |
+| `paint.arc(center: vector, radius: number, from: number, to: number, color: any, width: number?)` | A part of a circle's line between two angles, in radians: 0 is right, and more goes clockwise. A cooldown, a gauge. |
+| `paint.polygon(points: { vector }, color: any, outline: number?)` | The shape between a list of points. It may bend inwards, but not cross itself. |
+| `paint.text(text: any, pos: vector, color: any, opts: { size: number?, align: string?, font: string? }?)` | Text, its top at `pos`; a line break starts a new line. `opts` takes `size` (16), `align` (`"Left"`, `"Center"`, `"Right"` of `pos`) and `font` (a file). |
+| `paint.picture(path: string, center: vector, opts: { size: vector?, color: any, region_position: vector?, region_size: vector?, flip_h: boolean?, flip_v: boolean?, filter: string? }?)` | A picture from a file. `opts` takes `size` (its own without one), `color` (a tint), `region_position` and `region_size` (a part of it, in its pixels), `flip_h`, `flip_v` and `filter` (`"Nearest"` keeps pixel art sharp; it is set for the file, wherever it shows). |
+| `paint.place(pos: vector?, rotation: number?, scale: any)` | Moves, turns (radians) and scales everything drawn after it in this `draw`. Without arguments it is back to the node's own space. |
+| `paint.size() → vector` | How big the node is in its own space: a control's laid-out size, a sprite's picture. `vec2(0, 0)` for a node without a size. |
+
 ## `perf`
 
 The profiler (v0.4 D3): where the last frame's time went, in milliseconds. Reading it turns it on; the editor's Profiler tab shows the same.
@@ -344,6 +374,12 @@ On a node of that class only. A script's own field or function of the same name 
 | AnimationPlayer | `player:set_param(name: string, value: any)` | Sets what machine transitions ask about; `nil` unsets it. |
 | AnimationPlayer | `player:param(name: string) → any` | What `set_param` set, or `nil`. |
 | AnimationPlayer | `player:trigger(name: string)` | Pulls a trigger: it stays pulled until a transition takes it. |
+| StateMachine | `machine:go(state: string)` | Goes to that state at the end of this frame, whatever the transitions say. The state it is in starts over. An error for a state the machine does not have. |
+| StateMachine | `machine:state() → string` | The state it is in; `""` before its first step. |
+| StateMachine | `machine:time() → number` | Seconds in that state. Transitions ask about it as `time`. |
+| StateMachine | `machine:set_param(name: string, value: any)` | Sets what the transitions ask about; `nil` unsets it. |
+| StateMachine | `machine:param(name: string) → any` | What `set_param` set, or `nil`. |
+| StateMachine | `machine:trigger(name: string)` | Pulls a trigger: it stays pulled until a transition takes it. |
 | Bone2D | `bone:reset_pose()` | Goes back to the rest pose, or without one to the pose it had when the game started. |
 | AnimatedSprite | `sprite:play(clip: string?)` | Plays a clip: another one from its start, the one playing goes on undisturbed. An error for a clip it does not have. |
 | AnimatedSprite | `sprite:restart()` | Plays the clip again from its first frame. |
@@ -494,6 +530,7 @@ Connect a script function to them by name: `self:connect("Start", "clicked", "on
 | `ice_broke` | Matter2D | the body that broke the ice |
 | `arrived` | NavAgent2D | — |
 | `blocked` | NavAgent2D | — |
+| `state_changed` | StateMachine | the state it left (`""` at first), the one it is in |
 | `clicked` | Button | — |
 | `text_changed` | TextInput | the text |
 | `text_submitted` | TextInput | the text (Enter) |
@@ -978,6 +1015,31 @@ What `h.name` reads and writes on each built-in class, with its kind, its defaul
 | `z` | number | `0` | Where it is drawn among the others, for its glow: it brightens what has a lower z. |
 | `visible` | bool | `true` | Off hides the node and its children. They still run. |
 
+### Line2D
+
+| Property | Kind | Default | What it does |
+|---|---|---|---|
+| `position` | vector | `vec2(0, 0)` | Where the node is, in pixels from its parent's origin. |
+| `rotation` | number | `0` | How far the node is turned, in radians. Positive turns clockwise. |
+| `scale` | vector | `vec2(1, 1)` | How big the node is drawn on each axis: 1 is its own size, -1 flips it. |
+| `points` | array | `Array([Vec2(-32.0,0.0),Vec2(32.0,0.0)])` | The points it goes through, in the node's own space. |
+| `closed` | bool | `false` | On: it goes from the last point back to the first. |
+| `width` | number | `4` | How wide it is, in pixels. |
+| `end_width` | number | `-1` | How wide it is at its end. Below 0: as at its start. |
+| `color` | color | `{ r = 1, g = 1, b = 1, a = 1 }` | The line's colour. |
+| `gradient` | bool | `false` | On: the colour goes to end_color along the line. |
+| `end_color` | color | `{ r = 1, g = 1, b = 1, a = 1 }` | The colour at its end, when gradient is on. |
+| `joint` | string | `"Sharp"` | How it turns a corner: pointed, cut flat or round. |
+| `cap` | string | `"Flat"` | How it ends: at the point, half its width past it, or round. |
+| `dash` | number | `0` | How long each dash is, in pixels. 0: a whole line. |
+| `gap` | number | `8` | How long the space between two dashes is, in pixels. |
+| `dash_offset` | number | `0` | Moves the dashes along the line: change it over time for marching ants. |
+| `blend` | string | `"Alpha"` | How it mixes with what is under it: Alpha lays it over, Add makes it glow, Multiply darkens, Screen lightens softly. |
+| `material` | string | `""` | The shader it is drawn through: a built-in (outline, flash, dissolve, water, crt, palette_swap) or a project .eshader file. Empty: none. |
+| `material_params` | table | `{}` | The values the scene gives the shader's parameters, by name. The others keep the shader's defaults. |
+| `visible` | bool | `true` | Off hides the node and its children. They still run. |
+| `z` | number | `0` | Draw order: higher draws on top. It adds to the parent's z; nodes with the same z draw in tree order. |
+
 ### Matter2D
 
 | Property | Kind | Default | What it does |
@@ -1255,6 +1317,24 @@ What `h.name` reads and writes on each built-in class, with its kind, its defaul
 | `rotates` | bool | `true` | On: it turns to face the way it moves. |
 | `looping` | bool | `true` | On: it starts over at the other end. Off: it stops at an end and emits path_ended. |
 
+### Polygon2D
+
+| Property | Kind | Default | What it does |
+|---|---|---|---|
+| `position` | vector | `vec2(0, 0)` | Where the node is, in pixels from its parent's origin. |
+| `rotation` | number | `0` | How far the node is turned, in radians. Positive turns clockwise. |
+| `scale` | vector | `vec2(1, 1)` | How big the node is drawn on each axis: 1 is its own size, -1 flips it. |
+| `points` | array | `Array([Vec2(0.0,-24.0),Vec2(28.0,20.0),Vec2(-28.0,20.0)])` | Its corners in order, in the node's own space. |
+| `color` | color | `{ r = 1, g = 1, b = 1, a = 1 }` | What it is filled with. Clear: only the outline. |
+| `outline_width` | number | `0` | How wide the outline is, in pixels, half of it outside. 0: none. |
+| `outline_color` | color | `{ r = 0, g = 0, b = 0, a = 1 }` | The outline's colour. |
+| `blend` | string | `"Alpha"` | How it mixes with what is under it: Alpha lays it over, Add makes it glow, Multiply darkens, Screen lightens softly. |
+| `material` | string | `""` | The shader it is drawn through: a built-in (outline, flash, dissolve, water, crt, palette_swap) or a project .eshader file. Empty: none. |
+| `material_params` | table | `{}` | The values the scene gives the shader's parameters, by name. The others keep the shader's defaults. |
+| `casts_shadow` | bool | `false` | On: it stops the light of a Light2D whose shadows are on. |
+| `visible` | bool | `true` | Off hides the node and its children. They still run. |
+| `z` | number | `0` | Draw order: higher draws on top. It adds to the parent's z; nodes with the same z draw in tree order. |
+
 ### ProgressBar
 
 | Property | Kind | Default | What it does |
@@ -1497,6 +1577,17 @@ What `h.name` reads and writes on each built-in class, with its kind, its defaul
 | `strip_height` | number | `1` | How tall each strip is, in texture pixels, while it bends or waves. 1 bends smoothest; more draws fewer strips. |
 | `visible` | bool | `true` | Off hides the node and its children. They still run. |
 | `z` | number | `0` | Draw order: higher draws on top. It adds to the parent's z; nodes with the same z draw in tree order. |
+
+### StateMachine
+
+| Property | Kind | Default | What it does |
+|---|---|---|---|
+| `file` | string | `""` | The animation file (.eanim) the machine is in. |
+| `machine` | string | `""` | The machine in the file. Empty: its first. |
+| `target` | string | `".."` | The node whose script has the states' functions, as a path from this node (.. is its parent). |
+| `player` | string | `""` | The AnimationPlayer that plays the states' animations, as a path from this node. Empty: none, and "at end" does not wait. |
+| `running` | bool | `true` | Off: it stays as it is, and calls nothing. |
+| `physics` | bool | `false` | On: it runs with the physics steps, as physics_process does. |
 
 ### StaticBody2D
 

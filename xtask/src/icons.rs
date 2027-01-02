@@ -243,19 +243,22 @@ fn sheet(sources: &[Source], scale: u32) -> Result<(u32, u32, Vec<u8>), String> 
 
 /// Node classes with no picture of their own: another node's, until the
 /// sheet and `Icon` may grow (0.7).
-const BORROWED: [(&str, &str); 12] = [
+const BORROWED: [(&str, &str); 15] = [
     ("AnimationPlayer", "Tween"),
     ("AudioListener2D", "AudioPlayer"),
     ("Bone2D", "Path2D"),
     ("Dissolve2D", "ScreenEffect"),
     ("Grains2D", "Particles2D"),
+    ("Line2D", "Shape2D"),
     ("Matter2D", "NoiseLayer"),
     ("Mesh2D", "Sprite"),
     ("NavAgent2D", "KinematicBody2D"),
     ("NavMap2D", "Area2D"),
+    ("Polygon2D", "Shape2D"),
     ("Reach2D", "Node2D"),
     ("Skeleton2D", "Node2D"),
     ("Spring2D", "Path2D"),
+    ("StateMachine", "Node"),
 ];
 
 /// One icon drawn into a `cell`-pixel square: its alpha. Errors when it

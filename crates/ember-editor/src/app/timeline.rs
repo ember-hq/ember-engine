@@ -8,11 +8,11 @@ use super::{BottomTab, EditorApp};
 use crate::animations;
 use crate::icons::{Icon, Picture, class_picture};
 use ember_core::Variant;
-use ember_scene::AnimationPlayer;
 use ember_scene::NodeId;
 use ember_scene::animation::{
     Animation, AnimationFile, AnimationRepeat, KeyData, KeyEase, Track, TrackId, sample,
 };
+use ember_scene::{AnimationPlayer, StateMachine};
 use std::collections::BTreeMap;
 use std::path::Path;
 
@@ -41,8 +41,10 @@ const LOOK: f32 = 0.25;
 
 #[derive(Debug, Default)]
 pub struct Timeline {
-    /// The `AnimationPlayer` whose file is shown.
+    /// The `AnimationPlayer` or the `StateMachine` whose file is shown.
     pub player: Option<NodeId>,
+    /// It is a `StateMachine`.
+    pub scripted: bool,
     /// Its file, from the project folder.
     pub file: String,
     pub animation: String,
@@ -255,7 +257,8 @@ impl EditorApp {
             self.doc
                 .tree()
                 .get(id)
-                .is_some_and(|n| n.as_any().is::<ember_scene::AnimationPlayer>())
+                .map(|n| n.as_any())
+                .is_some_and(|n| n.is::<AnimationPlayer>() || n.is::<StateMachine>())
         };
         let selected = self.selected.filter(|&id| is_player(id));
         // Else the one shown before, else the scene's first.
@@ -275,13 +278,23 @@ impl EditorApp {
                 _ => None,
             })
             .unwrap_or_default();
+        let text = |key: &str| match self.doc.tree().get(player?)?.get_property(key) {
+            Some(Variant::String(s)) => Some(s),
+            _ => None,
+        };
+        let machine = text("machine").unwrap_or_default();
+        let scripted =
+            player.is_some_and(|id| self.doc.tree().get_as::<StateMachine>(id).is_some());
         let t = &mut self.timeline;
         if player != t.player || file != t.file {
             *t = Timeline {
+                // A machine has states to show and, often, no keys.
+                states: t.states || scripted,
+                scripted,
+                machine,
                 player,
                 file,
                 focused: t.focused,
-                states: t.states,
                 small: t.small,
                 ..Timeline::default()
             };
@@ -515,7 +528,7 @@ impl EditorApp {
         let ease = t.selected_ease();
         let empty = match (t.player, t.file.is_empty(), animation) {
             (None, ..) => "Add an AnimationPlayer node to the scene to animate it",
-            (_, true, _) => "Set the player's File, for example anims/door.eanim",
+            (_, true, _) => "Set the node's File, for example anims/door.eanim",
             (_, _, None) => "Name a new animation above",
             _ => "Press Record and change a node, or add a method or a sound at the right",
         };

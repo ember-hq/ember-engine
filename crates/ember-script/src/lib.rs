@@ -9,7 +9,9 @@
 //! Hot reload comes in S2.
 //!
 //! - [`ScriptVm::new`] opens Luau with only `math`, `string`, `table`,
-//!   `vector`, `bit32`, `buffer` and `utf8` (v0.5 E1; plus Luau's base functions), then sandboxes it: the libraries and the globals
+//!   `vector`, `bit32`, `buffer`, `utf8` (v0.5 E1) and `coroutine`
+//!   (ADR-166; plus Luau's base functions), then sandboxes it: the
+//!   libraries and the globals
 //!   the engine registered become read-only.
 //! - [`ScriptVm::load`] compiles one script file into its own environment, so
 //!   two scripts never see each other's globals. Loading the same path again
@@ -45,10 +47,12 @@ mod export_docs;
 mod host;
 mod late;
 mod node;
+mod paint;
 mod procgen;
 pub mod reference;
 mod save_kit;
 mod storage;
+mod tasks;
 /// The test API of `ember-editor test` (v0.5 E1).
 pub mod testing;
 
@@ -133,7 +137,8 @@ impl ScriptVm {
             | StdLib::VECTOR
             | StdLib::BIT
             | StdLib::BUFFER
-            | StdLib::UTF8;
+            | StdLib::UTF8
+            | StdLib::COROUTINE;
         let lua = Lua::new_with(libs, LuaOptions::default())?;
         // mlua installs a filesystem `require`; scripts get none here (the
         // `LuaHost` adds one limited to `scripts/`). Code loading and

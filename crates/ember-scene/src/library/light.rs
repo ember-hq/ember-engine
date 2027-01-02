@@ -435,7 +435,7 @@ pub(crate) fn round_occluder(
 /// round.
 pub(crate) const CIRCLE_SIDES: u32 = 24;
 
-fn push_within(corners: &[Vec2], area: Rect, out: &mut Outlines) {
+pub(crate) fn push_within(corners: &[Vec2], area: Rect, out: &mut Outlines) {
     let (min, max) = corners.iter().fold(
         (Vec2::splat(f32::INFINITY), Vec2::splat(f32::NEG_INFINITY)),
         |(lo, hi), p| (lo.min(*p), hi.max(*p)),

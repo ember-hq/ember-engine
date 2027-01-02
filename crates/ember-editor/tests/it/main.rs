@@ -64,6 +64,7 @@ mod lossless;
 mod nav_editor;
 mod node_extras;
 mod ogg;
+mod paint_ui;
 mod perf_game;
 mod play;
 mod plugin_git;

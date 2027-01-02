@@ -507,3 +507,49 @@ fn a_broken_animation_file_is_left_alone() {
         app(&e).timeline.note
     );
 }
+
+const GUARD: &str = r#"(
+    format: 1,
+    uid: "uid://guard",
+    nodes: [
+        (name: "Level", class: "Node2D"),
+        (name: "Brain", class: "StateMachine", parent: ".",
+         properties: { "file": String("brain.eanim"), "machine": String("brain") }),
+    ],
+)"#;
+
+/// A `StateMachine`'s file is drawn in the same view: its states may
+/// play nothing, and it says what the script may have for one.
+#[test]
+fn a_state_machine_nodes_states_need_no_animation() {
+    let (mut e, dir) = editor();
+    std::fs::write(dir.join("guard.escene"), GUARD).unwrap();
+    std::fs::write(dir.join("brain.eanim"), "(format: 1)").unwrap();
+    command(&mut e, EditorCommand::OpenScene("guard.escene".into()));
+    settle(&mut e);
+    let brain = app(&e).doc.find("Brain").unwrap();
+    app_mut(&mut e).selected = Some(brain);
+    settle(&mut e);
+    ask(&mut e, GraphCommand::New("brain".into()));
+    settle(&mut e);
+    let file =
+        || AnimationFile::from_ron(&std::fs::read_to_string(dir.join("brain.eanim")).unwrap());
+    let states: Vec<_> = file().unwrap().machines["brain"]
+        .states
+        .iter()
+        .map(|(name, s)| (name.clone(), s.animation.clone()))
+        .collect();
+    assert_eq!(states, [("idle".to_string(), String::new())]);
+    let at = state_centre(&e, "idle");
+    click_at(&mut e, at);
+    settle(&mut e);
+    let shown: Vec<String> = e
+        .tree
+        .descendants(e.tree.root().unwrap())
+        .filter_map(|id| e.tree.get_as::<Label>(id).map(|l| l.text.clone()))
+        .collect();
+    assert!(
+        shown.iter().any(|t| t == "enter_idle(self, from)"),
+        "{shown:?}"
+    );
+}

@@ -40,8 +40,32 @@ the starter kit.
   AI, Find a Bug, Write Code Faster. `demo.ai(tool, args?)` lets a demo
   script play the part of a connected AI.
 
+- **State machines for scripts** (ADR-166): a `StateMachine` node runs the
+  states drawn in the Timeline tab for its parent's script, which has
+  `enter_`, `update_` and `exit_` functions named after them. Conditions are
+  those of an animation's machine, and `time`, the seconds in the state.
+  `state_changed` tells of every change. See `docs/guides/state-machines.md`.
+- **Tasks** (ADR-166): `task.start` runs a function that can wait, for some
+  time, for a signal or until something is true. Luau's `coroutine` library is
+  open too. See `docs/guides/tasks.md`.
+- **Drawing from scripts** (ADR-166): a script's `draw(self)` draws lines,
+  shapes, text and pictures with `paint`, in its node's space or a control's.
+  See `docs/guides/drawing.md`.
+- **Two nodes**: `Line2D`, a line with a width through points (round or sharp,
+  dashed, thinner or another colour at its end), and `Polygon2D`, a filled
+  shape with corners to drag.
+
+### Changed
+
+- A state of an animation machine may have no animation (what plays goes on),
+  and its conditions can use `time`, the seconds in the state, unless a script
+  sets a parameter of that name.
+- A script with a function named `draw` has it called once a frame now, and
+  `task` and `paint` are names of the engine's.
+
 ### Fixed
 
+- A dark band crossed the state machines' view where the bottom dock begins.
 - The guide on physics said that a turned rectangle counts as the box round
   it. It counts as if it was not turned, except under a `RigidBody2D`.
 - A `CollisionShape2D` whose size is not a number no longer stops the game

@@ -270,7 +270,7 @@ fn machine(args: &Args) -> Result<Machine, String> {
             v => {
                 let f = fields(v, "a state")?;
                 MachineState {
-                    animation: string(&f, "animation")?.ok_or("a state needs `animation`")?,
+                    animation: string(&f, "animation")?.unwrap_or_default(),
                     speed: number(&f, "speed")?.unwrap_or(1.0),
                     at: None,
                 }

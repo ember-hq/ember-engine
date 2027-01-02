@@ -98,68 +98,10 @@ fn outline(start: Vec2, before: &[[Vec2; 3]], arc: (Vec2, f32), after: &[[Vec2; 
     pts
 }
 
-/// Twice the signed area (positive: counter-clockwise in y-up terms).
-fn area2(pts: &[Vec2]) -> f32 {
-    let n = pts.len();
-    (0..n)
-        .map(|i| {
-            let (a, b) = (pts[i], pts[(i + 1) % n]);
-            a.x * b.y - b.x * a.y
-        })
-        .sum()
-}
-
-fn cross(o: Vec2, a: Vec2, b: Vec2) -> f32 {
-    (a - o).perp_dot(b - o)
-}
-
-fn inside_triangle(p: Vec2, a: Vec2, b: Vec2, c: Vec2) -> bool {
-    let (d1, d2, d3) = (cross(a, b, p), cross(b, c, p), cross(c, a, p));
-    let neg = d1 < 0.0 || d2 < 0.0 || d3 < 0.0;
-    let pos = d1 > 0.0 || d2 > 0.0 || d3 > 0.0;
-    !(neg && pos)
-}
-
-/// A simple polygon cut into triangles by clipping ears: three points a
-/// triangle, all wound alike.
+/// A simple polygon cut into triangles: three points a triangle, all
+/// wound alike.
 pub fn triangulate(points: &[Vec2]) -> Vec<Vec2> {
-    let mut idx: Vec<usize> = (0..points.len()).collect();
-    if area2(points) < 0.0 {
-        idx.reverse();
-    }
-    let mut out = Vec::with_capacity(points.len().saturating_sub(2) * 3);
-    let mut guard = 0;
-    while idx.len() > 3 && guard < points.len() * points.len() {
-        guard += 1;
-        let n = idx.len();
-        let ear = (0..n).find(|&i| {
-            let (a, b, c) = (
-                points[idx[(i + n - 1) % n]],
-                points[idx[i]],
-                points[idx[(i + 1) % n]],
-            );
-            if cross(a, b, c) <= 0.0 {
-                return false;
-            }
-            idx.iter()
-                .map(|&j| points[j])
-                .filter(|&p| p != a && p != b && p != c)
-                .all(|p| !inside_triangle(p, a, b, c))
-        });
-        // A degenerate corner: drop it rather than loop.
-        let i = ear.unwrap_or(0);
-        let n = idx.len();
-        out.extend([
-            points[idx[(i + n - 1) % n]],
-            points[idx[i]],
-            points[idx[(i + 1) % n]],
-        ]);
-        idx.remove(i);
-    }
-    if idx.len() == 3 {
-        out.extend(idx.iter().map(|&j| points[j]));
-    }
-    out
+    ember_scene::strokes::triangulate(points)
 }
 
 fn v(x: f32, y: f32) -> Vec2 {
@@ -553,7 +495,7 @@ mod tests {
 
     fn area(tris: &[Vec2]) -> f32 {
         tris.chunks(3)
-            .map(|t| cross(t[0], t[1], t[2]).abs() / 2.0)
+            .map(|t| (t[1] - t[0]).perp_dot(t[2] - t[0]).abs() / 2.0)
             .sum()
     }
 

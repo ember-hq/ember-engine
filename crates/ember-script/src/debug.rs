@@ -285,14 +285,19 @@ impl Debugger {
         function: &Function,
         mut args: mlua::MultiValue,
     ) -> mlua::Result<R> {
-        let guard = self.0.guard.borrow().clone();
-        match guard.filter(|_| self.0.stop_on_error.get()) {
+        match self.guard() {
             Some(guard) => {
                 args.push_front(Value::Function(function.clone()));
                 guard.call(args)
             }
             None => function.call(args),
         }
+    }
+
+    /// What calls a function so that its errors stop, when they are wanted.
+    pub(crate) fn guard(&self) -> Option<Function> {
+        let guard = self.0.guard.borrow().clone();
+        guard.filter(|_| self.0.stop_on_error.get())
     }
 
     /// `path`'s top function is about to run.

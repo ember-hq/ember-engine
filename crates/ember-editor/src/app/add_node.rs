@@ -115,6 +115,21 @@ pub fn class_info(class: &str) -> ClassInfo {
             "Plays the animations of an .eanim file on the nodes under its root: properties that move, script methods called and sounds, then emits animation_finished.",
             None,
         ),
+        "StateMachine" => (
+            "Keeps a script in one of a few states",
+            "Runs a state machine drawn in the Timeline tab's States: a guard who idles, walks and hits. Its parent's script has a function for each state: enter_idle, update_idle, exit_idle. It can play the states' animations too, and emits state_changed.",
+            None,
+        ),
+        "Line2D" => (
+            "A line through points, with a width",
+            "Draws a line through its points: a rope, a trail, a road, a graph. It can get thinner and change colour on the way, be round or sharp at its corners, dashed or closed. Drag its points in the scene.",
+            CANVAS,
+        ),
+        "Polygon2D" => (
+            "A filled shape with corners you drag",
+            "Fills the shape between its points with a colour, and draws its outline if it has a width. Drag its points in the scene.",
+            CANVAS,
+        ),
         "Skeleton2D" => (
             "One character made of parts",
             "The root of a character built on bones. Its parts are drawn together, ordered among themselves by their z.",

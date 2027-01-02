@@ -37,6 +37,8 @@ pub struct Machine {
 /// One state of a [`Machine`].
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct MachineState {
+    /// Empty: what played goes on.
+    #[serde(default)]
     pub animation: String,
     /// Multiplies the player's speed while in this state.
     #[serde(default = "one")]
@@ -76,6 +78,17 @@ pub enum Condition {
 }
 
 impl Condition {
+    /// The parameter or the trigger it asks about.
+    pub fn name(&self) -> &str {
+        match self {
+            Self::Is(name, _)
+            | Self::Not(name, _)
+            | Self::Above(name, _)
+            | Self::Below(name, _)
+            | Self::Trigger(name) => name,
+        }
+    }
+
     /// Whether it holds for these parameters and pulled triggers.
     pub fn holds(&self, params: &BTreeMap<String, Variant>, triggers: &BTreeSet<String>) -> bool {
         let number = |name: &str| match params.get(name) {
@@ -98,6 +111,16 @@ impl Condition {
     }
 }
 
+impl AnimationFile {
+    /// The machine `name` and its name; the first for an empty one.
+    pub fn machine(&self, name: &str) -> Option<(&String, &Machine)> {
+        match name.is_empty() {
+            true => self.machines.iter().next(),
+            false => self.machines.get_key_value(name),
+        }
+    }
+}
+
 impl Machine {
     /// What is wrong with it against the animations of `file`, if anything.
     pub fn check(&self, file: &AnimationFile) -> Result<(), String> {
@@ -109,7 +132,7 @@ impl Machine {
         };
         state(&self.start)?;
         for (name, s) in &self.states {
-            if !file.animations.contains_key(&s.animation) {
+            if !s.animation.is_empty() && !file.animations.contains_key(&s.animation) {
                 return Err(format!(
                     "state {name:?}: there is no animation {:?}",
                     s.animation

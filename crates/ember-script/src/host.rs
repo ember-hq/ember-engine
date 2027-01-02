@@ -92,6 +92,8 @@ pub(crate) struct Loaded {
     pub exports: BTreeMap<String, Variant>,
     /// `signals = { … }`: the signals it may emit.
     pub signals: Vec<String>,
+    /// It has a `draw`.
+    draws: bool,
 }
 
 pub(crate) struct Instance {
@@ -110,6 +112,14 @@ impl Instance {
             handle.free();
         }
     }
+}
+
+/// What a timer's end does.
+pub(crate) enum Due {
+    /// `tree.after`'s function.
+    Call(Function),
+    /// A task's wait is over.
+    Task(u64),
 }
 
 /// What the host and the Lua side share: the running frame, the files,
@@ -141,8 +151,14 @@ pub(crate) struct Shared {
     pub late: RefCell<Option<Table>>,
     /// Live instances, by id.
     pub instances: RefCell<HashMap<u64, Instance>>,
-    /// What `tree.after` waits to run, by the instance that asked.
-    pub timers: RefCell<HashMap<u64, (u64, Function)>>,
+    /// What the tree's clock waits to run, by the instance that asked.
+    pub timers: RefCell<HashMap<u64, (u64, Due)>>,
+    /// The tasks that are not over, and the one running now (ADR-166).
+    pub tasks: RefCell<HashMap<u64, crate::tasks::Task>>,
+    pub task: Cell<Option<u64>>,
+    /// What the running `draw` drew so far (`paint`).
+    pub painting: RefCell<Option<Vec<ember_scene::DrawCommand>>>,
+    pub painted: RefCell<crate::paint::Loaded>,
     pub next_timer: Cell<u64>,
     /// The (file, export) pairs already warned about.
     warned: RefCell<HashSet<(String, String)>>,
@@ -247,6 +263,7 @@ impl Shared {
         let exports = read_exports(&script).map_err(|e| format!("{path}: {e}"))?;
         let signals = read_signals(&script).map_err(|e| format!("{path}: {e}"))?;
         Ok(Rc::new(Loaded {
+            draws: script.function("draw").is_some(),
             script,
             text,
             exports,
@@ -313,7 +330,7 @@ pub struct ScriptInfo {
 /// Runs scripts for a tree (ADR-068): give it to the loop with
 /// `SceneLoop::with_scripts(Box::new(host))`.
 pub struct LuaHost {
-    shared: Rc<Shared>,
+    pub(crate) shared: Rc<Shared>,
     next: Cell<u64>,
 }
 
@@ -357,6 +374,10 @@ impl LuaHost {
             late: RefCell::new(None),
             instances: RefCell::new(HashMap::new()),
             timers: RefCell::default(),
+            tasks: RefCell::default(),
+            task: Cell::new(None),
+            painting: RefCell::default(),
+            painted: RefCell::default(),
             next_timer: Cell::new(0),
             warned: RefCell::default(),
             print: RefCell::new(None),
@@ -734,7 +755,7 @@ impl LuaHost {
 
     /// Run `f`, one entry into Lua under the time limit, with the frame
     /// set for `instance` on `node`.
-    fn with_frame<R>(
+    pub(crate) fn with_frame<R>(
         &self,
         instance: u64,
         node: &mut dyn Node,
@@ -823,6 +844,8 @@ impl Drop for LuaHost {
         for (_, i) in s.instances.borrow_mut().drain() {
             i.free();
         }
+        s.timers.borrow_mut().clear();
+        s.tasks.borrow_mut().clear();
         s.files.borrow_mut().clear();
         s.modules.borrow_mut().clear();
         s.methods.borrow_mut().take();
@@ -925,6 +948,34 @@ impl ScriptHost for LuaHost {
             .map_err(|e| Self::fail(&path, e))
     }
 
+    fn has_function(&self, instance: u64, name: &str) -> bool {
+        let found = self.lookup(instance, name);
+        found.is_some_and(|(function, ..)| function.is_some())
+    }
+
+    fn draws(&self, instance: u64) -> bool {
+        let instances = self.shared.instances.borrow();
+        instances.get(&instance).is_some_and(|i| i.loaded.draws)
+    }
+
+    fn draw(
+        &self,
+        instance: u64,
+        node: &mut dyn Node,
+        ctx: &mut NodeContext,
+    ) -> Result<Vec<ember_scene::DrawCommand>, String> {
+        let Some((Some(function), this, path)) = self.lookup(instance, "draw") else {
+            return Ok(Vec::new());
+        };
+        let outer = self.shared.painting.replace(Some(Vec::new()));
+        let args = MultiValue::from_iter([Value::UserData(this)]);
+        let result = self.run(instance, &function, args, node, ctx);
+        let drawn = self.shared.painting.replace(outer);
+        result
+            .map(|_| drawn.unwrap_or_default())
+            .map_err(|e| Self::fail(&path, e))
+    }
+
     fn run_timer(
         &self,
         instance: u64,
@@ -932,7 +983,7 @@ impl ScriptHost for LuaHost {
         node: &mut dyn Node,
         ctx: &mut NodeContext,
     ) -> Result<(), String> {
-        let Some((_, function)) = self.shared.timers.borrow_mut().remove(&timer) else {
+        let Some((_, due)) = self.shared.timers.borrow_mut().remove(&timer) else {
             return Ok(());
         };
         let path = self
@@ -942,9 +993,13 @@ impl ScriptHost for LuaHost {
             .get(&instance)
             .map(|i| i.loaded.script.path().to_string())
             .unwrap_or_default();
-        self.run(instance, &function, MultiValue::new(), node, ctx)
-            .map(|_| ())
-            .map_err(|e| Self::fail(&path, e))
+        match due {
+            Due::Call(function) => self
+                .run(instance, &function, MultiValue::new(), node, ctx)
+                .map(|_| ()),
+            Due::Task(task) => self.resume_task(instance, task, None, node, ctx),
+        }
+        .map_err(|e| Self::fail(&path, e))
     }
 
     fn call_method(
@@ -958,6 +1013,14 @@ impl ScriptHost for LuaHost {
         let Some((function, this, path)) = self.lookup(instance, method) else {
             return Ok(Variant::Nil);
         };
+        if let Some(wait) = Self::wait_of(method) {
+            let due = self.shared.timers.borrow_mut().remove(&wait);
+            if let Some((_, Due::Task(task))) = due {
+                self.resume_task(instance, task, Some(args), node, ctx)
+                    .map_err(|e| Self::fail(&path, e))?;
+            }
+            return Ok(Variant::Nil);
+        }
         let Some(function) = function else {
             return Err(format!("{path}: no function `{method}` to call"));
         };
@@ -1022,6 +1085,10 @@ impl ScriptHost for LuaHost {
             .timers
             .borrow_mut()
             .retain(|_, (of, _)| *of != instance);
+        self.shared
+            .tasks
+            .borrow_mut()
+            .retain(|_, task| task.instance != instance);
         if let Some(i) = self.shared.instances.borrow_mut().remove(&instance) {
             i.free();
         }

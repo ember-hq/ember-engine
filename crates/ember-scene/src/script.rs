@@ -128,6 +128,32 @@ pub trait ScriptHost {
         ctx: &mut NodeContext,
     ) -> Result<Variant, String>;
 
+    /// Whether `instance`'s script has a top-level function `name`: asked
+    /// before calls that a script may leave out (a `StateMachine`'s).
+    fn has_function(&self, instance: u64, name: &str) -> bool {
+        let _ = (instance, name);
+        false
+    }
+
+    /// Whether `instance`'s script draws: [`draw`](Self::draw) is called
+    /// for it, once a frame.
+    fn draws(&self, instance: u64) -> bool {
+        let _ = instance;
+        false
+    }
+
+    /// Run the script's `draw(self)` on `node`, as for
+    /// [`call`](Self::call), and give what it drew.
+    fn draw(
+        &self,
+        instance: u64,
+        node: &mut dyn Node,
+        ctx: &mut NodeContext,
+    ) -> Result<Vec<crate::DrawCommand>, String> {
+        let _ = (instance, node, ctx);
+        Ok(Vec::new())
+    }
+
     /// Run what `tree.after` was given, named `timer`, for `instance` on
     /// `node`. A host without timers does nothing.
     fn run_timer(
@@ -525,6 +551,18 @@ fn register_builtin_signals(map: &mut HashMap<String, Connector>) {
         "blocked".into(),
         connector::<crate::AgentBlocked>(|s| s.agent, |_| Vec::new()),
     );
+    // A StateMachine's (ADR-166).
+    map.insert(
+        "state_changed".into(),
+        connector::<crate::StateChanged>(
+            |s| s.machine,
+            |s| {
+                [&s.from, &s.to]
+                    .map(|s| ScriptArg::Value(Variant::String(s.clone())))
+                    .into()
+            },
+        ),
+    );
 }
 
 /// Let scripts connect to the engine signal `T` as `name`: `from` says
@@ -578,7 +616,7 @@ pub fn is_engine_signal(name: &str) -> bool {
 /// own too: it came after games that use it (ADR-165). Who connects to it
 /// hears both.
 pub fn is_shared_signal(name: &str) -> bool {
-    matches!(name, "arrived" | "blocked")
+    matches!(name, "arrived" | "blocked" | "state_changed")
 }
 
 /// Connect `target`'s script method `method` to the signal `signal`:
