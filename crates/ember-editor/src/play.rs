@@ -140,8 +140,8 @@ pub struct PlaySession {
     unsaved: Arc<Mutex<HashMap<String, String>>>,
     /// Seconds to the next look at the files.
     watch_in: f32,
-    /// The played scene's file and when it last changed.
-    scene_file: Option<(PathBuf, Option<std::time::SystemTime>)>,
+    /// The played scene's file and its instances', and when each last changed.
+    scene_files: Vec<(PathBuf, Option<std::time::SystemTime>)>,
     /// The last draw's time (f64 bits) and requests, when profiling:
     /// `draw` is `&self`, so the next frame closes the profile (D3).
     drawn: Mutex<Option<(f64, u64)>>,
@@ -165,6 +165,22 @@ pub struct PlaySession {
     volume: Option<f32>,
     /// A replay's copy of the saves.
     _scratch: Option<replaying::Scratch>,
+}
+
+/// Scenes read from `.0`, their paths noted.
+struct Noted<'a>(&'a AssetServer, std::cell::RefCell<Vec<String>>);
+
+impl ember_scene::SceneSource for Noted<'_> {
+    fn load_scene(
+        &self,
+        path: &str,
+    ) -> Result<Arc<ember_scene::PackedScene>, ember_scene::SceneError> {
+        let mut noted = self.1.borrow_mut();
+        if !noted.iter().any(|p| p == path) {
+            noted.push(path.to_string());
+        }
+        self.0.load_scene(path)
+    }
 }
 
 /// How long one script callback may run before Play stops the script: a
@@ -299,8 +315,23 @@ impl PlaySession {
             None => None,
         };
         let mut tree = NodeTree::new();
+        // The scene's file, then those of the instances in it.
+        let mut scene_files: Vec<_> = doc
+            .path()
+            .map(|p| (p.to_path_buf(), stamp(p)))
+            .into_iter()
+            .collect();
         let root = match &assets {
-            Some(a) => scene.instantiate_with(doc.classes(), a, &mut tree)?,
+            Some(a) => {
+                let from = Noted(a, Default::default());
+                let root = scene.instantiate_with(doc.classes(), &from, &mut tree)?;
+                let used = from.1.into_inner();
+                scene_files.extend(used.iter().map(|p| a.root().join(p)).map(|p| {
+                    let at = stamp(&p);
+                    (p, at)
+                }));
+                root
+            }
             None => scene.instantiate(doc.classes(), &mut tree)?,
         };
         tree.set_root(root);
@@ -396,7 +427,7 @@ impl PlaySession {
             output,
             unsaved,
             watch_in: WATCH_EVERY,
-            scene_file: doc.path().map(|p| (p.to_path_buf(), stamp(p))),
+            scene_files,
             drawn: Mutex::new(None),
             origins,
             running_file: doc.path().map(canonical),
@@ -672,7 +703,7 @@ impl PlaySession {
         self.watch_in = WATCH_EVERY;
         self.reload_scripts();
         let mut scene = None;
-        if let Some((path, at)) = &mut self.scene_file {
+        for (path, at) in &mut self.scene_files {
             let now = stamp(path);
             if now != *at {
                 *at = now;

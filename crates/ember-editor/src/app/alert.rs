@@ -44,6 +44,26 @@ pub struct AlertText {
     pub primary: String,
 }
 
+/// `text`, each word over `max` characters (a file's name) cut in its
+/// middle.
+fn short_words(text: &str, max: usize) -> String {
+    let words: Vec<String> = text.split(' ').map(|w| cut_middle(w, max)).collect();
+    words.join(" ")
+}
+
+/// `name` cut in its middle to `max` characters: its end says what kind
+/// of file it is.
+pub(super) fn cut_middle(name: &str, max: usize) -> String {
+    let all: Vec<char> = name.chars().collect();
+    if all.len() <= max {
+        return name.into();
+    }
+    let end = (max / 2).min(9);
+    let start = max.saturating_sub(end + 1);
+    let part = |c: &[char]| c.iter().collect::<String>();
+    format!("{}…{}", part(&all[..start]), part(&all[all.len() - end..]))
+}
+
 /// Which button answered.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Answer {
@@ -201,8 +221,8 @@ impl Alert {
     /// file may set its own after, [`Self::set_icon`]).
     pub fn show(&self, tree: &mut NodeTree, text: &AlertText) {
         self.set_icon(tree, Icon::Save, style::palette().accent_fg);
-        set_label(tree, self.title, text.title.as_str());
-        let lines = wrap(&text.message, LINE_CHARS);
+        set_label(tree, self.title, short_words(&text.title, 22));
+        let lines = wrap(&short_words(&text.message, LINE_CHARS - 10), LINE_CHARS);
         for (i, &l) in self.lines.iter().enumerate() {
             let line = lines.get(i).cloned().unwrap_or_default();
             set_visible(tree, l, !line.is_empty());
@@ -489,5 +509,20 @@ impl UnsavedAlert {
     /// Centre it in `layout`'s window.
     pub fn place(&self, tree: &mut NodeTree, layout: &super::EditorLayout) {
         self.alert.place(tree, layout.window);
+    }
+}
+
+#[cfg(test)]
+mod name_tests {
+    use super::{cut_middle, short_words};
+
+    #[test]
+    fn a_long_name_is_cut_in_its_middle() {
+        assert_eq!(cut_middle("main.escene", 11), "main.escene");
+        let cut = cut_middle("the_second_level_of_the_world.escene", 20);
+        assert_eq!(cut.chars().count(), 20);
+        assert!(cut.starts_with("the_second"), "{cut}");
+        assert!(cut.ends_with("d.escene"), "{cut}");
+        assert_eq!(short_words("Save the changes?", 8), "Save the changes?");
     }
 }

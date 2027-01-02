@@ -555,12 +555,25 @@ impl<B: Backend> ScenePlayer<B> {
             return true;
         };
         playing.frame += 1;
-        let dt = playing.replay_frame().unwrap_or(FIXED_DT);
+        let replayed = playing.replay_frame();
         if let Err(e) = playing.press(self.actions.as_ref()) {
             self.finish(playing, Err(e));
             return true;
         }
-        let going = playing.stepper.frame(&mut playing.game, dt);
+        let going = match replayed {
+            // The steps each frame had, not those its time would give.
+            Some((dt, steps)) => {
+                for _ in 0..steps {
+                    playing.game.physics_process(FIXED_DT);
+                }
+                let going = playing.game.process(dt);
+                if going {
+                    playing.game.draw();
+                }
+                going
+            }
+            None => playing.stepper.frame(&mut playing.game, FIXED_DT),
+        };
         let mut end = playing.check(!going);
         if end.is_none() && playing.frame >= self.frames {
             end = Some(Err(format!(
@@ -672,14 +685,18 @@ impl<B: Backend> ScenePlayer<B> {
 
 impl<B: Backend> Playing<B> {
     /// Give the game the recording's next input; the frame's time.
-    fn replay_frame(&mut self) -> Option<f32> {
+    fn replay_frame(&mut self) -> Option<(f32, u32)> {
         let replay = self.replay.as_mut()?;
         let Some(frame) = replay.recording.frames.get(replay.next) else {
             self.tests.set_replayed();
             return None;
         };
         replay.next += 1;
-        let dt = frame.dt;
+        let ran = (frame.dt, frame.steps);
+        if let Some((x, y, w, h)) = frame.canvas {
+            self.game
+                .set_viewport(ember_core::math::Rect::new(x, y, w, h));
+        }
         let input = match &frame.input {
             Given::Nothing => None,
             Given::Same => replay.last.clone(),
@@ -694,7 +711,7 @@ impl<B: Backend> Playing<B> {
         if let Some(input) = input {
             self.game.set_input(input.to_input());
         }
-        Some(dt)
+        Some(ran)
     }
 
     /// Before a frame: take what the scripts asked to press, and give

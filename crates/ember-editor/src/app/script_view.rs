@@ -53,7 +53,7 @@ const PATH: &str = "ScriptPath";
 const PROBLEMS: &str = "ScriptProblems";
 
 /// The code's colours in the theme.
-fn code_look() -> CodeLook {
+pub(super) fn code_look() -> CodeLook {
     let p = style::palette();
     let mut look = CodeLook::default();
     look.keyword = p.kind_motion;

@@ -561,6 +561,19 @@ impl Document {
         Ok(doc)
     }
 
+    /// `scene` as the document of `path`, if it has one.
+    pub(crate) fn of_scene(
+        scene: &PackedScene,
+        path: Option<&Path>,
+        classes: Arc<ClassDB>,
+        assets: Option<AssetServer>,
+    ) -> Result<Self, EditorError> {
+        match path {
+            Some(path) => Self::opened(path, scene, false, classes, assets),
+            None => Self::from_scene_with(scene, classes, assets),
+        }
+    }
+
     fn opened(
         path: &Path,
         scene: &PackedScene,

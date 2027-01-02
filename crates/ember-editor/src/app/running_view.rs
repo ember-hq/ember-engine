@@ -211,6 +211,17 @@ impl EditorApp {
         }
     }
 
+    /// The buttons over the game with their words, or as icons alone.
+    pub(super) fn say_words(&self, tree: &mut NodeTree, words: bool) {
+        for &(id, _) in self.running_view.buttons.iter().take(OVER_GAME) {
+            if let Some(b) = super::node_mut::<Button>(tree, id)
+                && let Some(icon) = &mut b.icon
+            {
+                icon.only = !words;
+            }
+        }
+    }
+
     /// Before Pick, and in the View menu.
     fn add_look_buttons(&mut self, tree: &mut NodeTree, panels: super::Panels) {
         let Some(pick) = super::node_mut::<Toolbar>(tree, panels.toolbar).map(|t| t.pick) else {

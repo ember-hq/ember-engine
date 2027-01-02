@@ -1363,6 +1363,38 @@ fn a_held_game_is_rewound_replayed_saved_and_opened_again() {
     assert!(!app(&e).paused);
 }
 
+/// An opened replay stepped with F8 prints what the game prints.
+#[test]
+fn stepping_an_opened_replay_prints() {
+    let sessions = temp("replay-steps");
+    let mut e = editor(&sessions);
+    bridge_on(&mut e);
+    let root = app(&e).files_root().unwrap();
+    std::fs::write(
+        root.join("scripts/main.luau"),
+        "function ready(self)\n  self.n = 0\nend\nfunction process(self, dt)\n  self.n += 1\n  if self.n == 5 then print('five') end\nend\n",
+    )
+    .unwrap();
+    tool(&mut e, &sessions, "play_game", json!({}));
+    for _ in 0..30 {
+        step(&mut e);
+    }
+    answer(&mut e, &sessions, "save_replay", json!({ "name": "run" }));
+    answer(&mut e, &sessions, "open_replay", json!({ "name": "run" }));
+    let fives = |e: &Editor| app(e).output.iter().filter(|l| l.text() == "five").count();
+    let before = fives(&e);
+    for _ in 0..8 {
+        e.set_input(Input {
+            keys_pressed: vec![ember_input::Key::F8],
+            ..Input::default()
+        });
+        e.process(1.0 / 60.0);
+        e.draw();
+        settle(&mut e);
+    }
+    assert_eq!(fives(&e), before + 1, "{:?}", app(&e).output);
+}
+
 fn time_bar(e: &Editor) -> Rect {
     let mut all = vec![e.tree.root().unwrap()];
     while let Some(id) = all.pop() {

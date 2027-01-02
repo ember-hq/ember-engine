@@ -46,7 +46,6 @@ use crate::icons::{Icon, IconSheet};
 use crate::prefs::PlayDefault;
 use ember_core::Color;
 use ember_core::math::Rect;
-use ember_input::Key;
 use ember_macros::Node;
 use ember_scene::{NodeContext, NodeId, NodeTree};
 use ember_ui::prelude::*;
@@ -1099,10 +1098,10 @@ impl ember_scene::Node for Toolbar {
         };
         // The row under a moving pointer lights.
         let _ = menu.frame(ctx.tree(), pos);
-        // A press outside the menu and its ▾, or Escape, closes it.
+        // A press outside the menu and its ▾, or any key, closes it.
         let outside = menu.press_outside(ctx.tree(), pos);
         if ((input.mouse_left_pressed || input.mouse_right_pressed) && outside)
-            || input.is_key_pressed(Key::Escape)
+            || !input.keys_pressed.is_empty()
         {
             self.set_play_menu(ctx, false);
         }

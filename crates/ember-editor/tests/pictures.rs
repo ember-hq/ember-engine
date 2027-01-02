@@ -2031,3 +2031,14 @@ fn a_palette_swap_changes_the_sprites_palette_row_by_row() {
     assert_eq!(none.most_different_from(&base), 0);
     let _ = std::fs::remove_dir_all(&p.dir);
 }
+
+/// Two holds on one control: it stays down until the longer one ends.
+#[test]
+fn the_longer_of_two_holds_wins() {
+    let script = InputScript::parse("1 hold jump 4\n2 hold jump 1\n6 hold jump 1").unwrap();
+    let mut hands = Hands::new(&script, Some(&map())).unwrap();
+    let down: Vec<bool> = (1..=7)
+        .map(|f| !hands.input(f).keys_down.is_empty())
+        .collect();
+    assert_eq!(down, [true, true, true, true, false, true, false]);
+}

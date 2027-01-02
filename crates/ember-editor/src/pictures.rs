@@ -579,6 +579,9 @@ fn enum_named<T: serde::de::DeserializeOwned>(name: &str) -> Option<T> {
 enum Change {
     Down(Control),
     Up(Control),
+    /// Down until as many [`Change::Lapse`]: a tap or a hold.
+    Hold(Control),
+    Lapse(Control),
     MouseTo(Vec2),
     Type(String),
     Finger(u64, FingerChange),
@@ -608,6 +611,8 @@ pub struct Hands {
     changes: BTreeMap<u32, Vec<Change>>,
     /// Held now, oldest first.
     held: Vec<Control>,
+    /// The holds on it that have not ended, one entry each.
+    holds: Vec<Control>,
     mouse: Vec2,
     /// Fingers down now, first down first.
     fingers: Vec<Finger>,
@@ -631,13 +636,13 @@ impl Hands {
                 InputEvent::Release(n) => add(f, Change::Up(named(line, n)?)),
                 InputEvent::Tap(n) => {
                     let c = named(line, n)?;
-                    add(f, Change::Down(c));
-                    add(f + 1, Change::Up(c));
+                    add(f, Change::Hold(c));
+                    add(f + 1, Change::Lapse(c));
                 }
                 InputEvent::Hold(n, frames) => {
                     let c = named(line, n)?;
-                    add(f, Change::Down(c));
-                    add(f.saturating_add(*frames), Change::Up(c));
+                    add(f, Change::Hold(c));
+                    add(f.saturating_add(*frames), Change::Lapse(c));
                 }
                 InputEvent::Mouse(at) => add(f, Change::MouseTo(*at)),
                 InputEvent::Click(at) => {
@@ -698,7 +703,10 @@ impl Hands {
             .into_iter()
             .filter(|(frame, _)| *frame > played)
             .flat_map(|(_, changes)| changes)
-            .filter(|c| matches!(c, Change::Up(_)))
+            .filter_map(|c| match c {
+                Change::Up(c) | Change::Lapse(c) => Some(Change::Up(c)),
+                _ => None,
+            })
             .collect();
         if !ups.is_empty() {
             self.changes.insert(1, ups);
@@ -760,13 +768,28 @@ impl Hands {
                         _ => {}
                     }
                 }
-                Change::Down(c) => {
+                Change::Down(c) | Change::Hold(c) => {
+                    if matches!(change, Change::Hold(_)) {
+                        self.holds.push(*c);
+                    }
                     if !self.held.contains(c) {
                         self.held.push(*c);
                         pressed.push(*c);
                     }
                 }
-                Change::Up(c) => {
+                Change::Up(c) | Change::Lapse(c) => {
+                    if *change == Change::Up(*c) {
+                        self.holds.retain(|h| h != c);
+                    } else {
+                        // Let go since, or another hold goes on.
+                        let Some(i) = self.holds.iter().position(|h| h == c) else {
+                            continue;
+                        };
+                        self.holds.remove(i);
+                        if self.holds.contains(c) {
+                            continue;
+                        }
+                    }
                     if let Some(i) = self.held.iter().position(|h| h == c) {
                         self.held.remove(i);
                         released.push(*c);

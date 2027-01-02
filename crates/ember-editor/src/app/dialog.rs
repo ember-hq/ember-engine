@@ -217,6 +217,8 @@ pub struct Shell {
     pub icons: Option<IconSheet>,
     /// The nav's rows of the other settings windows.
     links: Vec<Link>,
+    /// What a page says when the search finds nothing in any.
+    nothing: Vec<NodeId>,
 }
 
 /// The windows that share one nav.
@@ -592,6 +594,7 @@ impl Shell {
             rows: Vec::new(),
             query: String::new(),
             icons: None,
+            nothing: Vec::new(),
             links,
         }
     }
@@ -946,6 +949,19 @@ impl Shell {
             let dim = !q.is_empty() && has_rows && found[i] == 0;
             if let Some(b) = node_mut::<Button>(tree, b) {
                 b.text_color = dim.then_some(p.text_disabled);
+            }
+        }
+        let none = !q.is_empty() && found.iter().all(|&n| n == 0);
+        for id in self.nothing.drain(..) {
+            tree.remove(id);
+        }
+        if none {
+            for (i, &page) in self.pages.iter().enumerate() {
+                if self.rows.iter().any(|r| r.page == i) {
+                    let words = format!("Nothing here matches \u{201c}{}\u{201d}.", query.trim());
+                    let label = Label::new(words).with_role(TextRole::Secondary);
+                    self.nothing.push(add(tree, page, label.with_ellipsis()));
+                }
             }
         }
         if !q.is_empty()
