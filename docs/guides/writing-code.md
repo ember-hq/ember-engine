@@ -36,7 +36,8 @@ the one around that; ⌥⌘`]` unfolds. Those are the two keys right of P,
 whatever your keyboard prints on them.
 
 A fold opens by itself when a search, a problem you click or a breakpoint goes
-inside it. Folds stay as they are while the editor is open.
+inside it. Folds stay as they are while the editor is open, unless the
+file changes outside it.
 
 ## Find and replace in the whole game
 

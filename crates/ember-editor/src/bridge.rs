@@ -253,7 +253,7 @@ impl Bridge {
             let token = token.clone();
             let about = json!({
                 "ok": true,
-                "editor": format!("Ember Editor {}", env!("CARGO_PKG_VERSION")),
+                "editor": format!("Ember Editor {}", crate::help::VERSION),
                 "game": game,
             });
             std::thread::Builder::new()
