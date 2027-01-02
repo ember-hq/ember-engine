@@ -351,6 +351,40 @@ fn tools() -> Vec<Tool> {
             }),
         },
         Tool {
+            name: "find_path",
+            title: "Find a way to walk",
+            op: "find_path",
+            read_only: true,
+            description: "The way between two places over a NavMap2D, in the open scene or in \
+                the game while it plays: `points` and `length`. Without one, `found` is false, \
+                `why` says it in words, and `blocked_by` names what is in the way, a door \
+                before the wall it is in, with its place. `widest_gap` is there when a gap is \
+                only too narrow for the map's `agent_radius`. Ask this first when a character \
+                stands still or takes an odd way."
+                .into(),
+            schema: {
+                let end = |what: &str| {
+                    json!({
+                        "description": format!("{what}: a node's path, e.g. `Level/Guard`, or a place, `[x, y]`."),
+                        "anyOf": [
+                            { "type": "string" },
+                            { "type": "array", "items": { "type": "number" }, "minItems": 2, "maxItems": 2 }
+                        ]
+                    })
+                };
+                json!({
+                    "type": "object",
+                    "properties": {
+                        "from": end("Where the way begins"),
+                        "to": end("Where it goes"),
+                        "map": { "type": "string", "description": "The NavMap2D's path. Else the one the NavAgent2D at `from` takes, or the one `from` is on." }
+                    },
+                    "required": ["from", "to"],
+                    "additionalProperties": false
+                })
+            },
+        },
+        Tool {
             name: "find_in_project",
             title: "Find in the game's text",
             op: "find",

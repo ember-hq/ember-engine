@@ -274,6 +274,7 @@ fn the_tools_are_described_and_none_reaches_a_shell_or_a_file() {
             "start_task",
             "review_changes",
             "check_scripts",
+            "find_path",
             "find_in_project",
             "replace_in_project",
             "set_breakpoints",
@@ -1794,4 +1795,113 @@ fn breakpoints_follow_a_replacement_in_a_closed_script() {
         json!({ "undo": true }),
     );
     assert_eq!(lines(&e), [2]);
+}
+
+/// ADR-165: why a guard cannot reach a door, from `find_path` alone.
+#[test]
+fn a_client_finds_out_what_closes_the_way() {
+    let sessions = temp("way-sessions");
+    let mut e = editor(&sessions);
+    bridge_on(&mut e);
+    let build = r#"
+        local function wall(name, x, y, w, h)
+          local body = editor.add("StaticBody2D", { name = name, position = vec2(x, y) })
+          editor.add("CollisionShape2D", { parent = body, size = vec2(w, h) })
+        end
+        editor.add("NavMap2D", { name = "Nav", size = vec2(320, 180), cell_size = 8 })
+        editor.add("Node2D", { name = "Guard", position = vec2(40, 90) })
+        editor.add("NavAgent2D", { parent = "Guard", name = "Agent" })
+        editor.add("Node2D", { name = "Exit", position = vec2(280, 90) })
+        wall("Wall", 160, 35, 16, 70)
+        wall("WallBelow", 160, 145, 16, 70)
+        wall("Door", 160, 90, 8, 40)
+    "#;
+    let ask = |e: &mut Editor, args: Value| text(&tool(e, &sessions, "find_path", args));
+    let way = json!({ "from": "Guard", "to": "Exit" });
+    let r = tool(&mut e, &sessions, "find_path", way.clone());
+    assert_eq!(r["isError"], true, "no such nodes yet: {r}");
+    let r = tool(&mut e, &sessions, "run_luau", json!({ "code": build }));
+    assert_ne!(r["isError"], true, "{r}");
+
+    let r = ask(&mut e, way.clone());
+    assert_eq!(
+        (&r["found"], &r["map"]),
+        (&json!(false), &json!("Nav")),
+        "{r}"
+    );
+    assert_eq!(r["blocked_by"][0]["path"], "Door", "{r}");
+    assert_eq!(r["blocked_by"][0]["class"], "StaticBody2D", "{r}");
+    let why = r["why"].as_str().unwrap();
+    assert!(why.starts_with("Door closes the way at (1"), "{why}");
+    assert!(r["nearest"][0].as_f64().unwrap() < 160.0, "{r}");
+
+    // A script of the editor's says the same, and the way once it is open.
+    let code = r#"
+        assert(editor.find_path("Guard", "Exit").blocked_by[1].path == "Door")
+        editor.set("Door", "position", vec2(160, 400))
+        local open = editor.find_path("Guard", vec2(280, 90), { map = "Nav" })
+        assert(open.found and open.points[1] == vec2(40, 90) and open.length == 240)
+        editor.set("Nav", "agent_radius", 25)
+        local narrow = editor.find_path("Guard", "Exit")
+        assert(not narrow.found and narrow.widest_gap.agent_radius < 22, narrow.why)
+        print(narrow.why)
+        editor.set("Nav", "agent_radius", 8)
+    "#;
+    let r = tool(&mut e, &sessions, "run_luau", json!({ "code": code }));
+    assert_ne!(r["isError"], true, "{r}");
+    assert!(r.to_string().contains("The widest gap, at (1"), "{r}");
+
+    for (args, says) in [
+        (json!({ "from": "Nobody", "to": "Exit" }), "no node at"),
+        (json!({ "from": [1], "to": "Exit" }), "`from` is a place"),
+        (json!({ "from": "Guard" }), "`to` is a place"),
+        (
+            json!({ "from": "Guard", "to": "Exit", "map": "Wall" }),
+            "no NavMap2D",
+        ),
+        (
+            json!({ "from": "Guard", "to": "Exit", "by": 1 }),
+            "no option `by`",
+        ),
+    ] {
+        let r = tool(&mut e, &sessions, "find_path", args);
+        assert_eq!(r["isError"], true, "{r}");
+        assert!(r.to_string().contains(says), "{r}");
+    }
+    let r = ask(&mut e, json!({ "from": "Guard", "to": "Wall" }));
+    assert!(
+        r["why"]
+            .as_str()
+            .unwrap()
+            .starts_with("Wall is in the way itself"),
+        "{r}"
+    );
+
+    // In the running game: what moved counts after `refresh`, and it says so.
+    tool(&mut e, &sessions, "play_game", json!({ "held": true }));
+    tool(&mut e, &sessions, "play_frames", json!({ "frames": 2 }));
+    let r = ask(&mut e, way.clone());
+    assert_eq!(
+        (&r["found"], &r["in"]),
+        (&json!(true), &json!("the running game"))
+    );
+    assert_eq!(r["out_of_date"], Value::Null, "{r}");
+    let code = json!({ "code": "tree.find(\"Door\").position = vec2(160, 90)" });
+    let moved = tool(&mut e, &sessions, "game_console", code);
+    assert_ne!(moved["isError"], true, "{moved}");
+    let r = ask(&mut e, way.clone());
+    assert_eq!(
+        (&r["found"], &r["out_of_date"]),
+        (&json!(true), &json!(true)),
+        "{r}"
+    );
+    assert!(
+        r["why"].as_str().unwrap().contains("call its `refresh`"),
+        "{r}"
+    );
+    let code = json!({ "code": "tree.find(\"Nav\"):refresh()" });
+    tool(&mut e, &sessions, "game_console", code);
+    tool(&mut e, &sessions, "play_frames", json!({ "frames": 1 }));
+    let r = ask(&mut e, way);
+    assert_eq!(r["blocked_by"][0]["path"], "Door", "{r}");
 }

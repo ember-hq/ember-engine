@@ -67,6 +67,14 @@ pub trait SceneEditor {
     fn check(&mut self, _path: Option<&str>) -> Result<Variant, String> {
         Err("this editor cannot check scripts".into())
     }
+    /// The way between two places of the open scene, or what closes it
+    /// (ADR-165): `from`, `to` and the options of `editor.find_path`.
+    fn find_path(
+        &mut self,
+        _args: &std::collections::BTreeMap<String, Variant>,
+    ) -> Result<Variant, String> {
+        Err("this editor cannot look for ways".into())
+    }
     /// Where a text is in the game's files (ADR-164): `find`, and the
     /// options of `editor.find_in_project`.
     fn find_in_project(
@@ -206,6 +214,11 @@ pub const ENTRIES: &[(&str, &str, &str)] = &[
         "check",
         "editor.check(path?) -> { problems }",
         "Type checks the game's saved scripts, or the one at `path`: `{ file, line, column, severity, message }` each.",
+    ),
+    (
+        "find_path",
+        "editor.find_path(from, to, { map? }?) -> table",
+        "The way between two places of the open scene over a `NavMap2D`, each a vector or a node's path: `{ found, map, agent_radius, points, length }`. Without one, `why` says it in words and `blocked_by = { { path, class, at } }` names what is in the way; `widest_gap = { at, agent_radius }` is a gap that is only too narrow. `map` is the map's path; else it is the one the `NavAgent2D` at `from` takes, or the one `from` is on.",
     ),
     (
         "find_in_project",
@@ -560,6 +573,15 @@ pub(crate) fn api<'scope, 'env, 'a: 'env, 'b: 'env>(
         "check",
         scope.create_function(move |lua, path: Option<String>| {
             let report = ed.borrow_mut().check(path.as_deref());
+            let report = report.map_err(|m| located(lua, m))?;
+            crate::bridge::to_lua(lua, &report)
+        })?,
+    )?;
+    t.set(
+        "find_path",
+        scope.create_function(move |lua, values: mlua::MultiValue| {
+            let args = named_args(lua, &["from", "to"], values)?;
+            let report = ed.borrow_mut().find_path(&args);
             let report = report.map_err(|m| located(lua, m))?;
             crate::bridge::to_lua(lua, &report)
         })?,
