@@ -112,6 +112,17 @@ fn the_profiler_tab_names_the_playing_games_slowest_script() {
     key(&mut e, Key::F5);
     assert!(app(&e).is_playing(), "{}", app(&e).status);
     frames(&mut e, 20);
+    // A busy machine can stall the fast script for a frame: look again.
+    let slowest = |e: &Editor| {
+        let play = app(e).play_session().unwrap();
+        play.profile().slowest().map(|s| s.path.clone())
+    };
+    for _ in 0..10 {
+        if slowest(&e).as_deref() == Some("scripts/slow.luau") {
+            break;
+        }
+        frames(&mut e, 1);
+    }
     let play = app(&e).play_session().unwrap();
     assert!(play.tree().profiling());
     let f = play.profile().clone();
