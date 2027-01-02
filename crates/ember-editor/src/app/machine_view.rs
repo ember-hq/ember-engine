@@ -732,6 +732,23 @@ const COMPARES: [(&str, &str); 5] = [
     ("<", "<"),
 ];
 
+/// The functions of a `StateMachine`'s script for `state`.
+fn state_calls(state: &str, scripted: bool) -> [String; 4] {
+    if !scripted {
+        return Default::default();
+    }
+    let f = |kind| ember_scene::StateMachine::function(kind, state);
+    [
+        "Its script may have these:".into(),
+        format!("{}(self, from)", f("enter_")),
+        format!("{}(self, dt)", f("update_")),
+        format!("{}(self, to)", f("exit_")),
+    ]
+}
+
+/// What a state without an animation plays.
+pub(super) const NO_ANIMATION: &str = "No animation";
+
 /// What the view shows that [`GraphShow`] does not hold.
 #[derive(Debug, Clone, PartialEq, Default)]
 pub(super) struct StatesMore {
@@ -744,6 +761,8 @@ pub(super) struct StatesMore {
     pub progress: Option<f32>,
     /// In the bottom dock, not over the centre.
     pub small: bool,
+    /// A `StateMachine`'s: a script has functions for the states.
+    pub scripted: bool,
     pub note: String,
 }
 
@@ -819,6 +838,8 @@ pub(super) struct StatesPanel {
     live: NodeId,
     arrow: NodeId,
     state: NodeId,
+    /// What a script may have for the state.
+    calls: [NodeId; 4],
     nothing: NodeId,
     title: NodeId,
     conditions: NodeId,
@@ -1065,6 +1086,10 @@ impl StatesPanel {
             row,
             Button::new("Start here").with_tooltip("Begin in this state"),
         );
+        let calls = [(); 4].map(|()| {
+            let label = Label::new("").with_role(TextRole::Caption);
+            add(tree, state, label.with_ellipsis())
+        });
 
         style::separator(tree, list, false);
         let row = add(tree, list, HBox::new().collapsing_hidden());
@@ -1107,6 +1132,7 @@ impl StatesPanel {
             live,
             arrow,
             state,
+            calls,
             nothing,
             title,
             conditions,
@@ -1217,7 +1243,21 @@ impl StatesPanel {
             }
         };
         if let Some(s) = state {
-            show_options(tree, c.animation, &more.animations, &s.animation);
+            let mut options = vec![NO_ANIMATION.to_string()];
+            options.extend(more.animations.iter().cloned());
+            let now = match s.animation.as_str() {
+                "" => NO_ANIMATION,
+                name => name,
+            };
+            show_options(tree, c.animation, &options, now);
+            for (label, text) in self
+                .calls
+                .into_iter()
+                .zip(state_calls(&s.name, more.scripted))
+            {
+                set_visible(tree, label, !text.is_empty());
+                set_label(tree, label, text);
+            }
             say(tree, self.state_name, s.name.clone());
             say(tree, c.speed, s.speed.to_string());
             let first = graph.start == s.name;

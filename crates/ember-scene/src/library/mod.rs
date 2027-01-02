@@ -8,6 +8,8 @@
 //! | [`Sprite`] | draws a texture, or a region of one |
 //! | [`CarvableSprite`] | a sprite you cut pixel by pixel; its collision follows, a cut through splits it (v0.5 C1) |
 //! | [`Shape2D`] | a filled or outlined rectangle, circle or regular polygon |
+//! | [`Line2D`] | a line through points, with a width (ADR-166) |
+//! | [`Polygon2D`] | a filled shape between points (ADR-166) |
 //! | [`Label2D`] | text in the world |
 //! | [`NinePatch`] | a box of any size from a picture cut in nine: corners kept, the rest stretched or tiled (v0.5 E1) |
 //! | [`Camera2D`] | moves the world view: follows a node, keeps to limits, shakes |
@@ -27,6 +29,7 @@
 //! | [`NavAgent2D`] | walks its parent over a `NavMap2D`, clear of the others ([`AgentArrived`], [`AgentBlocked`]) |
 //! | [`Tween`] | animates one property of a node, then emits [`TweenFinished`] |
 //! | [`AnimationPlayer`] | plays the keyed animations of a `.eanim` file |
+//! | [`StateMachine`] | keeps a script in one of a few states (ADR-166, [`StateChanged`]) |
 //! | [`Skeleton2D`] | one character made of parts, drawn together |
 //! | [`Bone2D`] | a bone its pictures and hitboxes hang on |
 //! | [`Path2D`] | a line of points |
@@ -61,6 +64,7 @@ mod dissolve;
 mod grains;
 mod label;
 mod light;
+mod line;
 mod matter;
 mod matter_glow;
 mod mesh;
@@ -81,6 +85,7 @@ mod skin;
 mod sky;
 mod snowfall;
 mod sprite;
+mod state_machine;
 mod timer;
 pub(crate) mod tween;
 mod wind;
@@ -98,6 +103,7 @@ pub use dissolve::Dissolve2D;
 pub use grains::Grains2D;
 pub use label::{Label2D, TextAlign};
 pub use light::{Darkness2D, Light2D, Occluder2D};
+pub use line::{Line2D, Polygon2D};
 pub use matter::{Matter2D, MatterEvent};
 pub use mesh::{Mesh2D, MeshFile, skeleton_of, to_skeleton};
 pub use nav::{Diagonals, NavMap2D, NavMode};
@@ -125,6 +131,7 @@ pub use skin::{Skin, SkinFile};
 pub use sky::{MAX_STARS, Sky2D, SkyLook};
 pub use snowfall::{MAX_FLAKES_PER_LAYER, MAX_SNOW_LAYERS, SnowLayer, Snowfall2D};
 pub use sprite::Sprite;
+pub use state_machine::{StateChanged, StateMachine};
 pub use timer::{Timeout, Timer};
 pub use tween::{Tween, TweenFinished};
 pub use wind::{MAX_WIND_ZONES, Wind, WindField, WindZone2D};

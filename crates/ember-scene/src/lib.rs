@@ -55,6 +55,10 @@ mod physics_query;
 mod physics_world;
 mod resources;
 mod rigid_world;
+// What a script's `draw` left, and lines as triangles (ADR-166).
+mod script_draw;
+pub mod strokes;
+pub use script_draw::DrawCommand;
 // Scripts attached to nodes: the tree's side (ADR-068).
 pub mod script;
 
@@ -100,6 +104,10 @@ pub use library::{
 };
 // Finding a way (ADR-165).
 pub use library::{AgentArrived, AgentBlocked, Diagonals, NavAgent2D, NavMap2D, NavMode};
+// A script in one of a few states (ADR-166).
+pub use library::{StateChanged, StateMachine};
+// Lines and shapes through points (ADR-166).
+pub use library::{Line2D, Polygon2D};
 pub use nav_view::NoWay;
 // Live pixels (ADR-153).
 pub use library::{Matter2D, MatterEvent};

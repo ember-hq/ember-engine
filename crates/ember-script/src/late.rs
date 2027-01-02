@@ -13,7 +13,8 @@ use ember_scene::{
     AnimatedSprite, AnimationPlayer, Area2D, AudioPlayer, Bone2D, Camera2D, CarvableSprite,
     ChunkedTileMap, Decals2D, FrameTarget, Grains2D, HingeJoint2D, Matter2D, MusicPlayer,
     NavAgent2D, NavMap2D, Node, NoiseLayer, PackedScene, Particles2D, PlayOptions, RigidBody2D,
-    Scatter2D, Sky2D, SurfaceLayer2D, TileMap, Timer, Tween, WeldJoint2D, WorldSeedNode,
+    Scatter2D, Sky2D, StateMachine, SurfaceLayer2D, TileMap, Timer, Tween, WeldJoint2D,
+    WorldSeedNode,
 };
 use glam::Vec2;
 use mlua::{AnyUserData, IntoLua, Lua, Table, Value, Vector};
@@ -85,6 +86,10 @@ const BY_CLASS: &[(&str, &[&str])] = &[
             "param",
             "trigger",
         ],
+    ),
+    (
+        "StateMachine",
+        &["go", "state", "time", "set_param", "param", "trigger"],
     ),
     (
         "AnimatedSprite",
@@ -253,6 +258,7 @@ fn class_of(node: &dyn Node) -> Option<&'static str> {
         _ if n.is::<Timer>() => "Timer",
         _ if n.is::<Tween>() => "Tween",
         _ if n.is::<AnimationPlayer>() => "AnimationPlayer",
+        _ if n.is::<StateMachine>() => "StateMachine",
         _ if n.is::<Bone2D>() => "Bone2D",
         _ if n.is::<AnimatedSprite>() => "AnimatedSprite",
         _ if n.is::<Particles2D>() => "Particles2D",
@@ -510,6 +516,9 @@ pub(crate) fn table(shared: &Rc<Shared>) -> mlua::Result<Table> {
         lua.create_function(|lua, (ud, layer): (AnyUserData, Option<mlua::Value>)| {
             let layer = layer_of(layer.as_ref());
             on(lua, &ud, "time", |n| {
+                if let Some(x) = cast::<StateMachine>(n) {
+                    return Some(x.time());
+                }
                 cast::<AnimationPlayer>(n).map(|x| x.time_on(layer.unwrap_or(0)))
             })
         })?,
@@ -538,6 +547,9 @@ pub(crate) fn table(shared: &Rc<Shared>) -> mlua::Result<Table> {
         lua.create_function(|lua, (ud, layer): (AnyUserData, Option<mlua::Value>)| {
             let layer = layer_of(layer.as_ref());
             on(lua, &ud, "state", |n| {
+                if let Some(x) = cast::<StateMachine>(n) {
+                    return Some(x.state().to_string());
+                }
                 cast::<AnimationPlayer>(n).map(|x| x.state_on(layer.unwrap_or(0)).to_string())
             })
         })?,
@@ -548,6 +560,10 @@ pub(crate) fn table(shared: &Rc<Shared>) -> mlua::Result<Table> {
             |lua, (ud, name, value): (AnyUserData, String, mlua::Value)| {
                 let value = crate::bridge::from_lua(&value).map_err(|m| located(lua, m))?;
                 on(lua, &ud, "set_param", |n| {
+                    if let Some(x) = cast::<StateMachine>(n) {
+                        x.set_param(&name, value.clone());
+                        return Some(());
+                    }
                     cast::<AnimationPlayer>(n).map(|x| x.set_param(&name, value.clone()))
                 })
             },
@@ -557,6 +573,9 @@ pub(crate) fn table(shared: &Rc<Shared>) -> mlua::Result<Table> {
         "param",
         lua.create_function(|lua, (ud, name): (AnyUserData, String)| {
             let value = on(lua, &ud, "param", |n| {
+                if let Some(x) = cast::<StateMachine>(n) {
+                    return Some(x.param(&name).cloned());
+                }
                 cast::<AnimationPlayer>(n).map(|x| x.param(&name).cloned())
             })?;
             crate::bridge::to_lua(lua, &value.unwrap_or(Variant::Nil))
@@ -566,8 +585,25 @@ pub(crate) fn table(shared: &Rc<Shared>) -> mlua::Result<Table> {
         "trigger",
         lua.create_function(|lua, (ud, name): (AnyUserData, String)| {
             on(lua, &ud, "trigger", |n| {
+                if let Some(x) = cast::<StateMachine>(n) {
+                    x.trigger(&name);
+                    return Some(());
+                }
                 cast::<AnimationPlayer>(n).map(|x| x.trigger(&name))
             })
+        })?,
+    )?;
+    t.raw_set(
+        "go",
+        lua.create_function(|lua, (ud, state): (AnyUserData, String)| {
+            let known = on(lua, &ud, "go", |n| {
+                cast::<StateMachine>(n).map(|x| x.go(&state))
+            })?;
+            if known {
+                Ok(())
+            } else {
+                Err(located(lua, format!("`go`: no state {state:?}")))
+            }
         })?,
     )?;
     t.raw_set(

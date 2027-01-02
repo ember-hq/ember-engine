@@ -764,7 +764,7 @@ fn tools() -> Vec<Tool> {
                     "op": { "type": "string", "enum": ["set", "remove", "rename", "set_key", "remove_key", "move_key", "set_machine", "remove_machine"] },
                     "name": { "type": "string", "description": "The animation, or the machine." },
                     "start": { "type": "string", "description": "set_machine: the first state." },
-                    "states": { "type": "object", "description": "set_machine: name to an animation, or to {animation, speed}." },
+                    "states": { "type": "object", "description": "set_machine: name to an animation, or to {animation, speed}. For a StateMachine node a state needs none: an empty text, or {}." },
                     "transitions": { "type": "array", "description": "set_machine: {from, to, blend, at_end, when}; from may be *; when lists [param] (a trigger) or [param, is|not|above|below, value]." },
                     "length": { "type": "number", "description": "set: seconds." },
                     "repeat": { "type": "string", "enum": ["Once", "Loop", "PingPong"] },

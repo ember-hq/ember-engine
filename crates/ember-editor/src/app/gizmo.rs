@@ -43,8 +43,8 @@ use crate::Document;
 use ember_core::math::Rect;
 use ember_core::{Color, CursorIcon, Variant};
 use ember_scene::{
-    Bone2D, Camera2D, CollisionShape2D, CollisionShapeKind, DrawContext, Light2D, NodeId,
-    Occluder2D, Path2D, Reach2D, Shape2D, ShapeKind,
+    Bone2D, Camera2D, CollisionShape2D, CollisionShapeKind, DrawContext, Light2D, Line2D, NodeId,
+    Occluder2D, Path2D, Polygon2D, Reach2D, Shape2D, ShapeKind,
 };
 use ember_servers::{Camera2d, FontId, RenderingServer};
 use glam::{Affine2, Vec2};
@@ -165,8 +165,8 @@ fn axes(doc: &Document, id: NodeId) -> (Vec2, Vec2) {
 }
 
 /// The points a node has handles for, in its own space, and whether
-/// the last joins back to the first: a `Path2D`'s line, an
-/// `Occluder2D`'s polygon (always closed).
+/// the last joins back to the first: a `Path2D`'s or a `Line2D`'s
+/// line, an `Occluder2D`'s or a `Polygon2D`'s shape (always closed).
 pub fn points_of(doc: &Document, id: NodeId) -> Option<(&[Vec2], bool)> {
     let tree = doc.tree();
     if let Some(p) = tree.get_as::<Path2D>(id) {
@@ -176,6 +176,12 @@ pub fn points_of(doc: &Document, id: NodeId) -> Option<(&[Vec2], bool)> {
         && s.shape == CollisionShapeKind::Polygon
     {
         return Some((&s.points, true));
+    }
+    if let Some(l) = tree.get_as::<Line2D>(id) {
+        return Some((&l.points, l.closed));
+    }
+    if let Some(p) = tree.get_as::<Polygon2D>(id) {
+        return Some((&p.points, true));
     }
     tree.get_as::<Occluder2D>(id)
         .map(|o| (o.points.as_slice(), true))

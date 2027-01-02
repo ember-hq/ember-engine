@@ -2,12 +2,14 @@
 //! `.eanim` file at once, as the timeline's do.
 
 use super::EditorApp;
-use super::machine_view::{Arrow, GraphCommand, GraphShow, Picked, StateBox, StatesMore};
+use super::machine_view::{
+    Arrow, GraphCommand, GraphShow, NO_ANIMATION, Picked, StateBox, StatesMore,
+};
 use super::timeline::Timeline;
 use crate::animations;
 use ember_core::Variant;
-use ember_scene::AnimationPlayer;
 use ember_scene::animation::{AnimationFile, Condition, Machine, MachineState, Transition};
+use ember_scene::{AnimationPlayer, StateMachine};
 use std::collections::BTreeMap;
 use std::path::Path;
 
@@ -242,7 +244,10 @@ impl Timeline {
             }
             C::Plays(name) => self.change_machine(root, |m, _| {
                 let s = m.states.get_mut(&state).ok_or("Select a state first")?;
-                s.animation = name;
+                s.animation = match name.as_str() {
+                    NO_ANIMATION => String::new(),
+                    _ => name,
+                };
                 Ok(())
             }),
             C::Fill => self.small = !self.small,
@@ -251,18 +256,17 @@ impl Timeline {
                 if name.is_empty() {
                     return;
                 }
-                if self.data.animations.is_empty() {
-                    self.note = "A machine plays animations: make one in Keys first".into();
-                    return;
-                }
+                let scripted = self.scripted;
                 self.change(root, |file| {
                     if !file.machines.contains_key(&name) {
-                        let first = file.animations.keys().next().cloned().unwrap_or_default();
+                        // A script's states need no animation.
+                        let first = file.animations.keys().next().filter(|_| !scripted);
                         let state = MachineState {
-                            animation: first.clone(),
+                            animation: first.cloned().unwrap_or_default(),
                             speed: 1.0,
                             at: None,
                         };
+                        let first = first.cloned().unwrap_or_else(|| "idle".into());
                         let machine = Machine {
                             start: first.clone(),
                             states: [(first, state)].into(),
@@ -277,21 +281,26 @@ impl Timeline {
             }
             C::NewState(x, y) => {
                 let mut made = String::new();
+                let scripted = self.scripted;
                 self.change_machine(root, |m, file| {
                     keep_places(m, &places);
                     // Named after an animation no state is called by.
                     let free = |n: &str| !m.states.contains_key(n);
-                    let animation = file
-                        .animations
-                        .keys()
+                    let mut all = file.animations.keys();
+                    let animation = all
                         .find(|a| free(a))
                         .or_else(|| file.animations.keys().next())
+                        .filter(|_| !scripted)
                         .cloned()
-                        .ok_or("A state plays an animation: make one in Keys first")?;
-                    let mut name = animation.clone();
+                        .unwrap_or_default();
+                    let base = match animation.as_str() {
+                        "" => "state",
+                        animation => animation,
+                    };
+                    let mut name = base.to_string();
                     let mut n = 2;
                     while !free(&name) {
-                        name = format!("{animation}{n}");
+                        name = format!("{base}{n}");
                         n += 1;
                     }
                     let state = MachineState {
@@ -460,21 +469,51 @@ impl Timeline {
     }
 }
 
+/// A `StateMachine` and the player it has, or an `AnimationPlayer` alone.
+struct Live<'a> {
+    machine: Option<&'a StateMachine>,
+    player: Option<&'a AnimationPlayer>,
+}
+
+impl Live<'_> {
+    fn state(&self) -> &str {
+        match (self.machine, self.player) {
+            (Some(m), _) => m.state(),
+            (None, Some(p)) => p.state(),
+            (None, None) => "",
+        }
+    }
+
+    fn param(&self, name: &str) -> Option<&Variant> {
+        match self.machine {
+            Some(m) => m.param(name),
+            None => self.player?.param(name),
+        }
+    }
+}
+
 impl EditorApp {
-    /// A running game's player of this file.
-    fn live_player(&self) -> Option<&AnimationPlayer> {
+    /// What runs this file's machine in a running game.
+    fn live(&self) -> Option<Live<'_>> {
         let play = self.play.as_ref().or(self.backstage.as_ref())?;
         let tree = self.doc.tree();
         let path = super::timeline::path_from(tree, tree.root()?, self.timeline.player?)?;
         let running = play.tree();
-        running.get_as(running.find(running.root()?, &path)?)
-    }
-
-    /// The state a running game's player of this file is in.
-    fn live_state(&self) -> String {
-        self.live_player()
-            .map(|p| p.state().to_string())
-            .unwrap_or_default()
+        let id = running.find(running.root()?, &path)?;
+        match running.get_as::<StateMachine>(id) {
+            Some(machine) => {
+                let player = running.find(id, &machine.player);
+                let player = player.filter(|_| !machine.player.is_empty());
+                Some(Live {
+                    machine: Some(machine),
+                    player: player.and_then(|p| running.get_as(p)),
+                })
+            }
+            None => Some(Live {
+                machine: None,
+                player: Some(running.get_as(id)?),
+            }),
+        }
     }
 
     /// The state machines are over the centre: nothing there is the
@@ -495,8 +534,13 @@ impl EditorApp {
     /// What the state view shows beside the machine.
     pub(super) fn states_more(&self) -> StatesMore {
         let t = &self.timeline;
-        let player = self.live_player();
+        let live = self.live();
         let mut parameters: Vec<(String, String)> = Vec::new();
+        // The seconds in the state are there without a script setting them.
+        let clock = |name: &str| {
+            let machine = live.as_ref()?.machine?;
+            (name == "time").then(|| Variant::Float(f64::from(machine.time())))
+        };
         let when = t
             .shown_machine()
             .into_iter()
@@ -518,24 +562,27 @@ impl EditorApp {
             if parameters.iter().any(|(n, _)| n == name) {
                 continue;
             }
-            let held = player.and_then(|p| p.param(name)).map(|v| match v {
+            let held = live.as_ref().and_then(|l| l.param(name).cloned());
+            let held = held.or_else(|| clock(name)).map(|v| match v {
                 Variant::Float(f) => format!("{f:.2}"),
                 Variant::Bool(b) => b.to_string(),
                 Variant::Int(i) => i.to_string(),
-                Variant::String(s) => s.clone(),
+                Variant::String(s) => s,
                 other => format!("{other:?}"),
             });
             parameters.push((name.clone(), held.unwrap_or_else(|| kind.into())));
         }
-        let progress = player.and_then(|p| {
+        let progress = live.as_ref().and_then(|l| {
+            let p = l.player?;
             let length = t.data.animations.get(p.current())?.length;
-            (length > 0.0 && !p.state().is_empty()).then(|| p.time() / length)
+            (length > 0.0 && !l.state().is_empty()).then(|| p.time() / length)
         });
         StatesMore {
             machines: t.data.machines.keys().cloned().collect(),
             animations: t.data.animations.keys().cloned().collect(),
             parameters,
-            live: player.is_some(),
+            live: live.is_some(),
+            scripted: t.scripted,
             progress,
             small: t.small,
             note: t.note.clone(),
@@ -547,10 +594,13 @@ impl EditorApp {
         if !t.states {
             return None;
         }
-        let empty = match (t.player, t.file.is_empty(), t.data.animations.is_empty()) {
-            (None, ..) => "Add an AnimationPlayer node to the scene to animate it",
+        let empty = match (t.player, t.file.is_empty(), t.scripted) {
+            (None, ..) => "Add a StateMachine or an AnimationPlayer node to the scene",
+            (_, true, true) => "Set the node's File, for example anims/guard.eanim",
             (_, true, _) => "Set the player's File, for example anims/door.eanim",
-            (_, _, true) => "Make an animation in Keys first",
+            (_, _, true) => {
+                "Name a new machine above, for a script that is in one state or another"
+            }
             _ => "Name a new machine above, to play one animation or another as the game goes",
         };
         let Some((name, machine)) = t.shown_machine() else {
@@ -600,7 +650,7 @@ impl EditorApp {
             states,
             arrows,
             picked,
-            current: self.live_state(),
+            current: self.live().map(|l| l.state().into()).unwrap_or_default(),
             empty: empty.into(),
         })
     }

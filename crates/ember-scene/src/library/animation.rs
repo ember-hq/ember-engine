@@ -7,7 +7,8 @@ use ember_servers::SoundId;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 use crate::animation::{
-    Animation, AnimationFile, AnimationRepeat, Machine, SoundKey, Track, Transition, blend, sample,
+    Animation, AnimationFile, AnimationRepeat, Condition, MachineState, SoundKey, Track,
+    Transition, blend, sample,
 };
 use crate::script::ScriptArg;
 use crate::sprites::AnimationFinished;
@@ -55,7 +56,8 @@ struct Driver {
     state: String,
     /// The crossfade into that first state.
     blend: f32,
-    speed: f32,
+    /// Seconds in the state.
+    time: f32,
 }
 
 /// What a crossfade comes from.
@@ -107,12 +109,19 @@ struct Layer {
     stale: bool,
     /// What it gave last, before its weight.
     last: Pose,
+    /// The state's speed, for a layer a state machine drives.
+    pace: f32,
     driver: Option<Driver>,
 }
 
 impl Layer {
     fn is_playing(&self) -> bool {
         !self.paused && !self.leaving && !self.run.ended
+    }
+
+    /// Its animation has ended, or a lap of it has; or it has none.
+    fn at_end(&self) -> bool {
+        self.run.ended || self.run.lapped || self.run.name.is_empty()
     }
 
     /// Whether a step of time changes what it gives.
@@ -245,6 +254,7 @@ impl AnimationPlayer {
         self.switch(animation, options, false);
         if let Some(l) = self.layers.get_mut(&layer) {
             l.driver = None;
+            l.pace = 1.0;
         }
         if let Some(from) = options.from {
             self.seek_layer(layer, from);
@@ -271,6 +281,7 @@ impl AnimationPlayer {
                         leaving: false,
                         stale: false,
                         last: Pose::new(),
+                        pace: 1.0,
                         driver: None,
                     },
                 );
@@ -319,7 +330,7 @@ impl AnimationPlayer {
             machine: machine.into(),
             state: String::new(),
             blend: options.blend,
-            speed: 1.0,
+            time: 0.0,
         };
         let weight = options.weight.map(|w| w.clamp(0.0, 1.0));
         match self.layers.get_mut(&options.layer) {
@@ -379,13 +390,15 @@ impl AnimationPlayer {
         let mut enter = Vec::new();
         let mut used = Vec::new();
         let mut gone = Vec::new();
-        for (&number, layer) in &self.layers {
-            let Some(driver) = &layer.driver else {
+        for (&number, layer) in &mut self.layers {
+            let at_end = layer.at_end();
+            let Some(driver) = &mut layer.driver else {
                 continue;
             };
             if layer.leaving || layer.paused {
                 continue;
             }
+            driver.time += step;
             let Some(machine) = file.machines.get(&driver.machine) else {
                 gone.push((number, format!("no machine {:?}", driver.machine)));
                 continue;
@@ -393,12 +406,18 @@ impl AnimationPlayer {
             let next = if driver.state.is_empty() {
                 Some((machine.start.as_str(), driver.blend))
             } else if step > 0.0 {
-                let taken = taken(machine, driver, &layer.run, &self.params, &self.triggers);
+                let taken = machine.transitions.iter().find(|t| {
+                    holds(
+                        t,
+                        &driver.state,
+                        at_end,
+                        driver.time,
+                        &self.params,
+                        &self.triggers,
+                    )
+                });
                 taken.map(|t| {
-                    used.extend(t.when.iter().filter_map(|c| match c {
-                        crate::animation::Condition::Trigger(name) => Some(name.clone()),
-                        _ => None,
-                    }));
+                    used.extend(used_triggers(t).cloned());
                     (t.to.as_str(), t.blend)
                 })
             } else {
@@ -431,20 +450,54 @@ impl AnimationPlayer {
                 .layers
                 .get(&number)
                 .is_some_and(|l| l.run.name.is_empty());
-            self.switch(&state.animation, options, true);
+            // One that plays nothing leaves what there is.
+            let plays = !state.animation.is_empty();
+            if plays {
+                self.switch(&state.animation, options, true);
+            }
             if let Some(l) = self.layers.get_mut(&number) {
                 // Nothing came before the first: fade from what is there.
-                if first {
+                if first && plays {
                     let fade = (blend > 0.0).then(|| Fade::new(blend, Source::Nothing));
                     l.fade = fade;
                 }
                 l.stale = true;
+                l.pace = state.speed.max(0.0);
                 if let Some(d) = &mut l.driver {
                     d.state = name;
-                    d.speed = state.speed.max(0.0);
+                    d.time = 0.0;
                 }
             }
         }
+    }
+
+    /// Play a state's animation on the base layer, for a `StateMachine`. A
+    /// state without one leaves what plays.
+    pub(crate) fn enter(&mut self, state: &MachineState, blend: f32) {
+        if !state.animation.is_empty() {
+            if !self.has(&state.animation) {
+                self.warn(format!(
+                    "{} has no animation {:?}",
+                    self.file, state.animation
+                ));
+                return;
+            }
+            let options = PlayOptions {
+                blend,
+                ..PlayOptions::default()
+            };
+            self.switch(&state.animation, options, true);
+        }
+        if let Some(l) = self.layers.get_mut(&0) {
+            l.driver = None;
+            l.pace = state.speed.max(0.0);
+        }
+    }
+
+    /// Whether the base layer's animation is at its end, or at the end of
+    /// a lap. Nothing that plays is at its end too.
+    pub(crate) fn at_end(&self) -> bool {
+        self.layers.get(&0).is_none_or(Layer::at_end)
     }
 
     /// Stop every layer, and forget what played. Values stay as they are.
@@ -764,18 +817,33 @@ impl AnimationPlayer {
     }
 }
 
-/// The first transition that holds for a layer in `driver`'s state.
-fn taken<'a>(
-    machine: &'a Machine,
-    driver: &Driver,
-    run: &Run,
+/// Whether `t` is to be taken from `state`, `time` seconds into it. The
+/// condition `time` asks about those seconds, unless a script sets a
+/// parameter of that name.
+pub(crate) fn holds(
+    t: &Transition,
+    state: &str,
+    at_end: bool,
+    time: f32,
     params: &BTreeMap<String, Variant>,
     triggers: &BTreeSet<String>,
-) -> Option<&'a Transition> {
-    machine.transitions.iter().find(|t| {
-        let from = t.from == driver.state || (t.from == "*" && t.to != driver.state);
-        from && (!t.at_end || run.ended || run.lapped)
-            && t.when.iter().all(|c| c.holds(params, triggers))
+) -> bool {
+    let from = t.from == state || (t.from == "*" && t.to != state);
+    from && (!t.at_end || at_end)
+        && t.when.iter().all(|c| {
+            if c.name() == "time" && !params.contains_key("time") {
+                let clock = [("time".to_string(), Variant::Float(f64::from(time)))];
+                return c.holds(&clock.into(), triggers);
+            }
+            c.holds(params, triggers)
+        })
+}
+
+/// The triggers that taking `t` uses up.
+pub(crate) fn used_triggers(t: &Transition) -> impl Iterator<Item = &String> {
+    t.when.iter().filter_map(|c| match c {
+        Condition::Trigger(name) => Some(name),
+        _ => None,
     })
 }
 
@@ -937,7 +1005,7 @@ impl Node for AnimationPlayer {
         let file = handle.get();
         let mut layers = std::mem::take(&mut self.layers);
         layers.retain(|number, layer| {
-            if layer.driver.as_ref().is_some_and(|d| d.state.is_empty()) {
+            if layer.driver.is_some() && layer.run.name.is_empty() {
                 return true;
             }
             let Some(animation) = file.animations.get(&layer.run.name) else {
@@ -948,7 +1016,7 @@ impl Node for AnimationPlayer {
             if step <= 0.0 || !moved.contains(number) || !layer.moves() {
                 return true;
             }
-            let pace = layer.driver.as_ref().map_or(1.0, |d| d.speed);
+            let pace = layer.pace;
             if let Some(fade) = &mut layer.fade {
                 fade.elapsed += step;
                 if let Source::Run(run) = &mut fade.from

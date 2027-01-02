@@ -7885,6 +7885,7 @@ pub const BUILTIN_SIGNALS: &[(&str, &[&str])] = &[
     ("SurfaceLayer2D", &["surface_needed", "surface_changed"]),
     ("Matter2D", &["matter_needed", "ice_creaked", "ice_broke"]),
     ("NavAgent2D", &["arrived", "blocked"]),
+    ("StateMachine", &["state_changed"]),
 ];
 
 /// A script's text, its lines ended by `\n` whatever the file has.

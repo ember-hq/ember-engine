@@ -89,6 +89,8 @@ pub(crate) const GLOBALS: &[&str] = &[
     "audio",
     "physics",
     "time",
+    "task",
+    "paint",
     "perf",
     "window",
     "app",
@@ -129,6 +131,8 @@ pub(crate) fn register(vm: &ScriptVm, shared: &Rc<Shared>) -> crate::Result<()> 
     vm.set_global("audio", audio(lua, shared)?)?;
     vm.set_global("physics", physics(lua, shared)?)?;
     vm.set_global("time", time(lua, shared)?)?;
+    vm.set_global("task", crate::tasks::table(shared)?)?;
+    vm.set_global("paint", crate::paint::table(shared)?)?;
     vm.set_global("perf", perf(lua, shared)?)?;
     vm.set_global("window", window(lua, shared)?)?;
     vm.set_global("app", app(lua, shared)?)?;
@@ -1058,7 +1062,9 @@ fn tree(lua: &Lua, shared: &Rc<Shared>) -> mlua::Result<Table> {
             }
             let timer = s.next_timer.get();
             s.next_timer.set(timer + 1);
-            s.timers.borrow_mut().insert(timer, (frame.instance, f));
+            s.timers
+                .borrow_mut()
+                .insert(timer, (frame.instance, crate::host::Due::Call(f)));
             s.with_ctx(|ctx, _| ctx.tree().script_after(frame.id, seconds, timer))
         })?,
     )?;

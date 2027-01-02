@@ -723,6 +723,46 @@ impl<'a> NodeContext<'a> {
         }
     }
 
+    /// [`call_script`](Self::call_script) when the script has that
+    /// function; nothing otherwise.
+    pub(crate) fn call_script_if(
+        &mut self,
+        target: NodeId,
+        method: &str,
+        args: Vec<crate::script::ScriptArg>,
+    ) {
+        let has = self.scripts.is_some_and(|host| {
+            let instance = self.tree.live_instance(target);
+            instance.is_some_and(|i| host.has_function(i, method))
+        });
+        if has {
+            self.call_script(target, method, args);
+        }
+    }
+
+    /// Run `target`'s script's `draw`. `None` when it failed.
+    pub(crate) fn run_script_draw(&mut self, target: NodeId) -> Option<Vec<crate::DrawCommand>> {
+        let host = self.scripts?;
+        let instance = self.tree.live_instance(target)?;
+        let mut node = self.tree.check_out(target)?;
+        let outer = self.current;
+        self.current = target;
+        let path = match self.tree.profiling() {
+            true => self.tree.script(target).map(|s| s.path.clone()),
+            false => None,
+        };
+        let timed = path.is_some() && self.tree.profiler_mut().script_begin();
+        let result = host.draw(instance, node.as_mut(), self);
+        if let (true, Some(path)) = (timed, &path) {
+            self.tree.profiler_mut().script_end(path);
+        }
+        self.current = outer;
+        self.tree.check_in(target, node);
+        result
+            .map_err(|message| self.tree.script_failed(target, message))
+            .ok()
+    }
+
     pub(crate) fn run_script_timer(&mut self, target: NodeId, timer: u64) {
         let Some(host) = self.scripts else { return };
         let Some(instance) = self.tree.live_instance(target) else {

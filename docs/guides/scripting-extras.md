@@ -89,7 +89,8 @@ touch hints then, key hints otherwise.
 `assets.exists(path)` says whether the game has a file (`"art/hero.png"`)
 without loading it: optional art, a level that may not exist yet.
 
-The sandbox opens Luau's `bit32`, `buffer` and `utf8` libraries. And
+The sandbox opens Luau's `bit32`, `buffer`, `utf8` and `coroutine`
+libraries (for code that waits, [`task`](tasks.md) is easier). And
 `procgen.hash(seed, stream, x, y?)` takes text as well as whole numbers
 (`procgen.hash(seed, "loot", "chest:12:3")`), the same on every
 platform.

@@ -278,6 +278,27 @@ pub(crate) fn node_arg(
     }
 }
 
+/// An error unless `source` may emit `signal`: the engine's, or one its
+/// script declares.
+pub(crate) fn has_signal(
+    shared: &Shared,
+    lua: &Lua,
+    source: NodeId,
+    signal: &str,
+) -> mlua::Result<()> {
+    if ember_scene::script::is_engine_signal(signal) {
+        return Ok(());
+    }
+    let path = shared.with_ctx(|ctx, _| ctx.tree().script(source).map(|r| r.path.clone()))?;
+    let declared = path
+        .and_then(|p| shared.file(&p).ok())
+        .is_some_and(|l| l.signals.iter().any(|s| s == signal));
+    if declared {
+        return Ok(());
+    }
+    Err(located(lua, format!("that node has no signal `{signal}`")))
+}
+
 /// The node methods, one table shared by every handle.
 pub(crate) fn methods(shared: &Rc<Shared>) -> mlua::Result<Table> {
     let lua = &shared.lua;
@@ -391,16 +412,7 @@ pub(crate) fn methods(shared: &Rc<Shared>) -> mlua::Result<Table> {
                     return Err(located(lua, format!("no function `{method}` to connect")));
                 }
                 let source = node_arg(&s, lua, id, &source)?;
-                if !ember_scene::script::is_engine_signal(&signal) {
-                    let path =
-                        s.with_ctx(|ctx, _| ctx.tree().script(source).map(|r| r.path.clone()))?;
-                    let declared = path
-                        .and_then(|p| s.file(&p).ok())
-                        .is_some_and(|l| l.signals.contains(&signal));
-                    if !declared {
-                        return Err(located(lua, format!("that node has no signal `{signal}`")));
-                    }
-                }
+                has_signal(&s, lua, source, &signal)?;
                 s.with_ctx(|ctx, _| {
                     ember_scene::connect_script(ctx.tree(), Some(source), &signal, id, &method);
                 })

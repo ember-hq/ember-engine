@@ -54,11 +54,13 @@ const MAX_FLUSH_ROUNDS: usize = 1000;
 /// `ready` asks for another, ...). Hitting it means a change loop.
 const MAX_SCENE_CHANGES: usize = 64;
 
-/// A `tree.after` still waiting.
+/// A `tree.after` or a task still waiting.
 struct ScriptTimer {
     target: NodeId,
     left: f32,
     timer: u64,
+    /// The first frame that counts.
+    from: u64,
 }
 
 #[derive(Default)]
@@ -122,6 +124,8 @@ pub struct NodeTree {
     rigid: crate::rigid_world::RigidWorld,
     /// Each scripted node's script (ADR-068).
     scripts: std::collections::HashMap<NodeId, crate::script::ScriptRef>,
+    /// What the scripts with a `draw` drew last (ADR-166).
+    script_draws: std::collections::HashMap<NodeId, Vec<crate::DrawCommand>>,
     /// Instances of removed scripted nodes, freed by the next `flush`.
     freed_scripts: Vec<u64>,
     /// Script errors not taken yet (`take_script_errors`), oldest first.
@@ -328,6 +332,7 @@ impl NodeTree {
                 self.orphan_shaders.extend(shaders);
             }
             self.process_modes.remove(&nid);
+            self.script_draws.remove(&nid);
             if let Some(instance) = self.scripts.remove(&nid).and_then(|s| s.instance()) {
                 self.freed_scripts.push(instance);
             }
@@ -573,6 +578,7 @@ impl NodeTree {
     /// Detach `id`'s script, freeing its instance.
     pub fn clear_script(&mut self, id: NodeId) -> Option<crate::script::ScriptRef> {
         let old = self.scripts.remove(&id)?;
+        self.script_draws.remove(&id);
         self.shape += 1;
         if let Some(instance) = old.instance() {
             self.freed_scripts.push(instance);
@@ -1170,6 +1176,18 @@ impl NodeTree {
             target,
             left: seconds.max(0.0),
             timer,
+            from: 0,
+        });
+    }
+
+    /// [`script_after`](Self::script_after) counted from the next frame
+    /// on: with 0 seconds, the next frame (a task's wait, ADR-166).
+    pub fn script_wait(&mut self, target: NodeId, seconds: f32, timer: u64) {
+        self.script_timers.push(ScriptTimer {
+            target,
+            left: seconds.max(0.0),
+            timer,
+            from: self.frame + 1,
         });
     }
 
@@ -1181,7 +1199,7 @@ impl NodeTree {
             if !self.contains(t.target) {
                 return false;
             }
-            if !self.processes(t.target) {
+            if t.from > self.frame || !self.processes(t.target) {
                 return true;
             }
             t.left -= dt;
@@ -1195,6 +1213,46 @@ impl NodeTree {
         for (target, timer) in due {
             NodeContext::new(self, servers, target, dt).run_script_timer(target, timer);
         }
+    }
+
+    /// Ask every script that draws, and shows, for what it draws now. One
+    /// that does not process keeps what it drew.
+    fn run_script_draws(&mut self, servers: &mut Servers, dt: f32) {
+        let Some(host) = servers.scripts else { return };
+        let mut asked = Vec::new();
+        let mut gone = Vec::new();
+        for (&id, script) in &self.scripts {
+            let instance = script.instance().filter(|_| !script.failed());
+            if instance.is_some_and(|i| host.draws(i)) {
+                asked.push(id);
+            } else if self.script_draws.contains_key(&id) {
+                gone.push(id);
+            }
+        }
+        for id in gone {
+            self.script_draws.remove(&id);
+        }
+        // The same order every run.
+        asked.sort_unstable();
+        for id in asked {
+            let shown = self.get(id).is_some_and(|n| n.visible());
+            if !shown || !self.processes(id) {
+                continue;
+            }
+            match NodeContext::new(self, servers, id, dt).run_script_draw(id) {
+                Some(drawn) => self.script_draws.insert(id, drawn),
+                None => self.script_draws.remove(&id),
+            };
+        }
+    }
+
+    /// Draw what `id`'s script drew, in its node's space.
+    fn draw_script(&self, id: NodeId, node: &dyn Node, ctx: &mut DrawContext) {
+        let Some(commands) = self.script_draws.get(&id).filter(|c| !c.is_empty()) else {
+            return;
+        };
+        set_blend(ctx, node);
+        crate::script_draw::draw(commands, node, ctx);
     }
 
     /// What the player used last: `"keyboard"` (the mouse's buttons too),
@@ -1375,6 +1433,7 @@ impl NodeTree {
         self.flush(servers);
         self.catch_up(servers);
         self.solve_bones(servers);
+        self.run_script_draws(servers, dt);
         self.update_sounds(servers.audio, servers.rendering);
         self.profiler
             .pass_done(mark, crate::profiler::Part::Process);
@@ -1959,6 +2018,7 @@ impl NodeTree {
                     }
                     ctx.render().set_z(item.z);
                     draw_shaded(ctx, node, item.space);
+                    self.draw_script(item.id, node, ctx);
                 }
                 DrawKind::After => {
                     ctx.render().set_z(item.z);
@@ -2777,6 +2837,7 @@ impl NodeTree {
         ctx.render().set_z(z);
         set_blend(ctx, node);
         node.draw(ctx);
+        self.draw_script(id, node, ctx);
         let children = self.children(id);
         for child in children {
             let child_z = self.get(*child).map_or(0.0, |c| c.z());

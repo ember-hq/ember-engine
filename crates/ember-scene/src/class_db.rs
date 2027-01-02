@@ -179,6 +179,7 @@ pub const BUILTIN_GROUPS: &[(&str, NodeGroup)] = &[
     ("Timer", NodeGroup::Node),
     ("Tween", NodeGroup::Node),
     ("AnimationPlayer", NodeGroup::Node),
+    ("StateMachine", NodeGroup::Node),
     ("AudioPlayer", NodeGroup::Node),
     ("MusicPlayer", NodeGroup::Node),
     ("WorldSeed", NodeGroup::Node),
@@ -204,6 +205,8 @@ pub const BUILTIN_GROUPS: &[(&str, NodeGroup)] = &[
     ("SurfaceLayer2D", NodeGroup::CanvasItem),
     ("Matter2D", NodeGroup::CanvasItem),
     ("Shape2D", NodeGroup::CanvasItem),
+    ("Line2D", NodeGroup::CanvasItem),
+    ("Polygon2D", NodeGroup::CanvasItem),
     ("Label2D", NodeGroup::CanvasItem),
     ("NinePatch", NodeGroup::CanvasItem),
     ("Particles2D", NodeGroup::CanvasItem),
@@ -235,6 +238,7 @@ pub const BUILTIN_CLASSES: &[&str] = &[
     "Timer",
     "Tween",
     "AnimationPlayer",
+    "StateMachine",
     "AudioPlayer",
     "MusicPlayer",
     "WorldSeed",
@@ -260,6 +264,8 @@ pub const BUILTIN_CLASSES: &[&str] = &[
     "SurfaceLayer2D",
     "Matter2D",
     "Shape2D",
+    "Line2D",
+    "Polygon2D",
     "Label2D",
     "NinePatch",
     "Particles2D",
@@ -304,6 +310,7 @@ pub fn register_builtin(classes: &mut ClassDB) {
     add::<crate::Timer>(classes);
     add::<crate::Tween>(classes);
     add::<crate::AnimationPlayer>(classes);
+    add::<crate::StateMachine>(classes);
     add::<crate::AudioPlayer>(classes);
     add::<crate::MusicPlayer>(classes);
     add::<crate::WorldSeedNode>(classes);
@@ -330,6 +337,8 @@ pub fn register_builtin(classes: &mut ClassDB) {
     add::<crate::SurfaceLayer2D>(classes);
     add::<crate::Matter2D>(classes);
     add::<crate::Shape2D>(classes);
+    add::<crate::Line2D>(classes);
+    add::<crate::Polygon2D>(classes);
     add::<crate::Label2D>(classes);
     add::<crate::NinePatch>(classes);
     add::<crate::Particles2D>(classes);
