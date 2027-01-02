@@ -1719,3 +1719,79 @@ fn a_client_does_not_undo_the_users_replacement() {
     assert!(r.to_string().contains("only they undo it"), "{r}");
     assert!(find(&mut e), "and it stays");
 }
+
+/// An edit of the user's in the open script.
+fn type_in_script(e: &mut Editor, text: &str) {
+    e.set_input(Input {
+        chars_typed: text.chars().collect(),
+        ..Input::default()
+    });
+    e.process(1.0 / 60.0);
+    e.draw();
+    settle(e);
+}
+
+#[test]
+fn reject_all_keeps_what_the_user_typed_between_two_replacements() {
+    let sessions = temp("replace-typed");
+    let mut e = editor(&sessions);
+    bridge_on(&mut e);
+    with_scripts(&mut e);
+    let swap = |e: &mut Editor, find: &str, new: &str| {
+        let args = json!({ "find": find, "replace": new, "path": "scripts/b.luau", "apply": true });
+        let r = text(&tool(e, &sessions, "replace_in_project", args));
+        assert_eq!(r["applied"], true, "{r}");
+    };
+    swap(&mut e, "gold", "coins");
+    type_in_script(&mut e, "MINE ");
+    swap(&mut e, "coins", "cash");
+    assert!(open_text(&e).contains("MINE"), "{}", open_text(&e));
+    click(&mut e, "AI · 1 change");
+    click(&mut e, "Reject all");
+    assert!(open_text(&e).contains("MINE"), "{}", open_text(&e));
+}
+
+#[test]
+fn a_replacement_the_client_put_back_itself_is_not_the_users_work() {
+    let sessions = temp("replace-undone");
+    let mut e = editor(&sessions);
+    bridge_on(&mut e);
+    with_scripts(&mut e);
+    for args in [
+        json!({ "find": "gold", "replace": "coins", "path": "scripts/b.luau", "apply": true }),
+        json!({ "find": "coins", "replace": "cash", "path": "scripts/b.luau", "apply": true }),
+        json!({ "undo": true }),
+    ] {
+        tool(&mut e, &sessions, "replace_in_project", args);
+    }
+    assert_eq!(open_text(&e), "-- mine coins\nreturn coins\n");
+    click(&mut e, "AI · 1 change");
+    click(&mut e, "Reject all");
+    assert_eq!(open_text(&e), "-- mine gold\nreturn gold\n");
+}
+
+#[test]
+fn breakpoints_follow_a_replacement_in_a_closed_script() {
+    let sessions = temp("replace-stops");
+    let mut e = editor(&sessions);
+    bridge_on(&mut e);
+    let dir = app(&e).doc.path().unwrap().parent().unwrap().to_path_buf();
+    std::fs::write(dir.join("scripts/a.luau"), "local gold = 1\nprint(gold)\n").unwrap();
+    let stop = json!({ "path": "scripts/a.luau", "breakpoints": [2] });
+    let r = tool(&mut e, &sessions, "set_breakpoints", stop);
+    assert_ne!(r["isError"], true, "{r}");
+    let args = json!({ "find": "local gold", "replace": "-- money\nlocal gold", "apply": true });
+    tool(&mut e, &sessions, "replace_in_project", args);
+    let lines = |e: &Editor| -> Vec<u32> {
+        let all = app(e).breakpoints();
+        all["scripts/a.luau"].iter().map(|b| b.line).collect()
+    };
+    assert_eq!(lines(&e), [3]);
+    tool(
+        &mut e,
+        &sessions,
+        "replace_in_project",
+        json!({ "undo": true }),
+    );
+    assert_eq!(lines(&e), [2]);
+}

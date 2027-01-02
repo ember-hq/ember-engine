@@ -1091,9 +1091,13 @@ impl super::EditorApp {
             }
             C::ClearConsole => self.console.lines.clear(),
             C::ConsoleRun(line) => {
-                let canvas = super::game_canvas(self.viewport, &self.layout);
-                let mut rendering = ember_servers::Canvas::new(ctx.render(), canvas);
-                self.run_console(&line, &mut rendering);
+                let open = self.open_texts(ctx.tree());
+                let ((), replaced) = crate::find::lending(open, || {
+                    let canvas = super::game_canvas(self.viewport, &self.layout);
+                    let mut rendering = ember_servers::Canvas::new(ctx.render(), canvas);
+                    self.run_console(&line, &mut rendering);
+                });
+                self.take_changes(ctx.tree(), &replaced, None);
             }
             _ => {}
         }
