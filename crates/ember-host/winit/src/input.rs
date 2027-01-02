@@ -77,6 +77,8 @@ const KEYS: &[(KeyCode, Key)] = &[
     (KeyCode::Equal, Key::Equal),
     (KeyCode::Minus, Key::Minus),
     (KeyCode::Comma, Key::Comma),
+    (KeyCode::BracketLeft, Key::BracketLeft),
+    (KeyCode::BracketRight, Key::BracketRight),
     (KeyCode::ShiftLeft, Key::LeftShift),
     (KeyCode::ShiftRight, Key::RightShift),
     (KeyCode::ControlLeft, Key::LeftControl),

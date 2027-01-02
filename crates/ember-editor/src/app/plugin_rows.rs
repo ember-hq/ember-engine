@@ -346,8 +346,11 @@ impl EditorApp {
         };
         let from = self.doc.path().map(std::path::Path::to_path_buf);
         let revision = self.doc.revision();
-        let (reply, replaced) =
-            self.with_lent(|classes, lent| plugin_editors::act(classes, lent, ask));
+        let open = self.open_texts(ctx.tree());
+        let ((reply, replaced), texts) = crate::find::lending(open, || {
+            self.with_lent(|classes, lent| plugin_editors::act(classes, lent, ask))
+        });
+        self.take_changes(ctx.tree(), &texts, None);
         let changed = self.doc.revision() != revision;
         let canvas = super::game_canvas(self.viewport, &self.layout);
         let mut rendering = ember_servers::Canvas::new(ctx.render(), canvas);
@@ -358,7 +361,12 @@ impl EditorApp {
         match (reply.error, title) {
             (Some(e), _) => {
                 self.output.push(OutputLine::Error(e));
-                self.status = "The plugin's script failed, nothing was changed: see Output".into();
+                // The text it replaced is not in the scene's undo step.
+                let back = texts.is_empty() || self.undo_replace(ctx.tree()).is_ok();
+                self.status = match back {
+                    true => "The plugin's script failed, nothing was changed: see Output".into(),
+                    false => "The plugin's script failed: see Output".into(),
+                };
             }
             (None, _) if replaced => {}
             (None, Some(t)) if changed => self.status = format!("{t} (Ctrl+Z to undo)"),

@@ -406,6 +406,12 @@ where
             .with_title(c.title.clone())
             .with_inner_size(LogicalSize::new(c.width.max(1), c.height.max(1)))
             .with_resizable(c.resizable);
+        let smallest = *crate::SMALLEST.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some((w, h)) = smallest {
+            // Never more than it opens at.
+            let (w, h) = (w.min(c.width.max(1) as u32), h.min(c.height.max(1) as u32));
+            attributes = attributes.with_min_inner_size(LogicalSize::new(w, h));
+        }
         if c.fullscreen {
             attributes = attributes.with_fullscreen(Some(Fullscreen::Borderless(None)));
         }

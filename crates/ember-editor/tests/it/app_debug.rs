@@ -6,7 +6,7 @@ use ember_core::MainLoop;
 use ember_core::math::Rect;
 use ember_editor::Document;
 use ember_editor::app::molecules::ListRow;
-use ember_editor::app::{EditorApp, build_app_tree};
+use ember_editor::app::{EditorApp, EditorCommand, FileOp, build_app_tree};
 use ember_input::{Input, InputSink, Key};
 use ember_scene::{NodeId, SceneLoop};
 use ember_script::debug::{Breakpoint, Reason};
@@ -283,4 +283,59 @@ fn the_panels_buttons_work_with_the_script_in_front() {
     frame(&mut e, None);
     assert_eq!(line(&mut e), None);
     assert!(!shows_script(&e), "the game has its view back");
+}
+
+#[test]
+fn a_deleted_script_takes_its_breakpoints_with_it() {
+    let mut e = editor("deleted");
+    app(&mut e).set_breakpoints("scripts/main.luau", at(6));
+    app(&mut e).set_breakpoints("scripts_old.luau", at(1));
+    app(&mut e).request(EditorCommand::File(FileOp::Delete("scripts".into())));
+    frame(&mut e, None);
+    let left: Vec<String> = app(&mut e).breakpoints().into_keys().collect();
+    assert_eq!(left, ["scripts_old.luau"]);
+}
+
+#[test]
+fn a_folded_function_opens_when_a_breakpoint_stops_in_it() {
+    let mut e = editor("folded");
+    app(&mut e).request(EditorCommand::OpenScriptFile("scripts/main.luau".into()));
+    frame(&mut e, None);
+    frame(&mut e, None);
+    let root = e.tree.root().unwrap();
+    let code = find::<TextEdit>(&mut e, root).unwrap();
+    let folded = |e: &Editor| e.tree.get_as::<TextEdit>(code).unwrap().folded();
+    for line in [2, 5] {
+        assert!(e.tree.get_as_mut::<TextEdit>(code).unwrap().fold(line));
+    }
+    assert_eq!(folded(&e), [1, 4]);
+    app(&mut e).set_breakpoints("scripts/main.luau", at(7));
+    frame(&mut e, Some(Key::F5));
+    for _ in 0..3 {
+        frame(&mut e, None);
+    }
+    assert_eq!(line(&mut e), Some(7));
+    assert_eq!(folded(&e), [1], "the other stays folded");
+}
+
+#[test]
+fn escape_with_several_cursors_stays_in_the_script() {
+    let mut e = editor("cursors");
+    frame(&mut e, Some(Key::F5));
+    app(&mut e).request(EditorCommand::OpenScriptFile("scripts/main.luau".into()));
+    for _ in 0..3 {
+        frame(&mut e, None);
+    }
+    let root = e.tree.root().unwrap();
+    let code = find::<TextEdit>(&mut e, root).unwrap();
+    let edit = |e: &mut Editor| e.tree.get_as_mut::<TextEdit>(code).unwrap().carets().len();
+    assert!(shows_script(&e));
+    e.tree
+        .get_as_mut::<TextEdit>(code)
+        .unwrap()
+        .add_cursor(false);
+    frame(&mut e, Some(Key::Escape));
+    assert_eq!((edit(&mut e), shows_script(&e)), (1, true));
+    frame(&mut e, Some(Key::Escape));
+    assert!(!shows_script(&e), "then back to the game");
 }

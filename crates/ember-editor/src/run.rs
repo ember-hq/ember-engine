@@ -197,6 +197,8 @@ pub fn run(mut config: EditorConfig) {
     // Sharp text and icons on a Retina screen (v0.4 D7.6); games keep
     // their own setting.
     .high_dpi(true);
+    let (w, h) = crate::app::SMALLEST_WINDOW;
+    crate::backend::WindowHost::smallest_window(w, h);
     crate::backend::open_window(window, move |renderer, audio| {
         SceneLoop::new(
             tree,
@@ -501,6 +503,8 @@ fn open_window(title: &str, tree: ember_scene::NodeTree) {
     let window = WindowConfig::new(title, WINDOW_W as i32, WINDOW_H as i32)
         .confirm_close(true)
         .high_dpi(true);
+    let (w, h) = crate::app::SMALLEST_WINDOW;
+    crate::backend::WindowHost::smallest_window(w, h);
     crate::backend::open_window(window, move |renderer, audio| {
         SceneLoop::new(
             tree,

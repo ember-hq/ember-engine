@@ -138,7 +138,7 @@ pub struct FileEntry {
 /// Folders the tree never shows: hidden ones, packages, and at the `top`
 /// of the game its build output and tools. Deeper, those names are the
 /// game's own, which exports ship.
-fn skipped_folder(name: &str, top: bool) -> bool {
+pub(crate) fn skipped_folder(name: &str, top: bool) -> bool {
     name.starts_with('.')
         || name == "node_modules"
         || (top && matches!(name, "target" | "export" | "tools"))

@@ -111,6 +111,10 @@ pub enum Key {
     /// The key right of `M` (`,` on a US layout): the editor's settings
     /// open with Cmd/Ctrl+, (v0.4 D7.7).
     Comma,
+    /// The two keys right of `P` (`[` and `]` on a US layout): the code
+    /// editor folds with them (ADR-164).
+    BracketLeft,
+    BracketRight,
 
     // Backend-specific key, for keys this enum does not model.
     // Backends pass their own code through; games rarely use this.

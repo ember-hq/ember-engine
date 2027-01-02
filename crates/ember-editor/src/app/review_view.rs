@@ -12,6 +12,7 @@ use super::{
     set_visible,
 };
 use crate::bridge::{Call, Reply, SessionAt};
+use crate::find::Change as TextChange;
 use crate::icons::{Icon, IconSheet, More};
 use crate::play::OutputLine;
 use crate::review::{self, Change, FileChange, Side, Snapshot};
@@ -36,6 +37,16 @@ const CHANGING: [&str; 6] = [
     "undo",
     "redo",
 ];
+
+fn may_change(call: &Call) -> bool {
+    CHANGING.contains(&call.op.as_str()) || (call.op == "replace" && replaces(&call.args))
+}
+
+/// `replace_in_project` only answers with what it would change unless
+/// told to.
+pub(super) fn replaces(args: &Value) -> bool {
+    args["apply"] == true || args["undo"] == true
+}
 
 /// How often the chip looks at the files, for what an AI writes with its
 /// own tools.
@@ -83,6 +94,9 @@ struct Task {
     snapshot: Snapshot,
     /// The scene open when the task began, and those opened since.
     scenes: BTreeMap<PathBuf, Before>,
+    /// Open scripts with unsaved work that the client changed: their
+    /// text before, and as it left it.
+    texts: BTreeMap<String, (String, String)>,
     /// Files the user changed during the task too.
     yours: BTreeSet<String>,
     /// The open scene and its revision after the last call that may have
@@ -106,6 +120,8 @@ struct Rejected {
     files: Vec<GoneFile>,
     /// The scenes as they were on screen.
     scenes: Vec<GoneScene>,
+    /// Open scripts' unsaved text: put back, and taken away.
+    texts: BTreeMap<String, (String, String)>,
     game: PathBuf,
 }
 
@@ -133,6 +149,7 @@ impl Rejected {
         self.scenes
             .retain(|s| later.scenes.iter().all(|l| l.path != s.path));
         self.scenes.extend(later.scenes);
+        self.texts.extend(later.texts);
     }
 }
 
@@ -149,7 +166,7 @@ impl ReviewState {
     }
 }
 
-fn json_of(value: &Variant) -> Value {
+pub(super) fn json_of(value: &Variant) -> Value {
     match value {
         Variant::Nil => Value::Null,
         Variant::Bool(b) => json!(b),
@@ -204,6 +221,7 @@ impl EditorApp {
                 .into_iter()
                 .map(|(path, text)| (path, Before { text, first: true }))
                 .collect(),
+            texts: BTreeMap::new(),
             yours: BTreeSet::new(),
             at: None,
             left: BTreeSet::new(),
@@ -334,10 +352,70 @@ impl EditorApp {
                 }
             }
         }
+        for (path, (before, _)) in &task.texts {
+            if let Some(now) = self.unsaved_text(path)
+                && changes.iter().all(|c| c.path != *path)
+                && let Some(mut entry) =
+                    review::describe(path.clone(), Some(before.as_bytes()), Some(now.as_bytes()))
+            {
+                entry.unsaved = true;
+                changes.push(entry);
+            }
+        }
         for change in &mut changes {
             change.you_saved = task.yours.contains(&change.path);
         }
         changes
+    }
+
+    /// The text of a script open with unsaved work.
+    fn unsaved_text(&self, path: &str) -> Option<&str> {
+        let s = self.scripts.iter().find(|s| s.path == path)?;
+        s.is_dirty().then_some(s.text.as_str())
+    }
+
+    /// A client is about to change these files: the open ones with
+    /// unsaved work are not on disk to be compared.
+    pub(super) fn review_texts(&mut self, changes: &[TextChange]) {
+        for change in changes {
+            if self.unsaved_text(&change.path).is_none() {
+                continue;
+            }
+            if let Some(task) = &mut self.review.task {
+                let new = || (change.before.clone(), change.before.clone());
+                let text = task.texts.entry(change.path.clone()).or_insert_with(new);
+                // Not as the client left it, nor as it was: the user typed.
+                if text.1 != change.before && text.0 != change.before {
+                    task.yours.insert(change.path.clone());
+                }
+                text.1.clone_from(&change.after);
+            }
+        }
+    }
+
+    /// Put `to` in the open scripts that still say `from`; the others are
+    /// named.
+    fn swap_texts<'a>(
+        &mut self,
+        tree: &mut NodeTree,
+        texts: impl Iterator<Item = (&'a String, &'a String, &'a String)>,
+    ) -> Vec<String> {
+        let mut changed = Vec::new();
+        for (path, from, to) in texts {
+            if self.unsaved_text(path) != Some(from.as_str()) {
+                changed.push(path.clone());
+                continue;
+            }
+            let change = TextChange {
+                path: path.clone(),
+                before: from.clone(),
+                after: to.clone(),
+                lines: Vec::new(),
+            };
+            let state = self.search.state_of(path, to);
+            self.change_open(tree, &change, state.as_ref());
+        }
+        changed
     }
 
     fn refresh_changes(&mut self) {
@@ -360,10 +438,7 @@ impl EditorApp {
     /// with. Whether this call began it.
     pub(super) fn before_change(&mut self, call: &Call) -> Result<bool, String> {
         self.note_user_work();
-        if self.review.task.is_some()
-            || !CHANGING.contains(&call.op.as_str())
-            || self.game_dir().is_none()
-        {
+        if self.review.task.is_some() || !may_change(call) || self.game_dir().is_none() {
             return Ok(false);
         }
         let (by, reason) = (call.client.clone(), format!("changes by {}", call.client));
@@ -375,7 +450,7 @@ impl EditorApp {
     /// After it: a call that changed nothing leaves no task; and the
     /// client hears what the user decided.
     pub(super) fn after_change(&mut self, call: &Call, began: bool, reply: &mut Reply) {
-        if !CHANGING.contains(&call.op.as_str()) {
+        if !may_change(call) {
             return;
         }
         self.note_client_work();
@@ -534,6 +609,10 @@ impl EditorApp {
                 Err(e) => problems.push(e),
             }
         }
+        let texts: BTreeMap<String, (String, String)> = (task.texts.iter())
+            .filter(|(path, _)| paths.contains(path) && self.unsaved_text(path).is_some())
+            .map(|(path, text)| (path.clone(), text.clone()))
+            .collect();
         // The open scene goes back on screen too.
         let gone_scene = |path: &PathBuf| {
             crate::scene_rel_path(&game, path).is_some_and(|rel| paths.contains(&rel))
@@ -560,6 +639,13 @@ impl EditorApp {
                 text,
                 left: left.map(|(_, text)| text),
             });
+        }
+        let back = texts.iter().map(|(path, (old, new))| (path, new, old));
+        let yours = self.swap_texts(ctx.tree(), back);
+        gone.texts = texts;
+        for path in yours {
+            gone.texts.remove(&path);
+            problems.push(format!("you changed {path} since: edit it by hand"));
         }
         match &mut self.review.rejected {
             Some(before) => before.add(gone),
@@ -630,6 +716,14 @@ impl EditorApp {
         }
         for scene in &scenes {
             self.show_scene_text(scene.path.clone(), Some(&scene.text), ctx);
+        }
+        let texts = std::mem::take(&mut gone.texts);
+        let again = texts.iter().map(|(path, (old, new))| (path, old, new));
+        for path in self.swap_texts(ctx.tree(), again) {
+            if let Some(text) = texts.get(&path) {
+                gone.texts.insert(path.clone(), text.clone());
+            }
+            kept.insert(path);
         }
         if !kept.is_empty() {
             self.review.rejected = Some(gone);
@@ -976,7 +1070,11 @@ impl EditorApp {
             None => Some(String::new()),
             Some(b) => String::from_utf8(b).ok().filter(|t| !t.contains('\0')),
         };
-        let (old, now) = if change.unsaved {
+        let script = task.texts.get(&change.path).filter(|_| change.unsaved);
+        let (old, now) = if let Some((old, _)) = script {
+            let now = self.unsaved_text(&change.path);
+            (Some(old.clone()), now.map(str::to_string))
+        } else if change.unsaved {
             (
                 self.doc
                     .path()

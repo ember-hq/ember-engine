@@ -243,6 +243,13 @@ pub fn route(
             input.mouse_middle_released,
         ),
     ];
+    // The modifiers held with the pointer.
+    let held = KeyMods::of(input);
+    let mods = KeyMods {
+        shift: held.shift || clicks.wheel_mods.shift,
+        command: held.command || clicks.wheel_mods.command,
+        alt: held.alt || clicks.wheel_mods.alt,
+    };
     let mut click_focus = None;
     let double = input.mouse_left_pressed && clicks.press(pos);
     for (button, pressed, released) in buttons {
@@ -259,7 +266,7 @@ pub fn route(
                         click_focus = Some(id); // deepest wins: later in DFS order
                     }
                 }
-                c.on_mouse_down(button, pos);
+                c.on_mouse_down_with(button, pos, mods);
                 if left && double {
                     c.on_double_click(pos);
                 }
@@ -301,12 +308,6 @@ pub fn route(
 
     // 3. Wheel
     if input.wheel_moved() {
-        let held = KeyMods::of(input);
-        let mods = KeyMods {
-            shift: held.shift || clicks.wheel_mods.shift,
-            command: held.command || clicks.wheel_mods.command,
-            alt: held.alt || clicks.wheel_mods.alt,
-        };
         let delta = input.wheel_points();
         for &id in &order {
             if let Some(c) = tree.get_mut(id).and_then(|n| registry.cast_mut(n))

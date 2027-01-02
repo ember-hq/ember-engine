@@ -111,9 +111,20 @@ fn line_after(old: &[&str], new: &[&str], line: u32) -> Option<u32> {
     } else if at + end >= old.len() {
         at + new.len() - old.len()
     } else {
-        // In what changed: as far into it, if there is still something.
-        let left = new.len() - top - end;
-        top + (at - top).min(left.checked_sub(1)?)
+        // In what changed, which several cursors make more than one
+        // place: the same line, when there are as many like it as before.
+        let (was, is) = (&old[top..old.len() - end], &new[top..new.len() - end]);
+        let alike = |lines: &[&str]| lines.iter().filter(|l| **l == old[at]).count();
+        let nth = alike(&old[top..at]);
+        let mut same = is.iter().enumerate().filter(|(_, l)| **l == old[at]);
+        if alike(was) == alike(is)
+            && let Some((i, _)) = same.nth(nth)
+        {
+            top + i
+        } else {
+            // Else as far into it, if there is still something.
+            top + (at - top).min(is.len().checked_sub(1)?)
+        }
     };
     Some(moved as u32 + 1)
 }
@@ -137,6 +148,17 @@ impl DebugView {
         if list.is_empty() {
             self.breakpoints.remove(path);
         }
+    }
+
+    /// The scripts with breakpoints that are `deleted`, a file or a
+    /// folder, or in it.
+    pub(super) fn of_deleted(&self, deleted: &str) -> Vec<String> {
+        let gone = |path: &str| {
+            path.strip_prefix(deleted)
+                .is_some_and(|rest| rest.is_empty() || rest.starts_with('/'))
+        };
+        let paths = self.breakpoints.keys().filter(|p| gone(p)).cloned();
+        paths.collect()
     }
 
     /// Files moved: `follow` gives a path its new name.
@@ -1106,5 +1128,17 @@ mod tests {
         assert_eq!(at(&["a", "d"], 2), None);
         assert_eq!(at(&[""], 3), Some(1));
         assert_eq!(at(&old, 9), Some(9));
+    }
+
+    /// Several cursors change several places at once.
+    #[test]
+    fn a_line_between_two_edits_is_found_again() {
+        let old = ["a", "b", "", "c", "d"];
+        let at = |new: &[&str], line| line_after(&old, new, line);
+        let new = ["a", "x", "b", "", "c", "x", "d"];
+        assert_eq!([2, 3, 4, 5].map(|l| at(&new, l)), [3, 4, 5, 7].map(Some));
+        // Typed at each: as many lines as before.
+        let new = ["a!", "b", "", "c!", "d"];
+        assert_eq!([1, 2, 4].map(|l| at(&new, l)), [1, 2, 4].map(Some));
     }
 }

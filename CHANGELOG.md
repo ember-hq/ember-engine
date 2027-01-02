@@ -7,6 +7,49 @@ the starter kit.
 
 ## [Unreleased]
 
+## [0.6.41] — 2027-01-02
+
+What was planned for 0.6.4 and was missing from it: find and replace in the
+whole game, and folding and several cursors in the code editor. No game has
+to change anything.
+
+Rust code that matches every `EditorCommand` of the editor by name has one
+more: `FindInProject`.
+
+### Added
+
+- **Find and replace in the whole game** (ADR-164): Shift+Cmd+F (Ctrl+Shift+F)
+  opens Search, also Find in Project in the Edit menu. It looks in scripts,
+  shaders, notes, scenes and data, with the text not saved yet in open
+  scripts. Replace shows each change first and covers scripts, shaders and
+  notes; one Undo Replace puts all the files back. MCP has `find_in_project`
+  and `replace_in_project`, and editor scripts `editor.find_in_project` and
+  `editor.replace_in_project`. **Scene Only moved** from Shift+Cmd+F to
+  Opt+Cmd+F (Ctrl+Alt+F).
+- Several cursors in the code editor: ⌘D (Ctrl+D) selects the next place the
+  selection appears, ⌥-click and ⌥⌘↑ / ⌥⌘↓ add one. Typing, deleting, moving,
+  pasting and Tab apply to all of them, as one undo step.
+- Text can be selected in the code editor, with Shift and the arrows, a drag
+  or a double click, and cut or copied. Tab and Shift+Tab indent and outdent
+  the selected lines; ⌥ (Ctrl) with the arrows goes by words.
+- Functions, blocks and tables fold in the code editor, by the arrow beside
+  the line's number or ⌥⌘[ and ⌥⌘]. A fold opens by itself for a search, a
+  problem or a breakpoint's stop.
+- `Key::BracketLeft` and `Key::BracketRight`, and
+  `Control::on_mouse_down_with`, a press with the modifiers held;
+  `Winit::smallest_window`, for a tool's window; `TextEdit` has `select`,
+  `select_next`, `add_cursor`, `fold`, `unfold` and `replace_lines`.
+
+### Fixed
+
+- A click on the editor's own buttons no longer reaches the game playing in
+  it, nor does a wheel turned over its panels.
+- A click that picks a node in a running game stays the editor's when Cmd or
+  Ctrl is let go before the button.
+- Deleting a script deletes its breakpoints.
+- The editor's window cannot be made smaller than 900 × 560, where its panels
+  were cut.
+
 ## [0.6.4] — 2027-01-02
 
 You and an AI, working on the same game: an editor with a new look, a

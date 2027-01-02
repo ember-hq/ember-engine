@@ -87,6 +87,21 @@ struct Tool {
     schema: Value,
 }
 
+/// What a search is asked, and `more`.
+fn searched(more: Value) -> Value {
+    let mut all = json!({
+        "find": { "type": "string", "description": "The text, or the regular expression." },
+        "match_case": { "type": "boolean", "description": "Capitals count (false)." },
+        "whole_word": { "type": "boolean", "description": "Not inside a longer name (false)." },
+        "regex": { "type": "boolean", "description": "`find` is a regular expression; `$1` in `replace` is a group (false)." },
+        "path": { "type": "string", "description": "Only this file or folder, e.g. `scripts`." }
+    });
+    if let (Value::Object(all), Value::Object(more)) = (&mut all, more) {
+        all.extend(more);
+    }
+    all
+}
+
 fn no_args() -> Value {
     json!({ "type": "object", "properties": {}, "additionalProperties": false })
 }
@@ -332,6 +347,52 @@ fn tools() -> Vec<Tool> {
             schema: json!({
                 "type": "object",
                 "properties": { "path": { "type": "string", "description": "e.g. `scripts/player.luau`." } },
+                "additionalProperties": false
+            }),
+        },
+        Tool {
+            name: "find_in_project",
+            title: "Find in the game's text",
+            op: "find",
+            read_only: true,
+            description: "Find a text in the game's scripts, shaders, notes, scenes and data: \
+                each match with its line, column and text, grouped by path. Text not saved yet \
+                in the user's Script view is what is searched. A match lies on one line. \
+                `more` is true when matches are missing: narrow the search or raise `limit`."
+                .into(),
+            schema: json!({
+                "type": "object",
+                "properties": searched(json!({
+                    "limit": { "type": "integer", "description": "The most matches (200; up to 2000)." }
+                })),
+                "required": ["find"],
+                "additionalProperties": false
+            }),
+        },
+        Tool {
+            name: "replace_in_project",
+            title: "Replace in the game's text",
+            op: "replace",
+            read_only: false,
+            description: "Replace a text in the game's scripts, shaders and notes. Without \
+                `apply` nothing changes: you get each match with its `new_text`, to read first. \
+                Then the same call with `apply: true`, and `leave_out` for what must stay. \
+                Scenes and data are listed, never changed. A script the user has open with \
+                unsaved work is changed there and stays unsaved (`not_saved`). `undo: true` \
+                alone puts back your last replacement, unless one of its files changed since."
+                .into(),
+            schema: json!({
+                "type": "object",
+                "properties": searched(json!({
+                    "replace": { "type": "string", "description": "What to put instead; empty removes." },
+                    "leave_out": {
+                        "type": "array",
+                        "items": { "type": "string" },
+                        "description": "What to keep: `scripts/a.luau`, or one line, `scripts/a.luau:12`."
+                    },
+                    "apply": { "type": "boolean", "description": "Make the change (false)." },
+                    "undo": { "type": "boolean", "description": "Put back your last replacement." }
+                })),
                 "additionalProperties": false
             }),
         },

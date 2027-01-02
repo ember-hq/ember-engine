@@ -37,6 +37,7 @@ pub mod demo;
 pub mod document;
 pub mod export;
 pub mod files;
+pub mod find;
 pub mod font;
 pub mod game_test;
 pub mod help;

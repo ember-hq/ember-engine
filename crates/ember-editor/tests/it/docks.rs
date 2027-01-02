@@ -276,14 +276,14 @@ fn cmd_j_shows_the_bottom_dock_and_the_view_ends_above_it() {
 }
 
 #[test]
-fn shift_cmd_f_shows_the_scene_alone_and_brings_the_docks_back() {
+fn opt_cmd_f_shows_the_scene_alone_and_brings_the_docks_back() {
     let mut e = editor();
     keys(&mut e, &[CMD], Key::J);
-    keys(&mut e, &[CMD, Key::LeftShift], Key::F);
+    keys(&mut e, &[CMD, Key::LeftAlt], Key::F);
     let d = docks_of(&e);
     assert!(!d.left_shown && !d.right_shown && !d.bottom_shown, "{d:?}");
     check_no_overlap(&layout(&e));
-    keys(&mut e, &[CMD, Key::LeftShift], Key::F);
+    keys(&mut e, &[CMD, Key::LeftAlt], Key::F);
     let d = docks_of(&e);
     assert!(d.left_shown && d.right_shown && d.bottom_shown, "{d:?}");
 }

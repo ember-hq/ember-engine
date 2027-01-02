@@ -73,6 +73,8 @@ pub const OPS: &[&str] = &[
     "start_task",
     "review",
     "check_scripts",
+    "find",
+    "replace",
     "set_breakpoints",
     "debug_state",
     "debug_step",
