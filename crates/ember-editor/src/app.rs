@@ -808,6 +808,8 @@ pub struct EditorApp {
     scripts_warned: Vec<(String, String)>,
     /// Project Settings, while open.
     pub settings: Option<SettingsDraft>,
+    /// The settings window to open once it is closed.
+    settings_next: Option<EditorCommand>,
     /// What the game printed and its errors, since the last Play (E7).
     pub output: Vec<OutputLine>,
     /// Errors of the Output panel seen on screen (the rest are counted
@@ -934,6 +936,7 @@ impl EditorApp {
             pending_leave: None,
             project: None,
             storage: None,
+            settings_next: None,
             prefs: editor_settings::PrefsState::default(),
             plugins: plugins_view::PluginsState::default(),
             plugins_ui: plugin_rows::PluginsUi::default(),
@@ -3365,7 +3368,7 @@ impl EditorApp {
                         let project = draft.project.clone();
                         self.settings = Some(draft);
                         with_panel::<SettingsPanel>(ctx, p.settings, |sp, ctx| {
-                            sp.open(ctx.tree(), &project)
+                            sp.open(ctx.tree(), &project);
                         });
                     }
                     Err(e) => self.status = format!("Cannot read the settings: {e}"),
@@ -4689,6 +4692,7 @@ impl EditorApp {
                 EditorCommand::Save => {
                     self.save();
                 }
+                _ if self.leave_settings(&command, ctx, panels) => {}
                 EditorCommand::Undo if self.paint_undo(false) => {}
                 EditorCommand::Undo => self.undo(),
                 EditorCommand::Redo if self.paint_undo(true) => {}
@@ -4889,7 +4893,11 @@ impl EditorApp {
                 | EditorCommand::ListenAction(..)
                 | EditorCommand::ClearAction(_)
                 | EditorCommand::RemoveAction(_)
-                | EditorCommand::AddAction(_) => self.settings_command(command, ctx),
+                | EditorCommand::AddAction(_) => {
+                    let saving = command == EditorCommand::SaveSettings;
+                    self.settings_command(command, ctx);
+                    self.settings_left(saving);
+                }
                 EditorCommand::OpenEditorSettings { page } => {
                     self.open_editor_settings(page, ctx.tree(), panels);
                 }
@@ -4935,6 +4943,7 @@ impl EditorApp {
                     self.quit_armed = false;
                     self.pending_open = None;
                     self.pending_leave = None;
+                    self.settings_next = None;
                     hide_alert(ctx.tree(), panels);
                     self.status = "Kept editing".into();
                 }
