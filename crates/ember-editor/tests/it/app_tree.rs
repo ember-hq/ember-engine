@@ -13,7 +13,7 @@ use ember_editor::Document;
 use ember_editor::app::{EditorApp, Inspector, Outline, build_app_tree, panel, preview_camera};
 use ember_input::{Input, InputSink, Key};
 use ember_scene::{NodeId, SceneLoop};
-use ember_servers::{MockAudio, MockRenderer};
+use ember_servers::{MockAudio, MockRenderer, RecordedCall};
 use ember_ui::prelude::*;
 use glam::Vec2;
 use std::path::PathBuf;
@@ -894,4 +894,92 @@ fn a_script_s_icon_sits_by_the_eye_and_a_click_opens_it() {
     idle(&mut e);
     let open: Vec<&str> = app(&e).scripts.iter().map(|s| s.path.as_str()).collect();
     assert_eq!(open, ["player.luau"], "{}", app(&e).status);
+}
+/// An edit keeps the rows: on no frame does the one under the pointer
+/// lose its highlight, its class or its lock.
+#[test]
+fn hiding_a_node_never_flickers_its_row() {
+    for select in [false, true] {
+        let (mut e, _d) = editor();
+        if select {
+            let name = row(&e, "Player").button;
+            click(&mut e, name);
+        }
+        let r = row(&e, "Player");
+        let (back, eye) = (rect(&e, r.panel), rect(&e, r.eye.unwrap()));
+        let pos = Vec2::new(eye.x + eye.w / 2.0, eye.y + eye.h / 2.0);
+        let frame = |e: &mut Editor, input: Input| -> Vec<String> {
+            e.rendering_mut().clear_calls();
+            step(e, input);
+            let on_row = |r: &Rect| (r.y - back.y).abs() < 0.5 && r.x >= back.x && r.x < eye.x;
+            let calls = e.rendering().calls().iter();
+            calls
+                .filter_map(|c| match c {
+                    RecordedCall::DrawRectRounded { rect, color, .. } if on_row(rect) => {
+                        Some(format!("{rect:?} {color:?}"))
+                    }
+                    RecordedCall::DrawText { text, pos, .. }
+                        if pos.y > back.y && pos.y < back.y + back.h && pos.x < back.x + back.w =>
+                    {
+                        Some(text.clone())
+                    }
+                    _ => None,
+                })
+                .collect()
+        };
+        let mut before = Vec::new();
+        for _ in 0..40 {
+            before = frame(&mut e, mouse(pos, false, false, false));
+        }
+        assert!(before.len() >= 3, "{before:?}");
+        for shown in [false, true] {
+            for i in 0..12 {
+                let now = frame(&mut e, mouse(pos, i == 0, i == 0, i == 1));
+                assert_eq!(now, before, "frame {i}, selected: {select}");
+            }
+            let node = app(&e).doc.tree().get(r.node).unwrap();
+            assert_eq!(node.get_property("visible"), Some(Variant::Bool(shown)));
+            assert_eq!(row(&e, "Player"), r, "the same row");
+        }
+    }
+}
+
+/// The eye stays where it is under the pointer, however long the name
+/// and the class that shows on a hover.
+#[test]
+fn a_long_name_or_class_never_moves_the_eye() {
+    let dir = dir();
+    let scene = r#"(
+    format: 1,
+    uid: "uid://long",
+    nodes: [
+        (name: "Level", class: "Node2D"),
+        (name: "Hearth", class: "AnimatedSprite", parent: "."),
+        (name: "ThePlatformThatGoesUpAndDownAllDay", class: "Node2D", parent: "."),
+        (name: "Gun", class: "Node2D", parent: "."),
+    ],
+)"#;
+    std::fs::write(dir.join("level.escene"), scene).unwrap();
+    let mut e = editor_in(&dir);
+    for _ in 0..3 {
+        idle(&mut e);
+    }
+    let wanted = rect(&e, row(&e, "Gun").eye.unwrap());
+    for name in ["Hearth", "ThePlatformThatGoesUpAndDownAllDay", "Gun"] {
+        let r = row(&e, name);
+        let eye = rect(&e, r.eye.unwrap());
+        assert_eq!((eye.x, eye.w), (wanted.x, wanted.w), "{name}");
+        let pos = Vec2::new(eye.x + eye.w / 2.0, eye.y + eye.h / 2.0);
+        for _ in 0..5 {
+            step(&mut e, mouse(pos, false, false, false));
+            assert_eq!(rect(&e, r.eye.unwrap()), eye, "{name}, pointed at");
+        }
+    }
+    // The short row still shows its class.
+    let gun = row(&e, "Gun").button;
+    let texts = e.rendering().calls().iter().rev().take(2000);
+    let classes = texts.filter(
+        |c| matches!(c, RecordedCall::DrawText { text, pos, .. } if text == "Node2D" && pos.y > rect(&e, gun).y),
+    );
+    assert!(classes.count() > 0);
 }

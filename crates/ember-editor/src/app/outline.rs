@@ -554,7 +554,9 @@ impl Outline {
             .path()
             .map(|p| p.display().to_string())
             .unwrap_or_default();
-        self.entries = Arc::new(entries(doc));
+        let new = entries(doc);
+        let fits = self.rows_fit(ctx.tree(), &new);
+        self.entries = Arc::new(new);
         let text = match self.entries.len() {
             1 => "1 node".into(),
             n => format!("{n} nodes"),
@@ -562,7 +564,39 @@ impl Outline {
         if let Some(id) = named(ctx.tree(), self.strip, COUNT) {
             super::set_label(ctx.tree(), id, text);
         }
-        self.respawn(ctx);
+        if fits {
+            self.show_rows(ctx.tree(), false);
+            self.refresh_key = None;
+            self.refresh(ctx.tree(), doc, selected);
+        } else {
+            self.respawn(ctx);
+        }
+    }
+
+    /// The rows there are can show `new`: the same nodes in the same
+    /// places, with the same controls. New rows would lose the hover
+    /// for a frame, which flickers at each edit.
+    fn rows_fit(&self, tree: &NodeTree, new: &[TreeEntry]) -> bool {
+        let old = &self.entries;
+        new.len() == old.len()
+            && new.len() == self.all_rows.len()
+            && new.iter().zip(old.iter()).all(|(n, o)| {
+                n.node == o.node
+                    && n.depth == o.depth
+                    && n.class == o.class
+                    && n.instance == o.instance
+                    && n.has_children == o.has_children
+                    && n.in_instance == o.in_instance
+                    && n.parent.is_some() == o.parent.is_some()
+                    && n.visible.is_some() == o.visible.is_some()
+                    && n.paused.is_some() == o.paused.is_some()
+            })
+            && new.iter().zip(&self.all_rows).all(|(e, row)| {
+                // The icon tells of another sheet or theme.
+                let icon = class_icon_for(self.icons, e.class, e.placed, !e.in_instance);
+                tree.get_as::<Button>(row.button)
+                    .is_some_and(|b| b.icon == icon)
+            })
     }
 
     /// Show the rows of [`Self::entries`] the folds and the filter let
@@ -858,17 +892,13 @@ impl Outline {
     fn spawn_row(&self, ctx: &mut NodeContext, i: usize, e: &TreeEntry, wide: bool) -> TreeRow {
         let p = style::palette();
         let selected = self.selected == Some(e.node);
-        let panel = ctx.spawn_child(
-            self.list,
-            Panel::new()
-                .with_border(0.0, None)
-                .with_corner_radius(p.radius_tab)
-                .clipping()
-                .with_min_size(Vec2::new(0.0, ROW_H)),
-        );
-        if let Some(pn) = node_mut::<Panel>(ctx.tree(), panel) {
-            paint_panel(pn, selected, false, false);
-        }
+        let mut panel = Panel::new()
+            .with_border(0.0, None)
+            .with_corner_radius(p.radius_tab)
+            .clipping()
+            .with_min_size(Vec2::new(0.0, ROW_H));
+        paint_panel(&mut panel, selected, false, false);
+        let panel = ctx.spawn_child(self.list, panel);
         // Held at the top at full height: a sliding row shows its top.
         let hbox = ctx.spawn_child(
             panel,
@@ -910,17 +940,12 @@ impl Outline {
             );
             None
         };
-        // An instance root shows its scene's file; what is inside an
-        // instance is greyed (locked, ADR-060).
-        let hint = match &e.instance {
-            Some(path) => path.rsplit('/').next().unwrap_or(path).to_string(),
-            None => e.class.to_string(),
-        };
         let mut b = Button::new(e.name.as_str())
             .flat()
-            .with_hint(if wide { hint } else { String::new() })
+            .with_hint(row_hint(e, wide))
             .with_selected(selected)
             .with_min_size(Vec2::new(0.0, ROW_H))
+            .with_ellipsis()
             .expanding();
         if e.muted() {
             b.text_color = Some(p.text_disabled);
@@ -1488,14 +1513,7 @@ impl Outline {
             let on = self.hovered == Some(row.node);
             let selected = self.selected == Some(row.node);
             if let Some(b) = node_mut::<Button>(tree, row.button) {
-                let hint = if on || wide {
-                    match &e.instance {
-                        Some(path) => path.rsplit('/').next().unwrap_or(path).to_string(),
-                        None => e.class.to_string(),
-                    }
-                } else {
-                    String::new()
-                };
+                let hint = row_hint(e, on || wide);
                 if b.hint != hint {
                     b.set_hint(hint);
                 }
@@ -1816,6 +1834,17 @@ impl Outline {
                 b.set_selected(selected == Some(node));
             }
         }
+    }
+}
+
+/// What a row says after its name, in a `wide` dock: its class. An
+/// instance root shows its scene's file; what is inside an instance is
+/// greyed (locked, ADR-060).
+fn row_hint(e: &TreeEntry, wide: bool) -> String {
+    match &e.instance {
+        _ if !wide => String::new(),
+        Some(path) => path.rsplit('/').next().unwrap_or(path).to_string(),
+        None => e.class.to_string(),
     }
 }
 

@@ -145,7 +145,8 @@ pub struct Button {
     /// The sides it meets another button on: square corners there.
     pub joined: Joined,
     /// Its text asks for no room: cut with "…" where the button is too
-    /// narrow for it (a dropdown in a form's column).
+    /// narrow for it (a dropdown in a form's column). With an icon, the
+    /// [hint](Self::hint) asks for none either, and leaves first.
     pub ellipsis: bool,
     /// Its own font (v0.5 E1), the `font` property: a file's path (`.ttf`,
     /// `.otf` or a pixel font's `.fnt`), or a font set with
@@ -449,6 +450,22 @@ impl Button {
         Vec2::new(icon.size + text_w, icon.size.max(text.y))
     }
 
+    /// The hint has room in `width`: on an icon button that cuts its
+    /// text, it shows only beside the whole text.
+    fn hint_fits(&self, ui: &mut UiDrawContext, width: f32, size: f32) -> bool {
+        let Some(icon) = self.icon.as_ref().filter(|_| self.ellipsis) else {
+            return true;
+        };
+        let font = self.text_font(ui.theme());
+        let hint_size = ui.theme().font_size_small.min(size);
+        let r = ui.render();
+        let text = r.measure_line(font, self.shown_text(), size);
+        let block = self.icon_block(icon, Vec2::new(text.width, text.height));
+        let hint = r.measure_line(None, &self.hint, hint_size).width;
+        let pill = self.hint_badge.map_or(0.0, |_| 2.0 * BADGE_PAD);
+        block.x + HINT_GAP + hint + pill <= width
+    }
+
     /// Draw the icon and the text after it, placed by `align` in `inner`.
     fn draw_icon_and_text(
         &self,
@@ -460,6 +477,14 @@ impl Button {
     ) {
         let text = self.shown_text();
         let font = self.text_font(ui.theme());
+        let cut = self.ellipsis.then(|| {
+            let (r, room) = (
+                ui.render(),
+                inner.w - self.icon_block(icon, Vec2::X).x + 1.0,
+            );
+            crate::Label::fitted(text, room, |t| r.measure_line(font, t, size).width)
+        });
+        let text = cut.as_deref().unwrap_or(text);
         let metrics = (!text.is_empty()).then(|| ui.render().measure_line(font, text, size));
         let text_size = metrics.map_or(Vec2::ZERO, |m| Vec2::new(m.width, m.height));
         let block = self.icon_block(icon, text_size);
@@ -625,7 +650,7 @@ impl Control for Button {
         let size = self.size.unwrap_or(theme.font_size);
         let pad = self.padding.unwrap_or(theme.button_padding);
         let mut text = m.text_in(&self.text, size, self.text_font(theme));
-        if self.ellipsis && self.icon.is_none() {
+        if self.ellipsis {
             text.x = 0.0;
         }
         if let Some(icon) = &self.icon {
@@ -633,7 +658,7 @@ impl Control for Button {
             let words = if shown.is_empty() { Vec2::ZERO } else { text };
             text = self.icon_block(icon, words);
         }
-        if !self.hint.is_empty() {
+        if !self.hint.is_empty() && !(self.ellipsis && self.icon.is_some()) {
             let hint = m.text(&self.hint, theme.font_size_small.min(size));
             let pill = if self.hint_badge.is_some() {
                 2.0 * BADGE_PAD
@@ -945,7 +970,7 @@ impl Button {
             ui.draw_chevron(at, MARK_SIZE, color, !self.selected);
             inner.w = (inner.w - CHEVRON_W - ICON_GAP).max(0.0);
         }
-        if !self.hint.is_empty() {
+        if !self.hint.is_empty() && self.hint_fits(ui, inner.w, size) {
             let hint_size = theme.font_size_small.min(size);
             let m = ui.render().measure_line(None, &self.hint, hint_size);
             let pill = if self.hint_badge.is_some() {
