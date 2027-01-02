@@ -14,7 +14,7 @@ use ember_editor::app::{
 };
 use ember_editor::live::{LiveKey, NotKept};
 use ember_editor::play::OutputLine;
-use ember_input::{Input, InputSink, Key};
+use ember_input::{Input, InputSink, Key, TouchPhase, TouchPoint};
 use ember_scene::{NodeId, SceneLoop};
 use ember_servers::{MockAudio, MockRenderer};
 use ember_ui::prelude::*;
@@ -627,4 +627,65 @@ fn a_press_on_the_editor_does_not_reach_the_game() {
     mouse(&mut e, editor, false, false);
     settle(&mut e);
     assert_eq!(heard(&e), [1.0, 2.0, 1.0]);
+}
+
+/// A press that picks a node (Cmd held) stays the editor's when Cmd is
+/// let go before the button.
+#[test]
+fn a_press_that_picks_is_not_handed_to_the_game_half_way() {
+    let (mut e, dir) = editor();
+    let script = "export = { held = 0 }\nfunction process(self)\n  if input.mouse_down() then self.held += 1 end\nend\n";
+    std::fs::write(dir.join("scripts/main.luau"), script).unwrap();
+    key(&mut e, Key::F5);
+    settle(&mut e);
+    let view = app(&e).layout.preview();
+    let pos = Vec2::new(view.x + view.w * 0.5, view.y + view.h * 0.5);
+    for (pressed, down, cmd) in [
+        (true, true, true),
+        (false, true, false),
+        (false, true, false),
+        (false, false, false),
+    ] {
+        let input = Input {
+            mouse_pos: pos,
+            mouse_left_pressed: pressed,
+            mouse_left_down: down,
+            mouse_left_released: !down,
+            keys_down: if cmd { vec![Key::LeftSuper] } else { vec![] },
+            ..Input::default()
+        };
+        step(&mut e, input);
+    }
+    settle(&mut e);
+    assert_eq!(running(&e, ".", "held"), Variant::Int(0));
+}
+
+/// A finger that came down on the editor and was lifted while the editor
+/// picked is forgotten: the next one with its id is the game's.
+#[test]
+fn a_finger_on_the_editor_does_not_take_the_next_one() {
+    let (mut e, dir) = editor();
+    let script = "export = { down = 0 }\nfunction process(self)\n  if #input.touches() > 0 then self.down += 1 end\nend\n";
+    std::fs::write(dir.join("scripts/main.luau"), script).unwrap();
+    key(&mut e, Key::F5);
+    settle(&mut e);
+    let view = app(&e).layout.preview();
+    let game = Vec2::new(view.x + view.w * 0.5, view.y + view.h * 0.5);
+    let editor = Vec2::new(view.x + view.w + 60.0, game.y);
+    let touch = |e: &mut Editor, at: Vec2, phase: TouchPhase, keys: Vec<Key>| {
+        let input = Input {
+            mouse_pos: game,
+            keys_down: keys,
+            touch_points: vec![TouchPoint::new(7, at, phase)],
+            ..Input::default()
+        };
+        step(e, input);
+    };
+    touch(&mut e, editor, TouchPhase::Started, Vec::new());
+    touch(&mut e, editor, TouchPhase::Ended, vec![Key::LeftControl]);
+    settle(&mut e);
+    assert_eq!(running(&e, ".", "down"), Variant::Int(0));
+    touch(&mut e, game, TouchPhase::Started, Vec::new());
+    settle(&mut e);
+    assert_ne!(running(&e, ".", "down"), Variant::Int(0));
 }

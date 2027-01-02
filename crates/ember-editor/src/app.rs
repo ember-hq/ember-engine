@@ -1649,6 +1649,13 @@ impl EditorApp {
             r.request_focus(Some(editor));
             escape = false;
         }
+        // And with several cursors, to one.
+        if let (true, Some((root, editor, _))) = (escape, find)
+            && node_mut::<UiRoot>(ctx.tree(), root).is_some_and(|r| r.focused() == Some(editor))
+            && let Some(e) = ctx.tree().get_as::<TextEdit>(editor)
+        {
+            escape = e.carets().len() < 2;
+        }
         let back = escape || self.pending.contains(&Request::Command(C::ViewGame));
         if toggle || quit || back || ctx.input().close_requested {
             self.store_script_text(ctx.tree());
@@ -6705,9 +6712,11 @@ impl Node for EditorApp {
                 if self.on_time_bar(ctx.tree(), input.mouse_pos)
                     || self.look_frame(&input, ctx.render())
                 {
+                    self.presses.game(mouse.clone(), true, |_| false);
                     input = without_buttons(&input);
                     input.mouse_wheel = Vec2::ZERO;
                 } else if self.pick_frame(&input, ctx.render()) {
+                    self.presses.game(mouse.clone(), true, |_| false);
                     input = without_buttons(&input);
                 } else {
                     // Nor is a press on the editor's own buttons, until
@@ -7404,8 +7413,12 @@ impl Presses {
         }
         let fingers = &mut self.fingers;
         input.touch_points.retain(|t| {
-            if t.phase == TouchPhase::Started && !over_game(t.position) {
-                fingers.push(t.id);
+            if t.phase == TouchPhase::Started {
+                // Its id may be one whose end was not heard here.
+                fingers.retain(|id| *id != t.id);
+                if !over_game(t.position) {
+                    fingers.push(t.id);
+                }
             }
             let theirs = fingers.contains(&t.id);
             if matches!(t.phase, TouchPhase::Ended | TouchPhase::Cancelled) {

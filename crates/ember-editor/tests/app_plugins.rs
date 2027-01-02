@@ -868,3 +868,26 @@ fn a_git_address_adds_a_plugin_and_shows_what_an_update_changes() {
     press(&mut e, Key::Escape);
     assert!(app(&e).plugins.busy.is_empty() && !dialog(&e).is_open(&e.tree));
 }
+
+/// ADR-164: what a command replaced in the files goes back when it fails,
+/// as its work on the scene does.
+#[test]
+fn a_command_that_fails_puts_back_the_text_it_replaced() {
+    let (mut e, game, _, _) = editor();
+    write(game.join("notes/plan.md"), "gold\n");
+    let code = "editor.command({ title = \"Rename\", run = function()\n\
+                    editor.replace_in_project(\"gold\", \"coins\", { apply = true })\n\
+                    if fails ~= false then error(\"no luck\") end\n\
+                end })\n";
+    let main = game.join("plugins/kit/editor/main.luau");
+    write(main.clone(), code);
+    wait_for_files(&mut e);
+    pick_command(&mut e, "Rename");
+    assert!(said(&e, "no luck"));
+    let read = || std::fs::read_to_string(game.join("notes/plan.md")).unwrap();
+    assert_eq!(read(), "gold\n");
+    write(main, &format!("local fails = false\n{code}"));
+    wait_for_files(&mut e);
+    pick_command(&mut e, "Rename");
+    assert_eq!(read(), "coins\n");
+}

@@ -21,11 +21,11 @@ the starter kit.
   that declares a signal of its own with one of these two names has to rename
   it.
 
-## [0.6.4.1] — 2027-01-02
+## [0.6.41] — 2027-01-02
 
 What was planned for 0.6.4 and was missing from it: find and replace in the
 whole game, and folding and several cursors in the code editor. No game has
-to change anything. Cargo writes this version `0.6.4+1`.
+to change anything.
 
 ### Added
 
@@ -55,6 +55,8 @@ to change anything. Cargo writes this version `0.6.4+1`.
 
 - A click on the editor's own buttons no longer reaches the game playing in
   it, nor does a wheel turned over its panels.
+- A click that picks a node in a running game stays the editor's when Cmd or
+  Ctrl is let go before the button.
 - Deleting a script deletes its breakpoints.
 - The editor's window cannot be made smaller than 900 × 560, where its panels
   were cut.

@@ -361,7 +361,12 @@ impl EditorApp {
         match (reply.error, title) {
             (Some(e), _) => {
                 self.output.push(OutputLine::Error(e));
-                self.status = "The plugin's script failed, nothing was changed: see Output".into();
+                // The text it replaced is not in the scene's undo step.
+                let back = texts.is_empty() || self.undo_replace(ctx.tree()).is_ok();
+                self.status = match back {
+                    true => "The plugin's script failed, nothing was changed: see Output".into(),
+                    false => "The plugin's script failed: see Output".into(),
+                };
             }
             (None, _) if replaced => {}
             (None, Some(t)) if changed => self.status = format!("{t} (Ctrl+Z to undo)"),

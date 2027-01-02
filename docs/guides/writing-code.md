@@ -36,7 +36,8 @@ the one around that; ⌥⌘`]` unfolds. Those are the two keys right of P,
 whatever your keyboard prints on them.
 
 A fold opens by itself when a search, a problem you click or a breakpoint goes
-inside it. Folds stay as they are while the editor is open.
+inside it. Folds stay as they are while the editor is open, unless the
+file changes outside it.
 
 ## Find and replace in the whole game
 
@@ -55,6 +56,8 @@ have not saved yet.
 - Files are saved at once, except a script with unsaved work: it changes on
   screen and stays yours to save.
 - **Undo Replace** puts every file back, as long as none changed since.
+- In a file just replaced in, or changed since you left a match out, the boxes
+  are clear: tick what Replace should still change.
 
 A match lies on one line. Search stops at 2000 matches and skips files over
 4 MB; it says so when it does.

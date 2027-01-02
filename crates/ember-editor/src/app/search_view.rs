@@ -56,6 +56,32 @@ pub(super) struct RowPressed {
 /// A match left out: its file, its line and where it starts.
 type Left = (String, usize, usize);
 
+/// The matches left out.
+#[derive(Debug, Clone, Default)]
+struct LeftOut {
+    places: Arc<HashSet<Left>>,
+    /// The text of their files, by its print: in another text a place
+    /// says nothing.
+    prints: BTreeMap<String, u64>,
+}
+
+impl LeftOut {
+    /// In a file that is not as it was, all is left out, rather than one
+    /// match taken for another.
+    fn follow(&mut self, found: &Found) {
+        for file in &found.files {
+            if let Some(print) = self.prints.get_mut(&file.path)
+                && *print != file.print
+            {
+                *print = file.print;
+                let places = Arc::make_mut(&mut self.places);
+                places.retain(|l| l.0 != file.path);
+                places.extend(file.hits.iter().map(|h| left(&file.path, h)));
+            }
+        }
+    }
+}
+
 /// The window's controls.
 #[derive(Debug, Clone)]
 pub struct SearchWindow {
@@ -82,6 +108,8 @@ struct Done {
     states: BTreeMap<String, TextEditState>,
     /// The client that asked for it; `None`: the user.
     by: Option<String>,
+    /// What the user had left out, of which search.
+    left_out: Option<(Query, LeftOut)>,
 }
 
 struct Job {
@@ -103,7 +131,7 @@ pub(super) struct SearchState {
     /// The query [`Self::found`] answers.
     answered: Option<Query>,
     found: Arc<Found>,
-    left_out: Arc<HashSet<Left>>,
+    left_out: LeftOut,
     job: Option<Job>,
     wait: f32,
     /// What is wrong with the regular expression, or why a replacement
@@ -143,7 +171,7 @@ impl SearchState {
     }
 
     fn wants(&self, path: &str, hit: &Hit) -> bool {
-        !self.left_out.contains(&left(path, hit))
+        !self.left_out.places.contains(&left(path, hit))
     }
 
     /// The matches Replace would change, and in how many files.
@@ -169,6 +197,15 @@ impl SearchState {
 
 fn left(path: &str, hit: &Hit) -> Left {
     (path.into(), hit.line, hit.start)
+}
+
+/// Both find the same.
+fn same_matches(a: &Query, b: &Query) -> bool {
+    let replace = b.replace.clone();
+    Query {
+        replace,
+        ..a.clone()
+    } == *b
 }
 
 fn count(n: usize, one: &str, many: &str) -> String {
@@ -803,12 +840,8 @@ impl EditorApp {
 
     fn set_query(&mut self, query: Query) {
         let s = &mut self.search;
-        let same_matches = Query {
-            replace: query.replace.clone(),
-            ..s.query.clone()
-        } == query;
-        if !same_matches {
-            s.left_out = Arc::default();
+        if !same_matches(&s.query, &query) {
+            s.left_out = LeftOut::default();
         }
         s.query = query;
         s.removing = false;
@@ -830,6 +863,7 @@ impl EditorApp {
                 self.search.error = Some("The search failed".into());
                 Found::default()
             });
+            self.search.left_out.follow(&found);
             self.search.found = Arc::new(found);
             self.show_found(tree);
             return;
@@ -889,7 +923,7 @@ impl EditorApp {
         let previews = s.previews();
         if let Some(l) = node_mut::<HitList>(tree, w.list) {
             l.previews = previews;
-            l.left_out = s.left_out.clone();
+            l.left_out = s.left_out.places.clone();
         }
         for (id, on) in [
             (w.match_case, s.query.match_case),
@@ -1047,11 +1081,17 @@ impl EditorApp {
             Some(hit) => vec![left(&file.path, hit)],
             None => file.hits.iter().map(|h| left(&file.path, h)).collect(),
         };
-        let out = Arc::make_mut(&mut self.search.left_out);
+        let left_out = &mut self.search.left_out;
+        let out = Arc::make_mut(&mut left_out.places);
         if all.iter().any(|l| out.contains(l)) {
             out.retain(|l| !all.contains(l));
         } else {
             out.extend(all);
+        }
+        if out.iter().any(|l| l.0 == file.path) {
+            left_out.prints.insert(file.path.clone(), file.print);
+        } else {
+            left_out.prints.remove(&file.path);
         }
     }
 
@@ -1155,6 +1195,18 @@ impl EditorApp {
                     said += &format!(" ({waiting} open, still to save)");
                 }
                 self.take_changes(tree, &list, None);
+                let s = &mut self.search;
+                if let Some(done) = &mut s.done {
+                    done.left_out = Some((s.query.clone(), s.left_out.clone()));
+                }
+                // What is still found there was left out, or is in the new
+                // text: pressed twice, Replace does not change it again.
+                for file in &s.found.files {
+                    if list.iter().any(|c| c.path == file.path) {
+                        let prints = &mut s.left_out.prints;
+                        prints.insert(file.path.clone(), file.print);
+                    }
+                }
                 self.status.clone_from(&said);
                 self.search.said = Some(said);
             }
@@ -1189,6 +1241,7 @@ impl EditorApp {
             changes: find::joined(changes),
             states,
             by: by.map(str::to_string),
+            left_out: None,
         });
         self.after_replace(tree, changes);
     }
@@ -1206,8 +1259,16 @@ impl EditorApp {
                 return Err(e);
             }
         };
+        if done.by.is_some() {
+            self.review_texts(&back);
+        }
         for change in &back {
             self.change_open(tree, change, done.states.get(&change.path));
+        }
+        if let Some((query, left_out)) = done.left_out
+            && same_matches(&query, &self.search.query)
+        {
+            self.search.left_out = left_out;
         }
         self.after_replace(tree, &back);
         let said = format!("Put back {}", count(back.len(), "file", "files"));
@@ -1228,14 +1289,16 @@ impl EditorApp {
         back: Option<&TextEditState>,
     ) -> Option<TextEditState> {
         let file = self.files_root()?.join(&change.path);
+        let text = |t: &str| t.replace("\r\n", "\n");
+        let (old, new) = (text(&change.before), text(&change.after));
+        self.debug.follow_edit(&change.path, &old, &new);
         let s = self.scripts.iter_mut().find(|s| s.path == change.path)?;
-        let before = std::mem::replace(&mut s.text, change.after.replace("\r\n", "\n"));
+        let before = std::mem::replace(&mut s.text, new);
         if s.saved == before {
             s.saved.clone_from(&s.text);
             s.stamp = std::fs::metadata(&file).and_then(|m| m.modified()).ok();
         }
         let after = s.text.clone();
-        self.debug.follow_edit(&change.path, &before, &after);
         let mut aside = TextEdit::new();
         let shown = self.box_path.as_ref() == Some(&change.path);
         let e = if shown {
