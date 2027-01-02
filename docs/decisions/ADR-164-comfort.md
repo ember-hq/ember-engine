@@ -1,7 +1,7 @@
 # ADR-164: Comfort
 
 Status: built (2027-01-02). Collision shapes and the free camera shipped in
-0.6.4; find and replace, folding and several cursors came in 0.6.4.1.
+0.6.4; find and replace, folding and several cursors came in 0.6.41.
 
 ## Context
 

@@ -1093,7 +1093,7 @@ fn supported() -> Vec<&'static str> {
 }
 
 fn server_info() -> Value {
-    json!({ "name": "ember-editor", "title": "Ember editor bridge", "version": crate::help::VERSION })
+    json!({ "name": "ember-editor", "title": "Ember editor bridge", "version": env!("CARGO_PKG_VERSION") })
 }
 
 fn error(id: Value, code: i64, message: &str, data: Option<Value>) -> String {
