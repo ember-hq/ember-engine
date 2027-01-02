@@ -6712,9 +6712,11 @@ impl Node for EditorApp {
                 if self.on_time_bar(ctx.tree(), input.mouse_pos)
                     || self.look_frame(&input, ctx.render())
                 {
+                    self.presses.game(mouse.clone(), true, |_| false);
                     input = without_buttons(&input);
                     input.mouse_wheel = Vec2::ZERO;
                 } else if self.pick_frame(&input, ctx.render()) {
+                    self.presses.game(mouse.clone(), true, |_| false);
                     input = without_buttons(&input);
                 } else {
                     // Nor is a press on the editor's own buttons, until

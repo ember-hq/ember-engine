@@ -41,6 +41,8 @@ to change anything.
 
 - A click on the editor's own buttons no longer reaches the game playing in
   it, nor does a wheel turned over its panels.
+- A click that picks a node in a running game stays the editor's when Cmd or
+  Ctrl is let go before the button.
 - Deleting a script deletes its breakpoints.
 - The editor's window cannot be made smaller than 900 × 560, where its panels
   were cut.
