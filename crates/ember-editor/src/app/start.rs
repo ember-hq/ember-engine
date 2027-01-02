@@ -4,7 +4,8 @@
 //! ```text
 //! StartScreen               root: the recent list, the New Game form
 //! └── UiRoot
-//!     ├── Home              Ember · New Game… · Open Game… | Recent games
+//!     ├── Home              Ember · New game · Open a folder… · the demos
+//!     │                     | Your games: a find field, a card for each
 //!     ├── NewGameModal      name, slug, location, template, resolution,
 //!     │                     filter; Cancel · Create
 //!     └── FolderBrowser     a folder's subfolders: Browse… picks the
@@ -13,15 +14,20 @@
 //!
 //! The window has no native file dialogs, so folders are picked in the
 //! [`FolderBrowser`](StartUi::browser) popup. Opening a game (a recent
-//! row, Open Game…, or Create) builds the editor for its main scene and
+//! card, Open a folder…, or Create) builds the editor for its main scene and
 //! changes the window's scene to it (`NodeContext::change_scene`); File
 //! › Close Game in the editor comes back here the same way.
 
+use super::atlas::editor_control;
+use super::atoms::text_sized;
 use super::dialog::{self, FIELD_H, ghost, primary, small_card, title_label};
+use super::image_view::Picture;
+use super::molecules::cut;
 use super::style::{self, CONTROL_H, ROW_H, space};
 use super::{
     add, attach_editor, is_shown, node_mut, place, set_button, set_field, set_label, set_visible,
 };
+use crate::icons::{Icon, IconSheet};
 use crate::project::{
     self, NewGame, RESOLUTIONS, SlugState, TEMPLATES, open_project, pixel_by_default, project_dir,
     slugify,
@@ -36,6 +42,7 @@ use ember_scene::{
 };
 use ember_ui::prelude::*;
 use glam::Vec2;
+use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
@@ -50,9 +57,21 @@ const FIELD_LABEL_W: f32 = 96.0;
 /// The room a popup leaves to the window's edges.
 const POPUP_MARGIN: f32 = space::XXL;
 /// The home's room to the window's edges, and between its columns.
-const MARGIN: f32 = space::XXL;
-const COLUMN_GAP: f32 = space::XXL;
-const LEFT_W: f32 = 260.0;
+const MARGIN: f32 = 6.0;
+const COLUMN_GAP: f32 = 6.0;
+const LEFT_W: f32 = 320.0;
+/// The room around the games, and the height of their title's row.
+const GAMES_PAD: f32 = space::XXL;
+const GAMES_HEAD: f32 = FIELD_H;
+/// A game's card: its least width, its height, its picture's, the room
+/// inside it and between two.
+const CARD_W: f32 = 180.0;
+const CARD_H: f32 = 192.0;
+const CARD_PICTURE: f32 = 132.0;
+const CARD_PAD: f32 = space::SM;
+const CARD_GAP: f32 = space::MD;
+/// The most cards side by side.
+const CARD_COLUMNS: usize = 3;
 
 /// What the start screen opens with.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -129,6 +148,117 @@ pub struct StartUi {
     pub browser_close: NodeId,
 }
 
+/// A game's card on the start screen: its icon, or its canvas's size
+/// when it has none, its name and when it was opened. Only drawn: the
+/// button under it takes the clicks.
+///
+/// ```text
+/// ┌────────────┐
+/// │ 320 × 180  │
+/// │ Coin Run   │
+/// │ 2 days ago │
+/// └────────────┘
+/// ```
+pub struct GameCard {
+    name: String,
+    base: ControlBase,
+    title: String,
+    note: String,
+    size: String,
+    picture: Option<Arc<Picture>>,
+    missing: bool,
+}
+
+editor_control!(GameCard, "EditorGameCard");
+
+impl Control for GameCard {
+    fn base(&self) -> &ControlBase {
+        &self.base
+    }
+    fn base_mut(&mut self) -> &mut ControlBase {
+        &mut self.base
+    }
+    fn wants_mouse(&self) -> bool {
+        false
+    }
+
+    fn measure(&self, _available: Vec2, _m: &Measure) -> Vec2 {
+        self.min_size()
+    }
+
+    fn draw_control(&self, ui: &mut UiDrawContext) {
+        let p = style::palette();
+        let r = self.rect();
+        let (x, w) = (r.x + CARD_PAD, r.w - 2.0 * CARD_PAD);
+        let top = Rect::new(x, r.y + CARD_PAD, w, CARD_PICTURE);
+        ui.draw_background_rounded(top, 8.0, p.field);
+        let middle = Vec2::new(top.x + top.w / 2.0, top.y + top.h / 2.0);
+        let (body, small) = (ui.theme().font_size, ui.theme().font_size_small);
+        if let Some(picture) = &self.picture {
+            // All of it, never larger than it is drawn.
+            let size = picture.size();
+            let room = Vec2::new(top.w, top.h) - Vec2::splat(2.0 * space::LG);
+            let size = size * (room / size).min_element().min(1.0);
+            let at = (middle - size / 2.0).round();
+            let at = Rect::new(at.x, at.y, size.x, size.y);
+            picture.draw(ui.render(), at, ember_core::Color::WHITE);
+        } else {
+            let mono = ui.theme().font(FontRole::Mono);
+            let wide = ui.render().measure_line(mono, &self.size, body).width;
+            let at = Vec2::new(middle.x - wide / 2.0, middle.y);
+            text_sized(ui, FontRole::Mono, &self.size, at, body, p.text_muted);
+        }
+        let x = x + space::XS;
+        let w = w - 2.0 * space::XS;
+        let y = top.y + top.h + space::LG;
+        let ink = if self.missing {
+            p.text_muted
+        } else {
+            p.text_strong
+        };
+        let title = cut(ui, FontRole::Strong, &self.title, body + 1.0, w);
+        text_sized(
+            ui,
+            FontRole::Strong,
+            &title,
+            Vec2::new(x, y),
+            body + 1.0,
+            ink,
+        );
+        let note = cut(ui, FontRole::Body, &self.note, small, w);
+        let at = Vec2::new(x, y + 20.0);
+        text_sized(ui, FontRole::Body, &note, at, small, p.text_muted);
+    }
+}
+
+ember_ui::control_node!(GameCard);
+
+type CardPicture = (String, Option<Arc<Picture>>);
+
+/// What a card shows of the game in `dir`: its canvas's size and its
+/// icon.
+fn card_picture(dir: &Path) -> CardPicture {
+    let text = std::fs::read_to_string(dir.join(ember_assets::project::PROJECT_FILE));
+    let project = text
+        .ok()
+        .and_then(|t| ember_assets::project::Project::from_ron(&t).ok());
+    let Some(project) = project else {
+        return (String::new(), None);
+    };
+    let window = &project.window;
+    let (w, h) = window
+        .virtual_resolution
+        .unwrap_or((window.width, window.height));
+    let icon = project.icon.as_ref();
+    let picture = icon.and_then(|i| Picture::load(&dir.join(i)).ok());
+    (format!("{w} × {h}"), picture.map(Arc::new))
+}
+
+/// How many cards fit side by side in `w`.
+fn card_columns(w: f32) -> usize {
+    (((w + CARD_GAP) / (CARD_W + CARD_GAP)) as usize).clamp(1, CARD_COLUMNS)
+}
+
 /// One row of the recent list.
 #[derive(Debug, Clone)]
 pub struct RecentRow {
@@ -161,6 +291,14 @@ pub struct StartScreen {
     /// The browser's subfolder buttons.
     pub folders: Vec<(NodeId, PathBuf)>,
     rows_stale: bool,
+    /// The find field over the games, and what it holds.
+    find: Option<NodeId>,
+    query: String,
+    /// The lines of cards, and how many go side by side.
+    lines: Vec<NodeId>,
+    columns: usize,
+    /// What the cards show, read once for each game.
+    pictures: HashMap<PathBuf, CardPicture>,
     folders_stale: bool,
     mode: StartMode,
     pending: Vec<Event>,
@@ -183,6 +321,11 @@ impl StartScreen {
             rows: Vec::new(),
             folders: Vec::new(),
             rows_stale: true,
+            find: None,
+            query: String::new(),
+            lines: Vec::new(),
+            columns: CARD_COLUMNS,
+            pictures: HashMap::new(),
             folders_stale: false,
             mode: StartMode::Home,
             pending: Vec::new(),
@@ -193,6 +336,11 @@ impl StartScreen {
     pub fn with_mode(mut self, mode: StartMode) -> Self {
         self.mode = mode;
         self
+    }
+
+    /// The field that finds a game by its name.
+    pub fn find_field(&self) -> Option<NodeId> {
+        self.find
     }
 
     pub fn with_status(mut self, status: impl Into<String>) -> Self {
@@ -312,57 +460,124 @@ impl StartScreen {
     }
 
     fn rebuild_recent(&mut self, ctx: &mut NodeContext, ui: &StartUi) {
-        for row in std::mem::take(&mut self.rows) {
-            ctx.despawn(row.row);
+        self.rows.clear();
+        for line in std::mem::take(&mut self.lines) {
+            ctx.despawn(line);
         }
-        let theme = style::theme();
         let now = recent::now();
-        if self.recent.games.is_empty() {
+        let query = self.query.trim().to_lowercase();
+        let games = self.recent.games.iter();
+        let games: Vec<_> = games
+            .filter(|g| g.name.to_lowercase().contains(&query))
+            .cloned()
+            .collect();
+        if games.is_empty() {
+            let text = if self.recent.games.is_empty() {
+                "Games you open or create show up here.".to_string()
+            } else {
+                format!(
+                    "No game here is called \u{201c}{}\u{201d}.",
+                    self.query.trim()
+                )
+            };
             let row = ctx.spawn_child(
                 ui.recent_list,
-                Label::new("Games you open or create show up here.")
-                    .with_color(theme.text_dim)
+                Label::new(text)
+                    .with_color(style::theme().text_dim)
                     .with_min_size(Vec2::new(0.0, CONTROL_H)),
             );
-            let open = row;
+            self.lines.push(row);
             self.rows.push(RecentRow {
                 row,
-                open,
+                open: row,
                 remove: None,
                 path: PathBuf::new(),
             });
             return;
         }
-        for game in self.recent.games.clone() {
-            let row = ctx.spawn_child(ui.recent_list, HBox::new().with_spacing(space::SM));
-            let exists = game.exists();
-            let hint = if exists {
-                format!(
-                    "{}   ·   {}",
-                    short_path(&game.path, 48),
-                    recent::ago(game.opened, now)
-                )
-            } else {
-                format!("missing: {}", short_path(&game.path, 40))
-            };
-            let open = Button::new(game.name.as_str())
-                .flat()
-                .with_hint(hint)
-                .with_min_size(Vec2::new(0.0, ROW_H + space::MD))
-                .expanding();
-            let open = ctx.spawn_child(row, if exists { open } else { open.disabled() });
-            let remove = (!exists).then(|| {
+        let p = style::palette();
+        for games in games.chunks(self.columns) {
+            let line = ctx.spawn_child(ui.recent_list, HBox::new().with_spacing(CARD_GAP));
+            self.lines.push(line);
+            for game in games {
+                let exists = game.exists();
+                let row = ctx.spawn_child(
+                    line,
+                    Panel::new()
+                        .with_background(p.chrome)
+                        .with_border(1.0, Some(p.line))
+                        .with_corner_radius(12.0)
+                        .with_min_size(Vec2::new(CARD_W, CARD_H))
+                        .expanding(),
+                );
+                // The card covers its words: they are for the keyboard
+                // and for who reads the tree.
+                let mut open = Button::new(game.name.as_str())
+                    .flat()
+                    .with_tooltip(short_path(&game.path, PATH_CHARS))
+                    .with_anchors(Anchors::FULL_RECT);
+                if !exists {
+                    let gone = format!("missing: {}", short_path(&game.path, 40));
+                    open = open.with_hint(gone).disabled();
+                }
+                let open = ctx.spawn_child(row, open);
+                let shown = self.pictures.entry(game.path.clone());
+                let (size, picture) = shown.or_insert_with(|| card_picture(&game.path)).clone();
+                let note = if exists {
+                    format!("Opened {}", recent::ago(game.opened, now))
+                } else {
+                    "Its folder is gone".into()
+                };
                 ctx.spawn_child(
                     row,
-                    Button::new("Remove from list").with_min_size(Vec2::new(0.0, FIELD_H)),
-                )
-            });
-            self.rows.push(RecentRow {
-                row,
-                open,
-                remove,
-                path: game.path.clone(),
-            });
+                    GameCard {
+                        name: "GameCard".into(),
+                        base: ControlBase::new(),
+                        title: game.name.clone(),
+                        note,
+                        size,
+                        picture,
+                        missing: !exists,
+                    }
+                    .with_anchors(Anchors::FULL_RECT),
+                );
+                let remove = (!exists).then(|| {
+                    // In the middle of the picture there is not.
+                    let column = ctx.spawn_child(
+                        row,
+                        VBox::new()
+                            .with_padding(Margins::all(CARD_PAD))
+                            .with_anchors(Anchors::FULL_RECT),
+                    );
+                    let strip = HBox::new().with_padding(Margins::new(
+                        0.0,
+                        (CARD_PICTURE - FIELD_H) / 2.0,
+                        0.0,
+                        0.0,
+                    ));
+                    let strip = ctx.spawn_child(column, strip);
+                    ctx.spawn_child(strip, Panel::transparent().expanding());
+                    let button = ghost("Remove from list");
+                    let button = ctx.spawn_child(strip, button);
+                    ctx.spawn_child(strip, Panel::transparent().expanding());
+                    button
+                });
+                self.rows.push(RecentRow {
+                    row,
+                    open,
+                    remove,
+                    path: game.path.clone(),
+                });
+            }
+            // The last line's cards are as wide as the others'.
+            for _ in games.len()..self.columns {
+                ctx.spawn_child(
+                    line,
+                    Panel::transparent()
+                        .with_min_size(Vec2::new(CARD_W, CARD_H))
+                        .expanding(),
+                );
+            }
         }
     }
 
@@ -411,8 +626,8 @@ impl StartScreen {
         let w = viewport.w;
         let h = viewport.h;
         let list = Vec2::new(
-            (w - MARGIN * 2.0 - LEFT_W - COLUMN_GAP).max(120.0),
-            (h - MARGIN * 2.0 - 44.0).max(80.0),
+            (w - MARGIN * 2.0 - LEFT_W - COLUMN_GAP - GAMES_PAD * 2.0).max(CARD_W),
+            (h - MARGIN * 2.0 - GAMES_PAD - GAMES_HEAD - space::LG).max(80.0),
         );
         place::<ScrollContainer>(tree, ui.recent_scroll, Vec2::ZERO, list);
         let at = |tree: &NodeTree, card: NodeId, width: f32| {
@@ -441,6 +656,10 @@ impl StartScreen {
     fn handle(&mut self, event: Event, ctx: &mut NodeContext, ui: &StartUi) {
         match event {
             Event::Click(b) => self.click(b, ctx, ui),
+            Event::Text(field, text) if Some(field) == self.find => {
+                self.query = text;
+                self.rows_stale = true;
+            }
             Event::Text(field, text) => self.typed(field, text, ctx.tree(), ui),
             Event::Submit(field) => {
                 let in_form = [
@@ -723,9 +942,26 @@ impl Node for StartScreen {
         });
         ctx.connect::<TextSubmitted>(me, |ctx, ev| queue(ctx, Event::Submit(ev.input)));
         // The dialogs' crosses get the sheet's ×.
-        if let (Some(ui), Some(sheet)) =
-            (self.ui.clone(), crate::icons::IconSheet::load(ctx.render()))
-        {
+        if let (Some(ui), Some(sheet)) = (self.ui.clone(), IconSheet::load(ctx.render())) {
+            let p = style::palette();
+            let icon = |icon, size, tint| {
+                Some(ButtonIcon {
+                    size,
+                    tint,
+                    ..ButtonIcon::new(sheet.image(icon))
+                })
+            };
+            let main = [
+                (ui.new_game, Icon::Plus, Some(p.accent_text)),
+                (ui.open_game, Icon::Folder, None),
+            ];
+            let main = main.map(|(b, i, tint)| (b, icon(i, space::ICON, tint)));
+            let demos = ui.demos.iter().map(|&b| (b, icon(Icon::Play, 14.0, None)));
+            for (b, icon) in main.into_iter().chain(demos) {
+                if let Some(b) = node_mut::<Button>(ctx.tree(), b) {
+                    b.set_icon(icon);
+                }
+            }
             for close in [ui.close, ui.browser_close] {
                 dialog::paint_close(ctx.tree(), close, sheet);
             }
@@ -776,6 +1012,13 @@ impl Node for StartScreen {
             if ctx.tree().scene_change_pending() {
                 return;
             }
+        }
+        let columns = card_columns(
+            viewport.w - MARGIN * 2.0 - LEFT_W - COLUMN_GAP - GAMES_PAD * 2.0 - space::MD,
+        );
+        if self.columns != columns {
+            self.columns = columns;
+            self.rows_stale = true;
         }
         if self.rows_stale {
             self.rows_stale = false;
@@ -865,7 +1108,9 @@ pub fn build_start_into(tree: &mut NodeTree, screen: StartScreen) -> NodeId {
     let ui_root = add(
         tree,
         root,
-        UiRoot::new(theme.clone()).register::<super::flame::FlameMark>(),
+        UiRoot::new(theme.clone())
+            .register::<super::flame::FlameMark>()
+            .register::<GameCard>(),
     );
 
     // Home: two columns.
@@ -885,31 +1130,41 @@ pub fn build_start_into(tree: &mut NodeTree, screen: StartScreen) -> NodeId {
             .with_padding(Margins::all(MARGIN))
             .with_anchors(Anchors::FULL_RECT),
     );
-    let left = add(
+    let side = add(
         tree,
         columns,
+        Panel::new()
+            .with_background(style::palette().chrome)
+            .with_border(1.0, Some(style::palette().line))
+            .with_corner_radius(style::FLOAT_RADIUS)
+            .with_min_size(Vec2::new(LEFT_W, 0.0)),
+    );
+    let left = add(
+        tree,
+        side,
         VBox::new()
             .with_spacing(space::SM)
-            .with_min_size(Vec2::new(LEFT_W, 0.0)),
+            .with_padding(Margins::new(20.0, space::XXL, 20.0, 20.0))
+            .with_anchors(Anchors::FULL_RECT),
     );
     // The logo: the flame, fully animated (D7.6), and the name.
     let brand = add(tree, left, HBox::new().with_spacing(space::MD));
     add(
         tree,
         brand,
-        super::flame::FlameMark::new(48.0)
+        super::flame::FlameMark::new(44.0)
             .with_motion(super::flame::FlameMotion::Full)
             .with_prefs(prefs)
-            .with_min_size(Vec2::new(48.0, 56.0)),
+            .with_min_size(Vec2::new(44.0, 48.0)),
     );
     add(
         tree,
         brand,
         Label::new("Ember")
             .with_font(FontRole::Strong)
-            .with_size(40.0)
+            .with_size(32.0)
             .with_color(style::palette().text_strong)
-            .with_min_size(Vec2::new(0.0, 56.0)),
+            .with_min_size(Vec2::new(0.0, 48.0)),
     );
     add(
         tree,
@@ -924,17 +1179,18 @@ pub fn build_start_into(tree: &mut NodeTree, screen: StartScreen) -> NodeId {
     let new_game = add(
         tree,
         left,
-        Button::new("New Game…")
+        Button::new("New game")
             .with_style(ButtonStyle::Accent)
-            .with_hint(style::shift_command_key("N"))
-            .with_min_size(Vec2::new(LEFT_W, FIELD_H)),
+            .with_text_color(style::palette().accent_text)
+            .with_tooltip(style::shift_command_key("N"))
+            .with_min_size(Vec2::new(0.0, 36.0)),
     );
     let open_game = add(
         tree,
         left,
-        Button::new("Open Game…")
-            .with_hint(style::command_key("O"))
-            .with_min_size(Vec2::new(LEFT_W, FIELD_H)),
+        Button::new("Open a folder…")
+            .with_tooltip(style::command_key("O"))
+            .with_min_size(Vec2::new(0.0, 36.0)),
     );
     add(
         tree,
@@ -942,46 +1198,73 @@ pub fn build_start_into(tree: &mut NodeTree, screen: StartScreen) -> NodeId {
         Panel::transparent().with_min_size(Vec2::new(0.0, space::LG)),
     );
     // The built-in demos: the editor shows itself, in a new window.
-    add(tree, left, title_label("Watch a demo"));
+    add(
+        tree,
+        left,
+        Label::new("Watch a demo").with_role(TextRole::Section),
+    );
+    let list = add(tree, left, VBox::new().with_spacing(0.0));
     let demos = crate::demo::BUILT_IN
         .iter()
         .map(|demo| {
             let name = demo.title.strip_prefix("Demo: ").unwrap_or(demo.title);
             add(
                 tree,
-                left,
-                Button::new(format!("▶  {name}"))
+                list,
+                Button::new(name)
                     .with_style(ButtonStyle::Flat)
                     .with_align(Alignment::Left)
                     .with_hint(demo.length)
                     .with_tooltip("Plays in a new window: Space pauses, Esc stops")
-                    .with_min_size(Vec2::new(LEFT_W, FIELD_H)),
+                    .with_padding(Vec2::new(space::SM, 0.0))
+                    .with_min_size(Vec2::new(0.0, FIELD_H)),
             )
         })
         .collect::<Vec<_>>();
-    add(
-        tree,
-        left,
-        Panel::transparent().with_min_size(Vec2::new(0.0, space::MD)),
-    );
+    style::spacer(tree, left);
     // Cut with "…" at the column's width: a long message (a path) must
-    // never widen the column and push the recent games off the screen.
+    // never widen the column and push the games off the screen.
     let status = add(
         tree,
         left,
         Label::new("")
             .with_role(TextRole::Caption)
             .with_ellipsis()
-            .with_min_size(Vec2::new(LEFT_W, 0.0)),
+            .with_min_size(Vec2::new(LEFT_W - 40.0, 0.0)),
     );
     let right = add(
         tree,
         columns,
-        VBox::new().with_spacing(space::SM).expanding(),
+        VBox::new()
+            .with_spacing(space::LG)
+            .with_padding(Margins::new(GAMES_PAD, GAMES_PAD, GAMES_PAD, 0.0))
+            .expanding(),
     );
-    add(tree, right, title_label("Recent games"));
-    let recent_scroll = add(tree, right, ScrollContainer::new());
-    let recent_list = add(tree, recent_scroll, VBox::new().with_spacing(space::XXS));
+    let head = add(tree, right, HBox::new().with_spacing(space::MD));
+    add(
+        tree,
+        head,
+        title_label("Your games")
+            .with_size(22.0)
+            .with_min_size(Vec2::new(0.0, GAMES_HEAD))
+            .expanding(),
+    );
+    let find = add(
+        tree,
+        head,
+        TextInput::new()
+            .with_placeholder("Find a game")
+            .with_min_size(Vec2::new(220.0, GAMES_HEAD)),
+    );
+    let recent_scroll = add(tree, right, ScrollContainer::new().overlay_bar());
+    let recent_list = add(
+        tree,
+        recent_scroll,
+        VBox::new()
+            .with_spacing(CARD_GAP)
+            // MD at the right: room for the floating scrollbar.
+            .with_padding(Margins::new(0.0, 0.0, space::MD, space::XL)),
+    );
 
     // The New Game form.
     let modal = add(
@@ -1236,6 +1519,7 @@ pub fn build_start_into(tree: &mut NodeTree, screen: StartScreen) -> NodeId {
     };
     if let Some(screen) = node_mut::<StartScreen>(tree, root) {
         screen.ui = Some(ui);
+        screen.find = Some(find);
     }
     root
 }

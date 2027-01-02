@@ -24,7 +24,7 @@
 //! (Add copies one into the game and turns it on) and the folders
 //! themselves, which are the editor's settings, not the game's.
 //!
-//! **From a git address** (ADR-148): the Library page takes an address,
+//! **From a git address** (ADR-148): the Plugin library page takes an address,
 //! and adds the plugin it holds, or lists them when there is a choice.
 //! The first page asks the addresses for newer versions, and shows what
 //! changed before one is taken. Git runs on a thread ([`Job`]) and the
@@ -205,16 +205,16 @@ pub struct PluginsDialog {
     pub page: PluginsPage,
 }
 
-fn pages() -> [PageSpec; 2] {
+pub(super) fn pages() -> [PageSpec; 2] {
     [
         PageSpec {
-            label: "In this game",
-            icon: Icon::Game,
+            label: "Plugins",
+            icon: Icon::Layers,
             hint: "What the game's plugins folder holds",
             ready: true,
         },
         PageSpec {
-            label: "Library",
+            label: "Plugin library",
             icon: Icon::Folder,
             hint: "Plugins to add, from your folders or a git address",
             ready: true,
@@ -355,7 +355,7 @@ fn centred(ctx: &mut NodeContext, row: NodeId, control: impl ember_scene::Node) 
 impl PluginsDialog {
     pub fn build(tree: &mut NodeTree, ui_root: NodeId, layout: &EditorLayout) -> Self {
         let specs = pages();
-        let mut shell = Shell::build(
+        let mut shell = Shell::build_in(
             tree,
             ui_root,
             ShellSpec {
@@ -366,6 +366,7 @@ impl PluginsDialog {
                 footnote: "A plugin is a folder in the game's plugins folder. plugins.ron keeps which are on.",
                 primary: "Done",
             },
+            Some(dialog::Window::Plugins),
         );
         // Nothing to cancel: each change is made when asked.
         set_visible(tree, shell.cancel, false);
@@ -575,10 +576,7 @@ impl PluginsDialog {
             parent,
             VBox::new().with_padding(Margins::new(space::XXS, space::XL, 0.0, space::SM)),
         );
-        ctx.spawn_child(
-            col,
-            Label::new(text.to_uppercase()).with_role(TextRole::Section),
-        );
+        ctx.spawn_child(col, Label::new(text).with_role(TextRole::Section));
         self.made.push(col);
         col
     }
@@ -710,7 +708,7 @@ impl PluginsDialog {
             self.words(
                 ctx,
                 list,
-                "This game has no plugins yet. The Library page adds one; or make a folder with a plugin.ron in the game's plugins folder.",
+                "This game has no plugins yet. The Plugin library page adds one; or make a folder with a plugin.ron in the game's plugins folder.",
             );
         }
         for (i, row) in mine.into_iter().enumerate() {
@@ -1029,6 +1027,9 @@ impl PluginsDialog {
 
     /// What a click on `button` asks.
     fn on_click(&mut self, tree: &mut NodeTree, button: NodeId) -> Option<EditorCommand> {
+        if let Some(open) = self.shell.link(button) {
+            return Some(open);
+        }
         if let Some(action) = self.shell.click(button) {
             return match action {
                 dialog::ShellAction::Page(i) => {

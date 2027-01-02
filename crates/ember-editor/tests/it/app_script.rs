@@ -7,6 +7,7 @@ use ember_assets::AssetServer;
 use ember_core::MainLoop;
 use ember_core::math::Rect;
 use ember_editor::Document;
+use ember_editor::app::script_view::ProblemRow;
 use ember_editor::app::{
     Action, EditorApp, EditorCommand, FileOp, Inspector, ScriptPanel, build_app_tree, panel,
 };
@@ -106,7 +107,10 @@ fn command(e: &mut Editor, c: EditorCommand) {
 fn click(e: &mut Editor, id: NodeId) {
     let r = e.tree.get_as::<Button>(id).unwrap().rect();
     assert!(r.w > 0.0, "laid out");
-    let pos = Vec2::new(r.x + r.w / 2.0, r.y + r.h / 2.0);
+    click_at(e, Vec2::new(r.x + r.w / 2.0, r.y + r.h / 2.0));
+}
+
+fn click_at(e: &mut Editor, pos: Vec2) {
     for (pressed, down, released) in [(true, true, false), (false, false, true)] {
         step(
             e,
@@ -189,6 +193,19 @@ fn edit_check_save_and_find() {
     // The compile error is on its line.
     assert!(!app(&e).script_error.is_empty(), "an open call is an error");
     assert!(!code(&e).errors.is_empty());
+    // The strip under it says so, and a click on it shows that line.
+    let strip = view(&e).error;
+    let row = e.tree.get_as::<ProblemRow>(strip).unwrap();
+    assert!(!row.text().is_empty() && row.base().visible);
+    let line = row.line().unwrap();
+    let r = row.rect();
+    let here = code(&e).caret();
+    let at = e.tree.get_as_mut::<TextEdit>(editor).unwrap();
+    at.set_caret(0, 0);
+    click_at(&mut e, Vec2::new(r.x + r.w / 2.0, r.y + r.h / 2.0));
+    assert_eq!(code(&e).caret().0 + 1, line);
+    let at = e.tree.get_as_mut::<TextEdit>(editor).unwrap();
+    at.set_caret(here.0, here.1);
     // Typing into the code does not reach the editor's shortcuts.
     type_text(&mut e, "1)");
     assert!(app(&e).script_error.is_empty(), "{}", app(&e).script_error);

@@ -27,22 +27,22 @@ it is copied into.
 
 ## In the editor
 
-**File › Plugins…** opens the Plugins dialog.
+**File › Plugins…** opens the plugins' pages of the settings.
 
-- **In this game** lists the folders under `plugins/`. The switch turns
+- **Plugins** lists the folders under `plugins/`. The switch turns
   a plugin on or off. While it is on, its settings show under it and
   each change is written at once; what you type in a field is kept when
   you press Return or do anything else but Escape. **Update** takes a
   newer version from your library. **Remove** takes the plugin out of
   the game. Neither is done while one of the plugin's scenes is the
   open scene.
-- **Library** lists the plugins your library folders hold. **Add**
+- **Plugin library** lists the plugins your library folders hold. **Add**
   copies one into the game and turns it on. A plugin that needs a newer
   Ember is listed, with the version it needs, and cannot be added. It
   also adds a plugin from a git address (below).
 
 A **library folder** is any folder that holds plugin folders. Add one
-at the bottom of the Library page. The list is kept in your editor
+at the bottom of the Plugin library page. The list is kept in your editor
 settings (`"plugins": {"libraries": […]}` in `settings.json`), not in
 a game, so every game you open finds the same library.
 
@@ -58,7 +58,7 @@ that scene.
 
 ## From a git address
 
-On the Library page, paste the address of a git repository and press
+On the Plugin library page, paste the address of a git repository and press
 **Add**. It can be:
 
 - `https://github.com/me/dev-tool`: a repository that is a plugin, or

@@ -187,7 +187,7 @@ pub struct EditorSettingsPanel {
     pub page: EditorPage,
 }
 
-fn pages() -> [PageSpec; 3] {
+pub(super) fn pages() -> [PageSpec; 3] {
     [
         PageSpec {
             label: "General",
@@ -202,7 +202,7 @@ fn pages() -> [PageSpec; 3] {
             ready: true,
         },
         PageSpec {
-            label: "Layout",
+            label: "Layout and keys",
             icon: Icon::DockLeft,
             hint: "Docks and their shortcuts",
             ready: true,
@@ -296,7 +296,7 @@ impl EditorSettingsPanel {
     pub fn build(tree: &mut NodeTree, ui_root: NodeId, layout: &EditorLayout) -> Self {
         let p = style::palette();
         let specs = pages();
-        let mut shell = Shell::build(
+        let mut shell = Shell::build_in(
             tree,
             ui_root,
             ShellSpec {
@@ -307,6 +307,7 @@ impl EditorSettingsPanel {
                 footnote: "Saved in your editor folder, never in a game.",
                 primary: "Done",
             },
+            Some(dialog::Window::Editor),
         );
 
         // General.
@@ -663,6 +664,9 @@ impl EditorSettingsPanel {
 
     /// What a click on `button` asks.
     fn on_click(&mut self, tree: &mut NodeTree, button: NodeId) -> Option<EditorCommand> {
+        if let Some(open) = self.shell.link(button) {
+            return Some(open);
+        }
         if let Some(action) = self.shell.click(button) {
             return match action {
                 dialog::ShellAction::Page(i) => {

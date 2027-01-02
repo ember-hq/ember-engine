@@ -11,10 +11,11 @@
 //! and Enter reach it instead of moving focus. Every edit emits
 //! [`TextChanged`] with the whole text.
 
-use crate::{Control, ControlBase, Measure, TextChanged, UiDrawContext};
+use crate::{Control, ControlBase, FontRole, Measure, TextChanged, UiDrawContext};
 use ember_core::Color;
 use ember_core::math::Rect;
 use ember_input::{Key, MouseButton};
+use ember_servers::{FontId, TextMetrics};
 use glam::Vec2;
 use std::sync::Mutex;
 
@@ -154,6 +155,48 @@ pub struct CompletionItem {
     pub doc: String,
 }
 
+/// The look of a code page: no box around it, the code's colours, and
+/// the list of names in two halves, the names and what the picked one
+/// is.
+#[derive(Clone, Copy, Debug, PartialEq)]
+#[non_exhaustive]
+pub struct CodeLook {
+    pub keyword: Color,
+    pub string: Color,
+    pub number: Color,
+    /// A name followed by `(`.
+    pub call: Color,
+    pub comment: Color,
+    pub error: Color,
+    pub warning: Color,
+    /// Behind the line a script is stopped at, and the caret's line.
+    pub stopped: Color,
+    pub current: Color,
+    /// The list of names: its ground, its edge and the picked row.
+    pub popup: Color,
+    pub popup_line: Color,
+    pub picked: Color,
+}
+
+impl Default for CodeLook {
+    fn default() -> Self {
+        Self {
+            keyword: KEYWORD,
+            string: STRING,
+            number: NUMBER,
+            call: Color::new(0.52, 0.72, 0.97, 1.0),
+            comment: COMMENT,
+            error: ERROR,
+            warning: WARNING,
+            stopped: STOPPED,
+            current: Color::new(1.0, 1.0, 1.0, 0.04),
+            popup: Color::new(0.15, 0.15, 0.17, 1.0),
+            popup_line: Color::new(0.23, 0.24, 0.27, 1.0),
+            picked: Color::new(1.0, 1.0, 1.0, 0.10),
+        }
+    }
+}
+
 /// The list under the caret.
 struct Completions {
     items: Vec<CompletionItem>,
@@ -208,6 +251,10 @@ pub struct TextEdit {
     pub size: Option<f32>,
     /// Text that is not Luau (a note): drawn in one colour.
     pub plain: bool,
+    /// The text's font.
+    pub font: FontRole,
+    /// Shown as a code page; `None`: a field in a box.
+    pub look: Option<CodeLook>,
     marks: Vec<TextMark>,
     /// Lines with a breakpoint, when the gutter takes them.
     breakpoints: Option<Vec<usize>>,
@@ -238,6 +285,8 @@ impl TextEdit {
             errors: Vec::new(),
             size: None,
             plain: false,
+            font: FontRole::Body,
+            look: None,
             marks: Vec::new(),
             breakpoints: None,
             stopped_line: None,
@@ -255,6 +304,24 @@ impl TextEdit {
     pub fn with_text(mut self, text: &str) -> Self {
         self.set_text(text);
         self
+    }
+
+    pub fn with_font(mut self, font: FontRole) -> Self {
+        self.font = font;
+        self
+    }
+
+    pub fn with_look(mut self, look: CodeLook) -> Self {
+        self.look = Some(look);
+        self
+    }
+
+    /// The font's face; the body's is the default one.
+    fn face(&self, theme: &crate::Theme) -> Option<FontId> {
+        match self.font {
+            FontRole::Body => None,
+            font => theme.font(font),
+        }
     }
 
     /// The whole text, lines joined with `\n`.
@@ -800,35 +867,43 @@ impl Control for TextEdit {
         let rect = self.rect();
         let theme = ui.theme().clone();
         let size = self.size.unwrap_or(theme.font_size);
+        let page = self.look.is_some();
+        let look = self.look.unwrap_or_default();
+        let face = self.face(&theme);
         let radius = theme.corner_radius;
-        ui.draw_background_rounded(rect, radius, theme.field_bg);
         let focused = ui.is_focused();
-        ui.draw_border_rounded(
-            rect,
-            radius,
-            if focused { 2.0 } else { 1.0 },
-            if focused {
-                theme.focus_border
-            } else {
-                theme.field_border
-            },
-        );
-        let m = ui.render().measure_text("Mg", size);
+        if page {
+            ui.draw_background(rect, theme.field_bg);
+        } else {
+            ui.draw_background_rounded(rect, radius, theme.field_bg);
+            ui.draw_border_rounded(
+                rect,
+                radius,
+                if focused { 2.0 } else { 1.0 },
+                if focused {
+                    theme.focus_border
+                } else {
+                    theme.field_border
+                },
+            );
+        }
+        let m = measure(ui, face, "Mg", size);
         let line_h = (m.height * 1.35).max(size * 1.2);
         let digits = self.lines.len().to_string().len().max(2);
-        let gutter =
-            ui.render().measure_text(&"0".repeat(digits), size).width + 2.0 * TEXT_EDIT_PADDING;
+        let gutter = measure(ui, face, &"0".repeat(digits), size).width + 2.0 * TEXT_EDIT_PADDING;
         let inner_h = (rect.h - 2.0 * TEXT_EDIT_PADDING).max(0.0);
         let shown = ((inner_h / line_h).floor() as usize).max(1);
         *self.visible_lines.lock().unwrap_or_else(|e| e.into_inner()) = shown;
         let text_x = rect.x + gutter + TEXT_EDIT_PADDING;
         let text_y = rect.y + TEXT_EDIT_PADDING;
-        // Inside the border, so rounded with what is left of its corner.
-        ui.draw_background_rounded(
-            Rect::new(rect.x + 1.0, rect.y + 1.0, gutter, (rect.h - 2.0).max(0.0)),
-            (radius - 1.0).max(0.0),
-            Color::new(0.0, 0.0, 0.0, 0.18),
-        );
+        if !page {
+            // Inside the border, so rounded with what is left of its corner.
+            ui.draw_background_rounded(
+                Rect::new(rect.x + 1.0, rect.y + 1.0, gutter, (rect.h - 2.0).max(0.0)),
+                (radius - 1.0).max(0.0),
+                Color::new(0.0, 0.0, 0.0, 0.18),
+            );
+        }
         ui.push_clip(Rect::new(rect.x, rect.y, rect.w, rect.h));
         let mut xs_all = Vec::new();
         for (row, l) in (self.scroll..self.lines.len()).take(shown).enumerate() {
@@ -837,11 +912,11 @@ impl Control for TextEdit {
             let baseline = y + (line_h - m.height) / 2.0 + m.offset_y;
             // Line number, right-aligned.
             let num = (l + 1).to_string();
-            let w = ui.render().measure_text(&num, size).width;
+            let w = measure(ui, face, &num, size).width;
             let error = self.errors.iter().any(|(e, _)| *e == l);
             let marked = self.marks.iter().any(|m| m.line == l && m.error);
             let colour = if error || marked {
-                ERROR
+                look.error
             } else if l == self.caret.0 {
                 theme.text
             } else {
@@ -850,17 +925,18 @@ impl Control for TextEdit {
             if self.stopped_line == Some(l) {
                 ui.draw_background(
                     Rect::new(rect.x + 1.0, y, (rect.w - 2.0).max(0.0), line_h),
-                    STOPPED,
+                    look.stopped,
                 );
             }
             if self.breakpoints.as_ref().is_some_and(|b| b.contains(&l)) {
                 ui.render().draw_circle(
                     Vec2::new(rect.x + TEXT_EDIT_PADDING * 0.75, y + line_h / 2.0),
                     (line_h * 0.22).min(TEXT_EDIT_PADDING * 0.6),
-                    ERROR,
+                    look.error,
                 );
             }
-            ui.draw_text(
+            ui.draw_text_in(
+                face,
                 &num,
                 Vec2::new(rect.x + gutter - TEXT_EDIT_PADDING - w, baseline),
                 size,
@@ -874,7 +950,7 @@ impl Control for TextEdit {
                         (rect.w - gutter - TEXT_EDIT_PADDING).max(0.0),
                         line_h,
                     ),
-                    Color::new(1.0, 1.0, 1.0, 0.04),
+                    look.current,
                 );
             }
             // Character positions (for the caret and clicks). Inside a
@@ -882,7 +958,10 @@ impl Control for TextEdit {
             // draws it (kerning included); a space is a fixed width. Words
             // are drawn one by one at these positions, so a coloured span
             // never drifts from the text around it.
-            let space_w = m.width / 4.0;
+            let space_w = match face {
+                Some(_) => measure(ui, face, "0", size).width,
+                None => m.width / 4.0,
+            };
             let chars: Vec<(usize, char)> = text.char_indices().collect();
             let mut xs = Vec::with_capacity(chars.len() + 1);
             xs.push(text_x);
@@ -895,7 +974,7 @@ impl Control for TextEdit {
                 } else {
                     let (start, x0) = *word.get_or_insert((at, x));
                     let end = at + ch.len_utf8();
-                    x = x0 + ui.render().measure_text(&text[start..end], size).width;
+                    x = x0 + measure(ui, face, &text[start..end], size).width;
                 }
                 xs.push(x);
             }
@@ -907,18 +986,23 @@ impl Control for TextEdit {
             for (token, range) in spans {
                 let colour = match token {
                     Token::Plain => theme.text,
-                    Token::Keyword => KEYWORD,
-                    Token::Str => STRING,
-                    Token::Number => NUMBER,
-                    Token::Comment => COMMENT,
+                    Token::Keyword => look.keyword,
+                    Token::Str => look.string,
+                    Token::Number => look.number,
+                    Token::Comment => look.comment,
                 };
-                let mut i = text[..range.start].chars().count();
-                for piece in text[range].split_inclusive([' ', '\t']) {
-                    let run = piece.trim_end_matches([' ', '\t']);
-                    if !run.is_empty() {
-                        ui.draw_text(run, Vec2::new(xs[i], baseline), size, colour);
+                let calls = page && token == Token::Plain && !self.plain;
+                for (call, range) in with_calls(text, range, calls) {
+                    let colour = if call { look.call } else { colour };
+                    let mut i = text[..range.start].chars().count();
+                    for piece in text[range].split_inclusive([' ', '\t']) {
+                        let run = piece.trim_end_matches([' ', '\t']);
+                        if !run.is_empty() {
+                            let at = Vec2::new(xs[i], baseline);
+                            ui.draw_text_in(face, run, at, size, colour);
+                        }
+                        i += piece.chars().count();
                     }
-                    i += piece.chars().count();
                 }
             }
             for mark in self.marks.iter().filter(|m| m.line == l) {
@@ -926,14 +1010,14 @@ impl Control for TextEdit {
                 let from = at(mark.start);
                 ui.draw_background(
                     Rect::new(from, y + line_h - 2.0, (at(mark.end) - from).max(8.0), 1.5),
-                    if mark.error { ERROR } else { WARNING },
+                    if mark.error { look.error } else { look.warning },
                 );
             }
             if error {
                 let end = *xs.last().unwrap_or(&text_x);
                 ui.draw_background(
                     Rect::new(text_x, y + line_h - 2.0, (end - text_x).max(8.0), 1.5),
-                    ERROR,
+                    look.error,
                 );
             }
             if focused && l == self.caret.0 {
@@ -973,6 +1057,9 @@ impl TextEdit {
         let caret = at(self.caret.0, self.caret.1);
         if let (Some(c), Some((x, y)), true) = (&self.completions, caret, focused) {
             let first = c.picked.saturating_sub(ROWS - 1);
+            if let Some(look) = &self.look {
+                return self.draw_names(ui, look, size, (x, y, layout.line_h), c, first);
+            }
             let mut rows: Vec<(String, String, bool)> = c
                 .items
                 .iter()
@@ -1072,6 +1159,139 @@ impl TextEdit {
     }
 }
 
+/// The list of names as a code page shows it: a row's height, the names'
+/// half and the picked one's.
+const NAME_ROW: f32 = 24.0;
+const NAMES_W: f32 = 170.0;
+const ABOUT_W: f32 = 252.0;
+
+impl TextEdit {
+    /// The names that fit from `first` on, and beside them the picked
+    /// one's signature and words.
+    fn draw_names(
+        &self,
+        ui: &mut UiDrawContext,
+        look: &CodeLook,
+        size: f32,
+        (x, y, line_h): (f32, f32, f32),
+        c: &Completions,
+        first: usize,
+    ) {
+        let theme = ui.theme().clone();
+        let face = self.face(&theme);
+        let rect = self.rect();
+        let pad = TEXT_EDIT_PADDING;
+        let small = theme.font_size_small;
+        let item = &c.items[c.picked];
+        let room = (rect.w - 2.0 * pad - NAMES_W).clamp(0.0, ABOUT_W);
+        let silent = item.detail.is_empty() && item.doc.is_empty();
+        let about = if silent || room < 120.0 { 0.0 } else { room };
+        let letter = measure(ui, face, "0", size).width.max(1.0);
+        let inner = (about - 2.0 * pad).max(1.0);
+        let signature = wrap(&item.detail, (inner / letter) as usize);
+        // The body's letters are about half their size wide.
+        let words = wrap(&item.doc, (inner / (small * 0.52)) as usize);
+        let shown = c.items.len().saturating_sub(first).min(ROWS);
+        let small_h = small * 1.45;
+        let told = signature.len() as f32 * line_h + words.len() as f32 * small_h + 3.0 * pad;
+        let list_h = shown as f32 * NAME_ROW + 2.0 * pad;
+        let h = if about > 0.0 {
+            list_h.max(told)
+        } else {
+            list_h
+        };
+        let w = NAMES_W + about;
+        let below = y + line_h;
+        let top = if below + h <= rect.y + rect.h || y - h < rect.y {
+            below
+        } else {
+            y - h
+        };
+        let left = x.min(rect.x + rect.w - w - pad).max(rect.x + pad);
+        let area = Rect::new(left, top, w, h);
+        let radius = theme.corner_radius;
+        ui.draw_background_rounded(area, radius, look.popup);
+        ui.draw_border_rounded(area, radius, 1.0, look.popup_line);
+        ui.push_clip(area);
+        let say = |ui: &mut UiDrawContext, face, text: &str, at: Vec2, h: f32, size, colour| {
+            let m = measure(ui, face, "Mg", size);
+            let y = at.y + (h - m.height) / 2.0 + m.offset_y;
+            ui.draw_text_in(face, text, Vec2::new(at.x, y), size, colour);
+        };
+        for (i, item) in c.items.iter().enumerate().skip(first).take(shown) {
+            let at = Vec2::new(left + pad, top + pad + (i - first) as f32 * NAME_ROW);
+            if i == c.picked {
+                let row = Rect::new(left + 4.0, at.y, NAMES_W - 8.0, NAME_ROW);
+                ui.draw_background_rounded(row, 5.0, look.picked);
+            }
+            if item.detail.contains('(') {
+                let at = at + Vec2::new(4.0, 0.0);
+                say(ui, face, "f", at, NAME_ROW, size, look.call);
+            }
+            let at = at + Vec2::new(22.0, 0.0);
+            say(ui, face, &item.label, at, NAME_ROW, size, theme.text);
+        }
+        if about > 0.0 {
+            let x = left + NAMES_W;
+            ui.draw_background(Rect::new(x, top + 1.0, 1.0, h - 2.0), look.popup_line);
+            let mut at = Vec2::new(x + pad + 2.0, top + pad);
+            for line in signature.iter().filter(|l| !l.is_empty()) {
+                say(ui, face, line, at, line_h, size, theme.text);
+                at.y += line_h;
+            }
+            at.y += pad / 2.0;
+            for line in &words {
+                say(ui, None, line, at, small_h, small, theme.text_dim);
+                at.y += small_h;
+            }
+        }
+        ui.pop_clip();
+    }
+}
+
+/// A line's ink in `face` (`None`: the default font).
+fn measure(ui: &mut UiDrawContext, face: Option<FontId>, text: &str, size: f32) -> TextMetrics {
+    match face {
+        Some(face) => ui.render().measure_text_with_font(face, text, size),
+        None => ui.render().measure_text(text, size),
+    }
+}
+
+/// `range` of `line` cut where a name is called (`name(`), if `calls`:
+/// whether each part is such a name.
+fn with_calls(
+    line: &str,
+    range: std::ops::Range<usize>,
+    calls: bool,
+) -> Vec<(bool, std::ops::Range<usize>)> {
+    if !calls {
+        return vec![(false, range)];
+    }
+    let mut out = Vec::new();
+    let mut from = range.start;
+    for (at, _) in line[range.clone()].match_indices('(') {
+        let open = range.start + at;
+        let name = |c: char| c.is_ascii_alphanumeric() || c == '_';
+        let start = open
+            - line[from..open]
+                .chars()
+                .rev()
+                .take_while(|&c| name(c))
+                .count();
+        if start < open {
+            if from < start {
+                out.push((false, from..start));
+            }
+            out.push((true, start..open));
+            from = open;
+        }
+    }
+    if from < range.end {
+        out.push((false, from..range.end));
+    }
+    out
+}
+
 /// `text` in lines of at most `width` characters, broken at spaces.
 fn wrap(text: &str, width: usize) -> Vec<String> {
     let mut lines = vec![String::new()];
@@ -1103,6 +1323,18 @@ mod tests {
                 e.on_text_input(ch);
             }
         }
+    }
+
+    #[test]
+    fn a_called_name_is_told_apart() {
+        let line = "x = a.find(b, c (1))";
+        let found: Vec<&str> = with_calls(line, 0..line.len(), true)
+            .into_iter()
+            .filter(|(call, _)| *call)
+            .map(|(_, r)| &line[r])
+            .collect();
+        assert_eq!(found, ["find"]);
+        assert_eq!(with_calls(line, 2..9, false), [(false, 2..9)]);
     }
 
     #[test]
