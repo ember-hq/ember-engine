@@ -44,6 +44,26 @@ fn a_wrong_call_is_found_and_the_templates_are_clean() {
     assert!(wrong.is_empty(), "{wrong:#?}");
 }
 
+/// The physics' questions (ADR-165), with options and without.
+#[test]
+fn the_physics_questions_are_typed() {
+    let mut check = checker();
+    check.set_file(
+        "ask.luau",
+        "local at = vector.create(1, 2)
+physics.at_point(at)
+physics.in_circle(at, 3, { mask = 2 })
+physics.in_rect(at, at, { angle = 45, except = tree.find(\"A\") })
+for _, n in physics.at_point(at, { areas = true }) do n:free() end
+local hit = physics.cast_rect(at, at, at)
+if hit then print(hit.node, hit.distance) end
+physics.in_circle(at, \"3\")
+",
+    );
+    let lines: Vec<u32> = check.check("ask.luau").iter().map(|p| p.line).collect();
+    assert_eq!(lines, [7]);
+}
+
 #[test]
 fn a_games_check_editor_call_and_definitions() {
     let dir = std::env::temp_dir().join(format!("ember-editor-types-{}", std::process::id()));

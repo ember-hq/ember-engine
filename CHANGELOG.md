@@ -7,6 +7,20 @@ the starter kit.
 
 ## [Unreleased]
 
+### Added
+
+- **Questions to the physics** (ADR-165): `physics.at_point`,
+  `physics.in_circle` and `physics.in_rect` list the nodes at a place;
+  `physics.cast_circle` and `physics.cast_rect` say what a circle or a box
+  meets first on its way, as `physics.ray` does for a line. Bodies, tile maps
+  and matter answer, and areas when asked; the options are `mask`, `areas`,
+  `except` and `angle`. In Rust they are on `NodeContext`, with
+  `QueryOptions`.
+- **Areas meet areas**: `Area2D` has the signals `area_entered` and
+  `area_exited`, with the other area, and `overlapping_areas()`. A script
+  that declares a signal of its own with one of these two names has to rename
+  it.
+
 ## [0.6.4.1] — 2027-01-02
 
 What was planned for 0.6.4 and was missing from it: find and replace in the

@@ -49,6 +49,7 @@ pub mod tree;
 // Easing curves and value tweens (ADR-057).
 pub mod tween;
 // Tile sets and sprite frames named by path, attached after a build (ADR-067).
+mod physics_query;
 mod physics_world;
 mod resources;
 mod rigid_world;
@@ -77,10 +78,10 @@ pub use context::{DrawContext, DrawPass, NodeContext, Servers};
 pub use dev_console::DevConsole;
 pub use error::SceneError;
 pub use library::{
-    AnimationPlayer, Area2D, AudioListener2D, AudioPlayer, BodyEntered, BodyExited, Bone2D,
-    Camera2D, CanvasItem, CanvasLayer, CarvableSprite, CollisionObject2D, CollisionShape2D,
-    CollisionShapeKind, ConvexShapeSource, Darkness2D, Dissolve2D, EmissionShape, Grains2D,
-    GroundHit, HingeJoint2D, JointBroken, KinematicBody2D, Label2D, LayerNoise, Light2D,
+    AnimationPlayer, Area2D, AreaEntered, AreaExited, AudioListener2D, AudioPlayer, BodyEntered,
+    BodyExited, Bone2D, Camera2D, CanvasItem, CanvasLayer, CarvableSprite, CollisionObject2D,
+    CollisionShape2D, CollisionShapeKind, ConvexShapeSource, Darkness2D, Dissolve2D, EmissionShape,
+    Grains2D, GroundHit, HingeJoint2D, JointBroken, KinematicBody2D, Label2D, LayerNoise, Light2D,
     LoadedTexture, Mesh2D, MeshFile, MusicPlayer, NoiseGround, NoiseLayer, NoisePreview,
     NoiseThumb, Occluder2D, Parallax, ParallaxLayer, ParallaxView, Particles2D, ParticlesFinished,
     Path2D, PathEnded, PathFollow2D, PlainNode, PlayOptions, Reach2D, RigidBody2D, Scatter2D,
@@ -112,6 +113,7 @@ pub use packed::{
     InstanceOrigin, NodeOrigin, NodeOrigins, PackedScene, SceneAssets, SceneConnection, SceneSet,
     SceneSource, TrackedScene,
 };
+pub use physics_query::QueryOptions;
 pub use profiler::{FrameProfile, PIPE_ENV, PIPE_MARK, PIPE_OFF, PIPE_ON, ScriptTime};
 pub use resources::{add_autoload, attach_resources};
 pub use rigid_world::PhysicsSettings;

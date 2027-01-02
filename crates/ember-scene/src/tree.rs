@@ -1470,7 +1470,8 @@ impl NodeTree {
     /// pass (so a node's queries see where bodies are) and again after
     /// it; then each `Area2D` asks what it overlaps and emits
     /// `BodyEntered` / `BodyExited` (areas in tree order, bodies in id
-    /// order, exits first), and a last `flush` runs.
+    /// order, exits first), then `AreaEntered` / `AreaExited` for the
+    /// other areas in the same order, and a last `flush` runs.
     ///
     /// The time scale multiplies `fixed_dt`. While the tree is paused
     /// only `Always` nodes run, and bodies and areas are left as they
@@ -1627,18 +1628,20 @@ impl NodeTree {
 
     /// Areas' overlaps, stored on each `Area2D` and emitted as signals.
     fn detect_areas(&mut self, servers: &mut Servers) {
-        use crate::library::physics::{Area2D, BodyEntered, BodyExited};
+        use crate::library::physics::{Area2D, AreaEntered, AreaExited, BodyEntered, BodyExited};
         use crate::physics_world::AreaEvent;
         let order = self.pass_lists().bodies.clone();
         let mut world = std::mem::take(&mut self.physics);
         let (events, lists) = world.detect(self, &order, &*servers.physics);
+        let (met, mut others) = world.detect_areas(lists.iter().map(|(area, _)| *area));
         self.physics = world;
         for (area, bodies) in lists {
             if let Some(a) = self.get_as_mut::<Area2D>(area) {
                 a.set_overlapping(bodies);
+                a.set_overlapping_areas(others.remove(&area).unwrap_or_default());
             }
         }
-        if events.is_empty() {
+        if events.is_empty() && met.is_empty() {
             return;
         }
         let mut ctx = NodeContext::new(self, servers, NodeId::default(), 0.0);
@@ -1646,6 +1649,12 @@ impl NodeTree {
             match event {
                 AreaEvent::Entered { area, body } => ctx.emit(BodyEntered { area, body }),
                 AreaEvent::Exited { area, body } => ctx.emit(BodyExited { area, body }),
+            }
+        }
+        for event in met {
+            match event {
+                AreaEvent::Entered { area, body: other } => ctx.emit(AreaEntered { area, other }),
+                AreaEvent::Exited { area, body: other } => ctx.emit(AreaExited { area, other }),
             }
         }
     }

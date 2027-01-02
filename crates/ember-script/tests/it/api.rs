@@ -2048,6 +2048,105 @@ fn a_ray_says_what_it_hit_where_and_on_which_side() {
     assert_eq!(*said.lock().unwrap(), vec!["StaticBody2D\t-1\t40"]);
 }
 
+/// The questions of ADR-165 and the areas' signals, as a script asks and
+/// hears them; a wrong option says which.
+#[test]
+fn a_script_asks_who_is_there_and_hears_areas_meet() {
+    let mut tree = rooted("scripts/a.luau");
+    let mut add = |node: Box<dyn ember_scene::Node>, name: &str| {
+        let root = tree.root().unwrap();
+        let id = tree.insert_boxed(node);
+        tree.get_mut(id).unwrap().set_name(name.into());
+        tree.attach(id, root).unwrap();
+        let shape = tree.insert(ember_scene::CollisionShape2D::rect(Vec2::splat(20.0)));
+        tree.attach(shape, id).unwrap();
+        id
+    };
+    let at = Vec2::new(50.0, 0.0);
+    add(
+        Box::new(ember_scene::StaticBody2D::default().at(at)),
+        "Wall",
+    );
+    let coin = add(Box::new(ember_scene::Area2D::new().at(at)), "Coin");
+    add(Box::new(ember_scene::Area2D::new().at(at)), "Gate");
+    let mut g = Game::new(tree, &[]);
+    let said = Arc::new(Mutex::new(Vec::new()));
+    let sink = said.clone();
+    let script = r#"
+function ready(self)
+  self:connect("Coin", "area_entered", "on_in")
+  self:connect("Coin", "area_exited", "on_out")
+end
+function on_in(self, other) print("in", other:node_name(), #self:get_node("Coin"):overlapping_areas()) end
+function on_out(self, other) print("out", other:node_name(), #self:get_node("Coin"):overlapping_areas()) end
+local function names(list)
+  local out = {}
+  for _, n in list do table.insert(out, n:node_name()) end
+  return table.concat(out, " ")
+end
+local function refuses(f, ...)
+  local ok, why = pcall(f, ...)
+  assert(not ok)
+  print((tostring(why):gsub("^.-`physics", "`physics"):match("^[^\n]*")))
+end
+function physics_process(self)
+  local wall = self:get_node("Wall")
+  local at = vec2(50, 0)
+  if self.asked then
+    self:get_node("Gate").position = vec2(500, 0)
+    return
+  end
+  self.asked = true
+  print(names(physics.at_point(at)), names(physics.at_point(at, { areas = true })))
+  print(names(physics.in_circle(vec2(50, 15), 6, { mask = 1, areas = true, except = wall })))
+  print(#physics.in_rect(vec2(50, 16), vec2(30, 2)), #physics.in_rect(vec2(50, 16), vec2(30, 2), { angle = 90 }))
+  local round = physics.cast_circle(vec2(0, 0), vec2(100, 0), 5)
+  print(round.node:node_name(), round.distance, round.point.x, round.normal.x)
+  print(physics.cast_rect(vec2(0, 0), vec2(100, 0), vec2(8, 8)).distance)
+  print(physics.cast_rect(vec2(0, 0), vec2(100, 0), vec2(8, 8), { except = wall }))
+  print(#physics.in_circle(at, 0/0), #physics.in_circle(at, math.huge))
+  refuses(physics.at_point, at, { maks = 1 })
+  refuses(physics.in_circle, at, 1, { mask = -1 })
+  refuses(physics.in_circle, at, 1, { mask = "1" })
+  refuses(physics.in_rect, at, at, { angle = "up" })
+  refuses(physics.cast_circle, at, at, 1, { areas = 1 })
+  refuses(physics.cast_rect, at, at, at, { except = "Wall" })
+  refuses(physics.at_point, at, { 2 })
+end
+"#;
+    g.host = LuaHost::from_sources([("scripts/a.luau", script)])
+        .unwrap()
+        .with_print(move |l| sink.lock().unwrap().push(l.to_string()));
+    let mut tree = std::mem::take(&mut g.tree);
+    tree.flush(&mut g.servers());
+    for _ in 0..3 {
+        tree.physics_process(&mut g.servers(), 1.0 / 60.0);
+    }
+    assert_eq!(tree.take_script_errors(), Vec::<String>::new());
+    let said = said.lock().unwrap();
+    let want = [
+        "Wall\tWall Coin Gate",
+        "Coin Gate",
+        "0\t1",
+        "Wall\t35\t40\t-1",
+        "36",
+        "nil",
+        "0\t1",
+        "`physics.at_point`: there is no option `maks` (there are `mask`, `areas`, `except`, `angle`)",
+        "`physics.in_circle`: `mask` is a whole number, the layers to meet",
+        "`physics.in_circle`: `mask` is a whole number, the layers to meet",
+        "`physics.in_rect`: `angle` is a number of degrees",
+        "`physics.cast_circle`: `areas` is true or false",
+        "`physics.cast_rect`: `except` is a node",
+        "`physics.at_point`: the options are by name, as `{ mask = 2 }`",
+        "in\tGate\t1",
+        "out\tGate\t0",
+    ];
+    assert_eq!(*said, want);
+    let area = tree.get_as::<ember_scene::Area2D>(coin).unwrap();
+    assert!(area.overlapping_areas().is_empty());
+}
+
 #[test]
 fn a_seed_makes_math_random_draw_the_same_numbers() {
     let draws = |seed: u32| {

@@ -6,7 +6,7 @@
 //! first time [`PhysicsServer::rigid`] is called.
 
 use super::{
-    CollisionMask, Contact, EmberRigid, PhysicsServer, RayHit, RigidServer, Shape, overlaps,
+    CollisionMask, Contact, EmberRigid, PhysicsServer, Probe, RayHit, RigidServer, Shape, overlaps,
     segment_hit,
 };
 use crate::physics::shape::{DEEP, contact_above};
@@ -124,6 +124,29 @@ impl PhysicsServer for LinearPhysics {
                 normal,
                 distance: t * length,
             })
+    }
+
+    fn query_probe(&self, probe: &Probe, center: Vec2, mask: CollisionMask) -> Vec<u64> {
+        self.shapes
+            .iter()
+            .filter(|(_, s, c, m)| m.overlaps(mask) && probe.touches(center, s, *c))
+            .map(|(h, ..)| *h)
+            .collect()
+    }
+
+    fn cast_probe(
+        &self,
+        probe: &Probe,
+        from: Vec2,
+        to: Vec2,
+        mask: CollisionMask,
+        skip: &dyn Fn(u64) -> bool,
+    ) -> Option<(u64, RayHit)> {
+        self.shapes
+            .iter()
+            .filter(|(h, .., m)| m.overlaps(mask) && !skip(*h))
+            .filter_map(|(h, s, c, _)| Some((*h, probe.cast(from, to, s, *c)?)))
+            .min_by(|(_, a), (_, b)| a.distance.total_cmp(&b.distance))
     }
 
     /// Nothing to rebuild: there is no index.

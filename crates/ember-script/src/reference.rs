@@ -508,6 +508,36 @@ pub const ENTRIES: &[Entry] = &[
     ),
     table(
         "physics",
+        "at_point",
+        "physics.at_point(point: vector, opts: { mask: number?, areas: boolean?, except: Node?, angle: number? }?) → { Node }",
+        "The nodes at a world point, such as the one under the mouse: bodies, tile maps and matter, as `ray` meets them. Each is there once, in tree order. `opts` takes `mask` (the collision layers to meet, all by default), `areas` (`true`: an `Area2D` counts too), `except` (a node to leave out, such as `self`) and `angle` (how far a rectangle is turned, in degrees).",
+    ),
+    table(
+        "physics",
+        "in_circle",
+        "physics.in_circle(center: vector, radius: number, opts: { mask: number?, areas: boolean?, except: Node?, angle: number? }?) → { Node }",
+        "The nodes a circle touches: who is in a blast. Lists and options as `at_point`.",
+    ),
+    table(
+        "physics",
+        "in_rect",
+        "physics.in_rect(center: vector, size: vector, opts: { mask: number?, areas: boolean?, except: Node?, angle: number? }?) → { Node }",
+        "The nodes that overlap a rectangle of `size` round `center`, turned by the option `angle`. One that only lies against it does not count. Lists and options as `at_point`.",
+    ),
+    table(
+        "physics",
+        "cast_circle",
+        "physics.cast_circle(from: vector, to: vector, radius: number, opts: { mask: number?, areas: boolean?, except: Node?, angle: number? }?) → any",
+        "The first thing a circle meets on its way, or `nil`: a table as `ray`'s, where `distance` is how far the circle went and `point` where the two touch. One that starts in something meets it there: `distance` 0, `point` at `from`, `normal` back along the way. What it only touches, such as the floor under it, stops it when it goes into it. Options as `at_point`.",
+    ),
+    table(
+        "physics",
+        "cast_rect",
+        "physics.cast_rect(from: vector, to: vector, size: vector, opts: { mask: number?, areas: boolean?, except: Node?, angle: number? }?) → any",
+        "The same for a rectangle of `size`, turned by the option `angle`: does this box fit through there?",
+    ),
+    table(
+        "physics",
         "wind_at",
         "physics.wind_at(position: vector) → vector",
         "The wind at a world point, in pixels a second: the sum of the scene's `WindZone2D`s, gusts and swirls included (v0.5 W1). `vec2(0, 0)` without one.",
@@ -1516,6 +1546,12 @@ pub const ENTRIES: &[Entry] = &[
         "Blows on the embers in a disc, for this frame: they glow hotter, burn faster, light the wood beside them and flame up. `hard` is 0 to 1 (1). Call it each physics step for as long as somebody blows.",
     ),
     class(
+        "Area2D",
+        "overlapping_areas",
+        "area:overlapping_areas() → { Node }",
+        "The other areas in it after the last physics step: those whose `collision_layer` is in its `collision_mask`.",
+    ),
+    class(
         "RigidBody2D",
         "apply_impulse",
         "body:apply_impulse(impulse: vector, at: vector?)",
@@ -1691,6 +1727,8 @@ pub const SIGNALS: &[(&str, &str, &str)] = &[
     ("particles_finished", "Particles2D", "—"),
     ("body_entered", "Area2D", "the body"),
     ("body_exited", "Area2D", "the body"),
+    ("area_entered", "Area2D", "the other area"),
+    ("area_exited", "Area2D", "the other area"),
     (
         "chunk_needed",
         "ChunkedTileMap",

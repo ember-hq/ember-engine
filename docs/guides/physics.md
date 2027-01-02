@@ -229,6 +229,90 @@ computers; a web page has one core for it.
 over, with wheels, crates and critters among them: `make player
 PROJECT=crates/ember-player/hourglass`.
 
+## Asking what is there
+
+A script asks the physics about a place or a way in the world. Static,
+kinematic and rigid bodies, tile maps and matter all answer, where the last
+physics step left them.
+
+```lua
+-- Who is under the mouse?
+for _, node in physics.at_point(input.pointer_world()) do
+  print(node:node_name())
+end
+
+-- Who is in this blast? Crates on layer 2, and not the bomb itself.
+for _, crate in physics.in_circle(self.position, 48, { mask = 2, except = self }) do
+  crate:free()
+end
+
+-- Is this place free for a wall 64 wide, turned by 30 degrees?
+local free = #physics.in_rect(place, vec2(64, 16), { angle = 30 }) == 0
+
+-- Where would a ball of radius 6 hit?
+local hit = physics.cast_circle(self.position, target, 6, { except = self })
+if hit then
+  print(hit.node:node_name(), hit.distance)
+end
+
+-- Does this crate fit through there?
+local fits = physics.cast_rect(from, to, vec2(24, 24)) == nil
+```
+
+The last argument, `opts`, is a table with any of these:
+
+| Option | |
+|---|---|
+| `mask` | the collision layers to meet; all without it |
+| `areas` | `true`: an `Area2D` counts too, by its `collision_layer` |
+| `except` | a node to leave out, often `self` |
+| `angle` | how far the rectangle is turned, in degrees clockwise |
+
+`at_point`, `in_circle` and `in_rect` give a list of nodes, each once, in
+tree order. A box that only lies against the rectangle is not in it; a point
+on an edge, or a circle that touches, counts.
+
+`cast_circle` and `cast_rect` give the first hit as `physics.ray` does, or
+`nil`: `hit.node`, `hit.distance` (how far the shape went), `hit.point` (where
+the two touch) and `hit.normal` (the side it met). One that starts inside
+something meets it at once: `distance` 0, `point` where it started, `normal`
+back along the way. What it only touches at the start, such as the floor under
+it, stops it only when it goes into it.
+
+They see the shapes that areas and `move_and_slide` use: an upright box round
+a turned shape, a capsule or a polygon. Matter answers by its pixels.
+
+In Rust they are `NodeContext::at_point`, `in_circle`, `in_rect`,
+`cast_circle` and `cast_rect`, with a `QueryOptions`.
+
+## Areas
+
+An `Area2D` bumps into nothing. Its signals say what comes in and goes out, on
+the layers of its `collision_mask`: `body_entered` and `body_exited` for
+bodies and tile maps, `area_entered` and `area_exited` for other areas.
+
+```lua
+-- A sword's area meets the area an enemy can be hurt in.
+function ready(self)
+  self:connect("Sword", "area_entered", "on_hit")
+end
+
+function on_hit(self, other)
+  print("hit " .. other:parent():node_name())
+end
+
+function physics_process(self, dt)
+  -- All that are in it now.
+  for _, area in self:get_node("Sword"):overlapping_areas() do
+    print(area:node_name())
+  end
+end
+```
+
+An area sees another when the other's `collision_layer` is in its own
+`collision_mask`; the other may not see it back. With `monitoring` off it
+reports nothing and what was in it goes out, but other areas still see it.
+
 ## Determinism
 
 The same scene with the same input gives the same result, bit for bit, on

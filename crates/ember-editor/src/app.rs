@@ -7836,7 +7836,10 @@ pub const BUILTIN_SIGNALS: &[(&str, &[&str])] = &[
     ("AnimationPlayer", &["animation_finished"]),
     ("PathFollow2D", &["path_ended"]),
     ("Particles2D", &["particles_finished"]),
-    ("Area2D", &["body_entered", "body_exited"]),
+    (
+        "Area2D",
+        &["body_entered", "body_exited", "area_entered", "area_exited"],
+    ),
     ("RigidBody2D", &["body_entered", "body_exited"]),
     ("HingeJoint2D", &["broken"]),
     ("WeldJoint2D", &["broken"]),

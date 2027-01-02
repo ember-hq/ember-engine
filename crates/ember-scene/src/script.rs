@@ -26,8 +26,8 @@
 
 use crate::sprites::AnimationFinished;
 use crate::{
-    BodyEntered, BodyExited, Node, NodeContext, NodeId, NodeTree, ParticlesFinished, PathEnded,
-    Signal, Timeout, TweenFinished,
+    AreaEntered, AreaExited, BodyEntered, BodyExited, Node, NodeContext, NodeId, NodeTree,
+    ParticlesFinished, PathEnded, Signal, Timeout, TweenFinished,
 };
 use ember_core::Variant;
 use std::collections::{BTreeMap, HashMap};
@@ -378,6 +378,14 @@ fn register_builtin_signals(map: &mut HashMap<String, Connector>) {
         "body_exited".into(),
         connector::<BodyExited>(|s| s.area, |s| vec![ScriptArg::Node(s.body)]),
     );
+    map.insert(
+        "area_entered".into(),
+        connector::<AreaEntered>(|s| s.area, |s| vec![ScriptArg::Node(s.other)]),
+    );
+    map.insert(
+        "area_exited".into(),
+        connector::<AreaExited>(|s| s.area, |s| vec![ScriptArg::Node(s.other)]),
+    );
     // An endless tile map's (v0.5 T1, ADR-120).
     map.insert(
         "chunk_needed".into(),
@@ -516,7 +524,8 @@ fn register_builtin_signals(map: &mut HashMap<String, Connector>) {
 /// a name again replaces it. The engine's own are registered already:
 /// `timeout`, `animation_finished` (clip), `tween_finished`,
 /// `path_ended`, `particles_finished`, `body_entered` / `body_exited`
-/// (body; from an `Area2D` or a `RigidBody2D`), `broken` (a joint),
+/// (body; from an `Area2D` or a `RigidBody2D`), `area_entered` /
+/// `area_exited` (the other area; from an `Area2D`), `broken` (a joint),
 /// `chunk_needed` (chunk x, y, its cells x, y, w, h, seed),
 /// `chunk_dropped` (chunk x, y), `origin_shifted` (moved),
 /// `surface_needed` (chunk, first column, columns, seed),

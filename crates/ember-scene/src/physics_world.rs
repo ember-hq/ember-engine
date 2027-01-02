@@ -13,10 +13,11 @@ use crate::library::physics::{
 use crate::matter_bodies::is_matter;
 use crate::tile_collision::{TileBodies, as_collider};
 use crate::{CarvableSprite, NodeId, NodeTree};
-use ember_servers::physics::{Contact, Shape};
+use ember_servers::physics::{Contact, Shape, overlaps};
 use ember_servers::{CollisionMask, PhysicsServer};
 use glam::Vec2;
 use std::collections::{BTreeSet, HashMap, HashSet};
+use std::sync::Arc;
 
 /// A body shape the server holds.
 struct Registered {
@@ -25,6 +26,16 @@ struct Registered {
     owner: NodeId,
     layer: u32,
     one_way: bool,
+}
+
+/// A shape of an `Area2D` (ADR-165). The server does not hold them.
+pub(crate) struct AreaShape {
+    pub area: NodeId,
+    pub layer: u32,
+    /// The layers it reports: none while `monitoring` is off.
+    sees: u32,
+    pub shape: Shape,
+    pub center: Vec2,
 }
 
 /// What changed in one area during a step.
@@ -59,6 +70,13 @@ pub(crate) struct PhysicsWorld {
     owners: HashMap<u64, NodeId>,
     /// Area → the bodies in it after the last step, sorted.
     areas: HashMap<NodeId, Vec<NodeId>>,
+    /// The areas' shapes, in tree order.
+    area_shapes: Vec<AreaShape>,
+    /// Area → the other areas in it after the last step, sorted; only those
+    /// with any.
+    met: HashMap<NodeId, Vec<NodeId>>,
+    /// The tree's physics nodes, in tree order.
+    order: Arc<[NodeId]>,
     /// Shapes already warned about (no collision object above them).
     warned: HashSet<NodeId>,
     /// The handles of shapes with `one_way_collision` (v0.5 P1).
@@ -72,14 +90,16 @@ impl PhysicsWorld {
     pub(crate) fn sync(
         &mut self,
         tree: &NodeTree,
-        order: &[NodeId],
+        order: &Arc<[NodeId]>,
         physics: &mut dyn PhysicsServer,
     ) {
+        self.order = order.clone();
+        self.area_shapes.clear();
         let mut seen = HashSet::new();
         let mut maps_seen = HashSet::new();
         let mut carved_seen = HashSet::new();
         self.matters.clear();
-        for &id in order {
+        for &id in order.iter() {
             if let Some(map) = tree.get(id).and_then(as_collider) {
                 if map.collision_layer() != 0 {
                     maps_seen.insert(id);
@@ -99,6 +119,10 @@ impl PhysicsWorld {
                     carved_seen.insert(id);
                     let runs = carvable_boxes(tree, id, sprite);
                     self.sync_runs(id, body, layer, runs, physics);
+                } else if let Some((area, ShapeOwner::Area)) = body {
+                    for (shape, center) in carvable_boxes(tree, id, sprite) {
+                        self.add_area_shape(tree, area, shape, center);
+                    }
                 }
                 continue;
             }
@@ -117,6 +141,10 @@ impl PhysicsWorld {
                 continue;
             };
             let ShapeOwner::Body { layer } = owner else {
+                if !shape.disabled {
+                    let (s, center) = shape.world_shape(tree.global_transform(id));
+                    self.add_area_shape(tree, body, s, center);
+                }
                 continue;
             };
             if shape.disabled {
@@ -180,6 +208,41 @@ impl PhysicsWorld {
             self.drop_carved(id, physics);
         }
         self.warned.retain(|id| tree.contains(*id));
+    }
+
+    fn add_area_shape(&mut self, tree: &NodeTree, id: NodeId, shape: Shape, center: Vec2) {
+        if let Some(area) = tree.get_as::<Area2D>(id) {
+            self.area_shapes.push(AreaShape {
+                area: id,
+                layer: area.collision_layer,
+                sees: if area.monitoring {
+                    area.collision_mask
+                } else {
+                    0
+                },
+                shape,
+                center,
+            });
+        }
+    }
+
+    /// The areas' shapes where the last sync left them, in tree order.
+    pub(crate) fn area_shapes(&self) -> &[AreaShape] {
+        &self.area_shapes
+    }
+
+    /// `found`, each node once, in tree order.
+    pub(crate) fn in_tree_order(&self, mut found: Vec<NodeId>) -> Vec<NodeId> {
+        found.sort_unstable();
+        found.dedup();
+        if found.len() < 2 {
+            return found;
+        }
+        self.order
+            .iter()
+            .copied()
+            .filter(|id| found.binary_search(id).is_ok())
+            .collect()
     }
 
     /// Register `runs` for node `id` on `layer`, their handles reporting
@@ -357,6 +420,81 @@ impl PhysicsWorld {
         // Areas no longer in the tree are forgotten with what they held.
         self.areas = lists.iter().cloned().collect();
         (events, lists)
+    }
+
+    /// The same for the other areas each monitoring area overlaps (ADR-165):
+    /// what came and went, for the live `areas` in their order, and the
+    /// areas with any other in them.
+    pub(crate) fn detect_areas(
+        &mut self,
+        areas: impl Iterator<Item = NodeId>,
+    ) -> (Vec<AreaEvent>, HashMap<NodeId, Vec<NodeId>>) {
+        let now = self.areas_met();
+        let mut events = Vec::new();
+        if now == self.met {
+            return (events, now);
+        }
+        for area in areas {
+            let new = now.get(&area).map_or(&[][..], |l| l);
+            let old = self.met.get(&area).map_or(&[][..], |l| l);
+            if new == old {
+                continue;
+            }
+            for &body in old.iter().filter(|b| new.binary_search(b).is_err()) {
+                events.push(AreaEvent::Exited { area, body });
+            }
+            for &body in new.iter().filter(|b| old.binary_search(b).is_err()) {
+                events.push(AreaEvent::Entered { area, body });
+            }
+        }
+        // Areas no longer in the tree are forgotten with what they held.
+        self.met = now.clone();
+        (events, now)
+    }
+
+    /// Area → the other areas it sees now, sorted; only those with any. Only
+    /// shapes beside each other from left to right are compared.
+    fn areas_met(&self) -> HashMap<NodeId, Vec<NodeId>> {
+        let mut row: Vec<_> = self
+            .area_shapes
+            .iter()
+            .map(|s| (s.shape.aabb_at(s.center), s))
+            .collect();
+        row.sort_unstable_by(|(a, _), (b, _)| a.min.x.total_cmp(&b.min.x));
+        // What each shape of `row` met.
+        let mut met: Vec<Vec<NodeId>> = vec![Vec::new(); row.len()];
+        for (i, (on, a)) in row.iter().enumerate() {
+            for (j, (at, b)) in row.iter().enumerate().skip(i + 1) {
+                if at.min.x > on.max.x {
+                    break;
+                }
+                let (a_sees, b_sees) = (a.sees & b.layer != 0, b.sees & a.layer != 0);
+                if (a_sees || b_sees)
+                    && a.area != b.area
+                    && at.min.y <= on.max.y
+                    && on.min.y <= at.max.y
+                    && overlaps(a.center, &a.shape, b.center, &b.shape)
+                {
+                    if a_sees {
+                        met[i].push(b.area);
+                    }
+                    if b_sees {
+                        met[j].push(a.area);
+                    }
+                }
+            }
+        }
+        let mut by_area: HashMap<NodeId, Vec<NodeId>> = HashMap::new();
+        for ((_, shape), others) in row.iter().zip(met) {
+            if !others.is_empty() {
+                by_area.entry(shape.area).or_default().extend(others);
+            }
+        }
+        for others in by_area.values_mut() {
+            others.sort_unstable();
+            others.dedup();
+        }
+        by_area
     }
 }
 

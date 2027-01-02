@@ -17,7 +17,7 @@
 //! | [`AudioPlayer`] | plays one sound clip |
 //! | [`MusicPlayer`] | loops a music clip, with fades |
 //! | [`CollisionShape2D`] | gives its parent a rectangle, circle, capsule or polygon (ADR-070) |
-//! | [`Area2D`] | reports bodies entering and leaving ([`BodyEntered`], [`BodyExited`]) |
+//! | [`Area2D`] | reports bodies entering and leaving ([`BodyEntered`], [`BodyExited`]), and other areas ([`AreaEntered`], [`AreaExited`]) |
 //! | [`StaticBody2D`] | a wall or floor other things meet |
 //! | [`KinematicBody2D`] | moved by code: `move_and_slide`, `is_on_floor` |
 //! | [`RigidBody2D`] | moved by the physics: falls, rolls, stacks, bounces (v0.5 P1) |
@@ -102,8 +102,8 @@ pub use parallax::{MAX_COPIES, Parallax, ParallaxLayer, ParallaxView};
 pub use particles::{Dot, EmissionShape, GroundHit, Particles2D, ParticlesFinished};
 pub use path::{Path2D, PathEnded, PathFollow2D};
 pub use physics::{
-    Area2D, BodyEntered, BodyExited, CollisionObject2D, CollisionShape2D, CollisionShapeKind,
-    KinematicBody2D, SlideCollision, StaticBody2D,
+    Area2D, AreaEntered, AreaExited, BodyEntered, BodyExited, CollisionObject2D, CollisionShape2D,
+    CollisionShapeKind, KinematicBody2D, SlideCollision, StaticBody2D,
 };
 pub use plain::PlainNode;
 pub use procgen::{
