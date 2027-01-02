@@ -66,10 +66,11 @@ impl Shape {
             } => (half_size, drop),
             Shape::Circle { .. } => return None,
         };
-        let full = 2.0 * h.y;
+        // Not `clamp`: a size that is not a number would panic.
+        let drop = drop.map(|d| d.max(0.0).min(2.0 * h.y));
         Some([
-            Vec2::new(-h.x, -h.y + drop[0].clamp(0.0, full)),
-            Vec2::new(h.x, -h.y + drop[1].clamp(0.0, full)),
+            Vec2::new(-h.x, -h.y + drop[0]),
+            Vec2::new(h.x, -h.y + drop[1]),
             Vec2::new(h.x, h.y),
             Vec2::new(-h.x, h.y),
         ])

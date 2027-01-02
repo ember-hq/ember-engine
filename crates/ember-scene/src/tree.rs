@@ -196,6 +196,8 @@ struct PassLists {
     /// The ones the physics bookkeeping looks at (tile maps, shapes,
     /// areas), and any checked out when the lists were made.
     bodies: Arc<[NodeId]>,
+    /// The `NavMap2D`s (ADR-165).
+    nav_maps: Arc<[NodeId]>,
 }
 
 /// Whether a node processes while the tree is paused (v0.3 U3), or at
@@ -1471,7 +1473,8 @@ impl NodeTree {
     /// it; then each `Area2D` asks what it overlaps and emits
     /// `BodyEntered` / `BodyExited` (areas in tree order, bodies in id
     /// order, exits first), then `AreaEntered` / `AreaExited` for the
-    /// other areas in the same order, and a last `flush` runs.
+    /// other areas in the same order, and a last `flush` runs. A
+    /// `NavMap2D` that was told to reads the scene before the pass.
     ///
     /// The time scale multiplies `fixed_dt`. While the tree is paused
     /// only `Always` nodes run, and bodies and areas are left as they
@@ -1499,6 +1502,9 @@ impl NodeTree {
         self.flush(servers);
         self.touch_matter(servers, fixed_dt);
         self.sync_physics(servers);
+        for &id in self.pass_lists().nav_maps.clone().iter() {
+            self.read_nav_map(id, true);
+        }
         let hook = Some(crate::script::Callback::PhysicsProcess(fixed_dt));
         self.run_pass(servers, fixed_dt, hook, |node, ctx| {
             node.physics_process(fixed_dt, ctx)
@@ -1595,6 +1601,11 @@ impl NodeTree {
     /// The tree's physics bookkeeping (ADR-070).
     pub(crate) fn physics_world(&self) -> &crate::physics_world::PhysicsWorld {
         &self.physics
+    }
+
+    /// The nodes the physics bookkeeping looks at, in tree order.
+    pub(crate) fn physics_nodes(&mut self) -> Arc<[NodeId]> {
+        self.pass_lists().bodies.clone()
     }
 
     /// Bring the server's body shapes in step with the tree (ADR-070).
@@ -1695,11 +1706,18 @@ impl NodeTree {
                     || any.is::<crate::library::rigid::HingeJoint2D>()
                     || any.is::<crate::library::rigid::WeldJoint2D>()
             });
+            let nav_maps = (live.iter().copied())
+                .filter(|id| {
+                    let node = self.nodes[*id].node.as_deref();
+                    node.is_none_or(|n| n.as_any().is::<crate::NavMap2D>())
+                })
+                .collect();
             self.passes = Some(PassLists {
                 shape: self.shape,
                 process,
                 physics,
                 bodies,
+                nav_maps,
             });
         }
         self.passes.as_ref().expect("just made")

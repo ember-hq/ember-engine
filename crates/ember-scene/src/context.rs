@@ -339,6 +339,44 @@ impl<'a> NodeContext<'a> {
         physics_query::cast(self.tree, &*self.physics, &probe, (from, to), options)
     }
 
+    /// The `NavMap2D` `id` (ADR-165), up to date: it reads the scene first
+    /// if it was told to, or never did. The node whose callback runs is out
+    /// of the tree, so as an obstacle it counts from the next physics step.
+    pub fn nav_map(&mut self, id: NodeId) -> Option<&mut crate::NavMap2D> {
+        self.tree.read_nav_map(id, false);
+        self.tree.get_as_mut(id)
+    }
+
+    /// The same for a script host, which holds the running node: it counts
+    /// as an obstacle, and may be the map.
+    #[doc(hidden)]
+    pub fn read_nav_map(&mut self, id: NodeId, running: &mut dyn Node) {
+        self.tree
+            .note_place(self.current, running.transform().copied());
+        let origin = self.tree.global_transform(id).translation;
+        let order = self.tree.physics_nodes();
+        let of = |map: Option<&crate::NavMap2D>| map.and_then(|m| m.look(origin, false));
+        let own = id == self.current;
+        let look = if own {
+            of(running.as_any().downcast_ref())
+        } else {
+            of(self.tree.get_as(id))
+        };
+        let Some(look) = look else {
+            return;
+        };
+        let asks = Some((self.current, &*running));
+        let found = crate::nav::blockers(self.tree, &order, &look, asks);
+        let map = if own {
+            running.as_any_mut().downcast_mut()
+        } else {
+            self.tree.get_as_mut::<crate::NavMap2D>(id)
+        };
+        if let Some(map) = map {
+            map.take(origin, &look, found, true);
+        }
+    }
+
     /// [`KinematicBody2D::move_and_slide`](crate::KinematicBody2D::move_and_slide)
     /// for a body that is `id` (checked out or not).
     pub(crate) fn slide_body(&mut self, id: NodeId, body: &mut crate::KinematicBody2D) -> bool {

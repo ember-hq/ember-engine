@@ -496,12 +496,16 @@ struct Pixels<'a> {
 
 impl<'a> Pixels<'a> {
     fn of(tree: &'a NodeTree, id: NodeId, mask: u32) -> Option<Self> {
-        let matter = tree.get_as::<Matter2D>(id)?;
-        let inside = crate::matter_window::to_cells(tree, id);
+        Self::new(tree, id, tree.get_as::<Matter2D>(id)?, mask)
+    }
+
+    /// The same for `matter`, which is the node `id`, in the tree or not.
+    fn new(tree: &NodeTree, id: NodeId, matter: &'a Matter2D, mask: u32) -> Option<Self> {
+        let out = tree.global_transform(id) * Affine2::from_translation(matter.corner());
         (matter.collision_layer & mask != 0).then_some(Self {
             world: matter.world.as_ref()?,
-            out: tree.global_transform(id) * Affine2::from_translation(matter.corner()),
-            inside,
+            out,
+            inside: crate::matter_window::to_cells_of(tree, id, matter.corner()),
         })
     }
 
@@ -555,6 +559,74 @@ pub(crate) fn touches(tree: &NodeTree, id: NodeId, probe: &Probe, center: Vec2, 
     pixels
         .held(pixels.round(probe, center))
         .any(|p| probe.touches_corners(center, &pixels.corners(p)))
+}
+
+/// The side of the tiles [`held_boxes`] goes by, in pixels of matter.
+const TILE: usize = 64;
+
+/// The ground of `matter`, the node `id`, as `look` wants it: boxes of
+/// squares that hold somewhere, each given by its corners and those of its
+/// tile. A tile comes whole or not at all, so its boxes do not depend on
+/// where one looks.
+pub(crate) fn held_boxes(
+    tree: &NodeTree,
+    id: NodeId,
+    matter: &Matter2D,
+    look: &crate::nav::Look,
+    add: &mut dyn FnMut([Vec2; 4], [Vec2; 4]),
+) {
+    let Some(pixels) = Pixels::new(tree, id, matter, look.mask) else {
+        return;
+    };
+    // No world is as large, and sums stay finite.
+    let most = Vec2::splat(1e9);
+    let low = look.area.min.clamp(-most, most);
+    let size = look.area.max.clamp(-most, most) - low;
+    let r = moved(Rect::new(low.x, low.y, size.x, size.y), pixels.inside);
+    let (w, h) = (pixels.world.w, pixels.world.h);
+    let side = look.matter.clamp(1, TILE);
+    // One that only touches the place counts.
+    let tiles = |at: f32, long: f32, n: usize| {
+        let to = ((at + long + 1.0).ceil().max(0.0) as usize).min(n);
+        ((at - 1.0).floor().max(0.0) as usize / TILE)..to.div_ceil(TILE)
+    };
+    let corners = |x0: usize, y0: usize, x1: usize, y1: usize| {
+        [(x0, y0), (x1, y0), (x1, y1), (x0, y1)].map(|(x, y)| {
+            let p = Vec2::new(x.min(w) as f32, y.min(h) as f32);
+            pixels.out.transform_point2(p)
+        })
+    };
+    let held = |x: usize, y: usize| {
+        (y..(y + side).min(h))
+            .any(|y| (x..(x + side).min(w)).any(|x| pixels.holds(IVec2::new(x as i32, y as i32))))
+    };
+    for (ty, tx) in tiles(r.y, r.h, h).flat_map(|y| tiles(r.x, r.w, w).map(move |x| (y, x))) {
+        let (left, top) = (tx * TILE, ty * TILE);
+        let tile = corners(left, top, left + TILE, top + TILE);
+        // The runs of the row above, each with where it began: one that
+        // goes on in the next row is one box.
+        let mut above: Vec<((usize, usize), usize)> = Vec::new();
+        for y in (top..=top + TILE).step_by(side) {
+            let mut runs = Vec::new();
+            let end = if y < top + TILE { left + TILE } else { left };
+            let mut x = left;
+            while x < end {
+                let from = x;
+                while x < end && held(x, y) {
+                    x += side;
+                }
+                if x > from {
+                    let goes_on = above.iter().position(|(run, _)| *run == (from, x));
+                    let began = goes_on.map_or(y, |i| above.swap_remove(i).1);
+                    runs.push(((from, x), began));
+                }
+                x += side;
+            }
+            for ((from, to), began) in std::mem::replace(&mut above, runs) {
+                add(corners(from, began, to, y), tile);
+            }
+        }
+    }
 }
 
 /// The least a probe goes between two looks at the matter round it, in

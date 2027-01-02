@@ -39,6 +39,7 @@ mod matter_roof;
 mod matter_smooth;
 mod matter_touch;
 mod motion_nodes;
+mod nav_map;
 mod node_groups;
 mod normal_maps;
 mod packed_scene;

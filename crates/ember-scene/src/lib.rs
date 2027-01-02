@@ -49,6 +49,7 @@ pub mod tree;
 // Easing curves and value tweens (ADR-057).
 pub mod tween;
 // Tile sets and sprite frames named by path, attached after a build (ADR-067).
+mod nav;
 mod physics_query;
 mod physics_world;
 mod resources;
@@ -96,6 +97,8 @@ pub use library::{
     LoadedFont, NinePatch, SliceFill, SliceMargins, draw_nine_slices, load_font_by_path,
     nine_slices,
 };
+// Finding a way (ADR-165).
+pub use library::{Diagonals, NavMap2D, NavMode};
 // Live pixels (ADR-153).
 pub use library::{Matter2D, MatterEvent};
 pub use matter_touch::{IceBroke, IceCreaked};
