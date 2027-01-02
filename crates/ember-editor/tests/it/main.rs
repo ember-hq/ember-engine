@@ -28,6 +28,7 @@ mod app_procgen;
 mod app_profiler;
 mod app_scenes;
 mod app_script;
+mod app_search;
 mod app_settings;
 mod app_sound;
 mod app_sprites;

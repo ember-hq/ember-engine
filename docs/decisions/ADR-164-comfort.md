@@ -1,7 +1,7 @@
 # ADR-164: Comfort
 
-Status: partly built. Collision shapes and the free camera are in (2027-01-02);
-find and replace, folding and several cursors are proposed. Round 6 of 0.6.4
+Status: partly built. Collision shapes, the free camera and find and replace
+are in (2027-01-02); folding and several cursors are proposed. Round 6 of 0.6.4
 ("AI and developer together"), the last one.
 
 ## Context

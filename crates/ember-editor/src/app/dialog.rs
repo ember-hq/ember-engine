@@ -1276,7 +1276,8 @@ impl super::EditorApp {
 /// (two renames that cancel out make the scene unsaved, then Quit asks);
 /// Help (D13): `help` (the start page), `help-node` (Sprite's page),
 /// `help-guide` (a guide), `help-whats-new`, `help-search` (a search
-/// typed).
+/// typed); Search (ADR-164): `search`, `search-results`,
+/// `search-replace`.
 pub fn preview_dialog(app: &mut super::EditorApp, which: &str) {
     use super::{EditorCommand as C, SettingsPage};
     let command = match which {
@@ -1293,6 +1294,15 @@ pub fn preview_dialog(app: &mut super::EditorApp, which: &str) {
         "help-guide" => C::OpenHelp(super::HelpTarget::Page("guides/screen-passes".into())),
         "help-whats-new" => C::OpenHelp(super::HelpTarget::WhatsNew),
         "help-search" => C::OpenHelp(super::HelpTarget::Search("light".into())),
+        "search" => C::FindInProject,
+        "search-results" => {
+            app.dev_search("speed", "");
+            C::FindInProject
+        }
+        "search-replace" => {
+            app.dev_search("speed", "pace");
+            C::FindInProject
+        }
         "unsaved" => {
             let root = app.doc.root();
             let name = app

@@ -7,6 +7,17 @@ the starter kit.
 
 ## [Unreleased]
 
+### Added
+
+- **Find and replace in the whole game** (ADR-164): Shift+Cmd+F (Ctrl+Shift+F)
+  opens Search, also Find in Project in the Edit menu. It looks in scripts,
+  shaders, notes, scenes and data, with the text not saved yet in open
+  scripts. Replace shows each change first and covers scripts, shaders and
+  notes; one Undo Replace puts all the files back. MCP has `find_in_project`
+  and `replace_in_project`, and editor scripts `editor.find_in_project` and
+  `editor.replace_in_project`. **Scene Only moved** from Shift+Cmd+F to
+  Opt+Cmd+F (Ctrl+Alt+F).
+
 ## [0.6.4] — 2027-01-02
 
 You and an AI, working on the same game: an editor with a new look, a
