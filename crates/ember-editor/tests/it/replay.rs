@@ -142,6 +142,7 @@ fn a_changed_script_makes_the_replay_say_where_it_differs() {
 }
 
 #[test]
+#[ignore = "needs a graphics adapter: run with -- --ignored"]
 fn a_recording_becomes_a_test_scene() {
     let game = game("scene-test");
     let (doc, map) = open(&game);
