@@ -922,3 +922,34 @@ fn the_find_field_keeps_the_games_it_names() {
     assert!(names(&w).is_empty(), "a line says there is none");
     assert_eq!(screen(&w).unwrap().rows.len(), 1);
 }
+
+#[test]
+fn every_card_has_the_same_size_whatever_it_says() {
+    let home = temp_dir("grid");
+    let store = Storage::in_dir("ember-editor", &home);
+    let mut recent = RecentGames::default();
+    let names = [
+        "A",
+        "A Game With A Very Long Name That Does Not Fit Its Card",
+        "Gone",
+        "B",
+        "C",
+    ];
+    for (i, n) in names.iter().enumerate() {
+        // Each folder is gone: the longest words a card holds.
+        let path = home.join("a/long/way/down/to/the/folder").join(n);
+        recent.touch(n, &path, i as u64);
+    }
+    recent.save(&store);
+    let w = open_window(store);
+    let s = screen(&w).unwrap();
+    let list = s.ui.as_ref().unwrap().recent_scroll;
+    let list = w.tree.get_as::<ScrollContainer>(list).unwrap().rect();
+    let cards: Vec<Rect> = s.rows.iter().map(|r| button(&w, r.open).rect()).collect();
+    assert_eq!(cards.len(), 5);
+    for (i, c) in cards.iter().enumerate() {
+        assert!((c.w - cards[0].w).abs() < 0.5, "{cards:?}");
+        assert!((c.x - cards[i % 3].x).abs() < 0.5, "{cards:?}");
+        assert!(c.x + c.w <= list.x + list.w, "{cards:?} in {list:?}");
+    }
+}
