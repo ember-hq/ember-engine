@@ -1491,17 +1491,17 @@ fn a_client_stops_the_game_and_reads_what_is_wrong() {
     let ended = answer(&mut e, &sessions, "debug_step", json!({ "action": "stop" }));
     assert_eq!(ended["playing"], false, "{ended}");
 
-    // Fast frames end at a breakpoint and say so.
-    tool(
-        &mut e,
-        &sessions,
-        "set_breakpoints",
-        json!({
-            "path": "scripts/main.luau",
-            "breakpoints": [{ "line": 6, "condition": "(function() self.n = (self.n or 0) + 1 return self.n > 12 end)()" }]
-        }),
-    );
+    // Fast frames end at a breakpoint and say so. The game is held while
+    // it is set, so however slow the machine, no frame reaches it first.
+    let breakpoints = |e: &mut Editor, list: Value| {
+        let args = json!({ "path": "scripts/main.luau", "breakpoints": list });
+        tool(e, &sessions, "set_breakpoints", args);
+    };
+    breakpoints(&mut e, json!([]));
     tool(&mut e, &sessions, "play_game", json!({}));
+    tool(&mut e, &sessions, "pause_game", json!({}));
+    let later = "(function() self.n = (self.n or 0) + 1 return self.n > 12 end)()";
+    breakpoints(&mut e, json!([{ "line": 6, "condition": later }]));
     let fast = answer(
         &mut e,
         &sessions,

@@ -78,6 +78,8 @@ const KEYS: &[(&str, Key)] = &[
     ("Equal", Key::Equal),
     ("Minus", Key::Minus),
     ("Comma", Key::Comma),
+    ("BracketLeft", Key::BracketLeft),
+    ("BracketRight", Key::BracketRight),
     ("ShiftLeft", Key::LeftShift),
     ("ShiftRight", Key::RightShift),
     ("ControlLeft", Key::LeftControl),

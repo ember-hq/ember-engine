@@ -6,7 +6,7 @@ use ember_core::MainLoop;
 use ember_core::math::Rect;
 use ember_editor::Document;
 use ember_editor::app::molecules::ListRow;
-use ember_editor::app::{EditorApp, build_app_tree};
+use ember_editor::app::{EditorApp, EditorCommand, FileOp, build_app_tree};
 use ember_input::{Input, InputSink, Key};
 use ember_scene::{NodeId, SceneLoop};
 use ember_script::debug::{Breakpoint, Reason};
@@ -283,4 +283,15 @@ fn the_panels_buttons_work_with_the_script_in_front() {
     frame(&mut e, None);
     assert_eq!(line(&mut e), None);
     assert!(!shows_script(&e), "the game has its view back");
+}
+
+#[test]
+fn a_deleted_script_takes_its_breakpoints_with_it() {
+    let mut e = editor("deleted");
+    app(&mut e).set_breakpoints("scripts/main.luau", at(6));
+    app(&mut e).set_breakpoints("scripts_old.luau", at(1));
+    app(&mut e).request(EditorCommand::File(FileOp::Delete("scripts".into())));
+    frame(&mut e, None);
+    let left: Vec<String> = app(&mut e).breakpoints().into_keys().collect();
+    assert_eq!(left, ["scripts_old.luau"]);
 }

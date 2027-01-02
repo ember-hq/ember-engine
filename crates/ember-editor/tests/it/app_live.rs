@@ -587,3 +587,44 @@ fn a_big_running_tree_is_cut_and_counted() {
         "… 103 more nodes"
     );
 }
+
+/// A press on the editor is the editor's until it is let go, wherever that
+/// is; one on the game is the game's, and it hears the release.
+#[test]
+fn a_press_on_the_editor_does_not_reach_the_game() {
+    let (mut e, dir) = editor();
+    let script = "export = { down = 0, held = 0, up = 0, wheel = 0 }\nfunction process(self)\n  if input.mouse_pressed() then self.down += 1 end\n  if input.mouse_down() then self.held += 1 end\n  if input.mouse_released() then self.up += 1 end\nend\n";
+    std::fs::write(dir.join("scripts/main.luau"), script).unwrap();
+    key(&mut e, Key::F5);
+    settle(&mut e);
+    let heard = |e: &Editor| {
+        ["down", "held", "up"].map(|k| match running(e, ".", k) {
+            Variant::Int(n) => n as f64,
+            Variant::Float(n) => f64::from(n as f32),
+            other => panic!("{other:?}"),
+        })
+    };
+    let mouse = |e: &mut Editor, pos: Vec2, pressed: bool, down: bool| {
+        let input = Input {
+            mouse_pos: pos,
+            mouse_left_pressed: pressed,
+            mouse_left_down: down,
+            mouse_left_released: !down,
+            ..Input::default()
+        };
+        step(e, input);
+    };
+    let view = app(&e).layout.preview();
+    let game = Vec2::new(view.x + view.w * 0.5, view.y + view.h * 0.5);
+    let editor = Vec2::new(view.x + view.w + 60.0, game.y);
+    mouse(&mut e, editor, true, true);
+    mouse(&mut e, game, false, true);
+    mouse(&mut e, game, false, false);
+    settle(&mut e);
+    assert_eq!(heard(&e), [0.0, 0.0, 0.0]);
+    mouse(&mut e, game, true, true);
+    mouse(&mut e, editor, false, true);
+    mouse(&mut e, editor, false, false);
+    settle(&mut e);
+    assert_eq!(heard(&e), [1.0, 2.0, 1.0]);
+}

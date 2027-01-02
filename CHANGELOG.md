@@ -7,6 +7,20 @@ the starter kit.
 
 ## [Unreleased]
 
+### Added
+
+- Several cursors in the code editor: ⌘D (Ctrl+D) selects the next place the
+  selection appears, ⌥-click and ⌥⌘↑ / ⌥⌘↓ add one. Typing, deleting, moving,
+  pasting and Tab apply to all of them, as one undo step.
+- Text can be selected in the code editor, with Shift and the arrows, a drag
+  or a double click, and cut or copied. Tab and Shift+Tab indent and outdent
+  the selected lines; ⌥ (Ctrl) with the arrows goes by words.
+- Functions, blocks and tables fold in the code editor, by the arrow beside
+  the line's number or ⌥⌘[ and ⌥⌘]. A fold opens by itself for a search, a
+  problem or a breakpoint's stop.
+- `Key::BracketLeft` and `Key::BracketRight`, and
+  `Control::on_mouse_down_with`, a press with the modifiers held.
+
 ## [0.6.4] — 2027-01-02
 
 You and an AI, working on the same game: an editor with a new look, a

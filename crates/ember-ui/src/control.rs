@@ -329,6 +329,13 @@ pub trait Control: Node {
     fn on_mouse_enter(&mut self) {}
     fn on_mouse_leave(&mut self) {}
     fn on_mouse_down(&mut self, _button: MouseButton, _pos: Vec2) {}
+    /// A press with the modifiers held. Default:
+    /// [`on_mouse_down`](Self::on_mouse_down), which most controls
+    /// implement; a text editor overrides this one for Shift to select
+    /// and Alt to add a cursor.
+    fn on_mouse_down_with(&mut self, button: MouseButton, pos: Vec2, _mods: KeyMods) {
+        self.on_mouse_down(button, pos);
+    }
     fn on_mouse_up(&mut self, _button: MouseButton, _pos: Vec2) {}
     /// The left button went down on this control and is still held:
     /// called every frame of the drag with the pointer's position

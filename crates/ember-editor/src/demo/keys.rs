@@ -55,6 +55,8 @@ fn key(name: &str) -> Option<Key> {
         "=" | "equal" | "plus" => Key::Equal,
         "-" | "minus" => Key::Minus,
         "," | "comma" => Key::Comma,
+        "[" => Key::BracketLeft,
+        "]" => Key::BracketRight,
         ";" | "semicolon" => Key::Semicolon,
         "`" | "backquote" => Key::Backquote,
         _ => {
@@ -203,6 +205,8 @@ fn key_label(k: Key) -> String {
         Key::Equal => "=",
         Key::Minus => "-",
         Key::Comma => ",",
+        Key::BracketLeft => "[",
+        Key::BracketRight => "]",
         Key::Semicolon => ";",
         Key::Backquote => "`",
         other => return format!("{other:?}").replace("Num", ""),

@@ -144,7 +144,7 @@ use ember_assets::storage::{Storage, write_file};
 use ember_core::Variant;
 use ember_core::main_loop::FIXED_DT;
 use ember_core::math::Rect;
-use ember_input::{ActionMap, Input, Key};
+use ember_input::{ActionMap, Input, Key, TouchPhase};
 use ember_scene::{
     DrawContext, Node, NodeContext, NodeId, NodeName, NodeTree, SceneChange, SceneError,
     SceneLibrary, Servers,
@@ -881,6 +881,7 @@ pub struct EditorApp {
     /// one step (F8).
     pub paused: bool,
     step_once: bool,
+    presses: Presses,
     control: play_control::PlayControl,
     review: review_view::ReviewState,
     frame: frame::FrameState,
@@ -1024,6 +1025,7 @@ impl EditorApp {
             backstage: None,
             paused: false,
             step_once: false,
+            presses: Presses::default(),
             control: Default::default(),
             review: Default::default(),
             frame: Default::default(),
@@ -5920,6 +5922,9 @@ impl EditorApp {
                 }
                 match files.delete(&rel) {
                     Ok(deleted) => {
+                        for path in self.debug.of_deleted(&rel) {
+                            self.set_breakpoints(&path, Vec::new());
+                        }
                         self.files_stale = true;
                         self.refresh_scenes();
                         if let (Some(cur), true) = (
@@ -6675,6 +6680,16 @@ impl Node for EditorApp {
                     input.mouse_wheel = Vec2::ZERO;
                 } else if self.pick_frame(&input, ctx.render()) {
                     input = without_buttons(&input);
+                } else {
+                    // Nor is a press on the editor's own buttons, until
+                    // it is let go.
+                    let own = !self.over_game(input.mouse_pos)
+                        || menu_up
+                        || self.covered(ctx.tree(), panels, input.mouse_pos);
+                    let layout = &self.layout;
+                    input = self
+                        .presses
+                        .game(input, own, |p| layout.preview().contains(p));
                 }
                 // Held (F7): no frame, unless steps were asked; a step is
                 // one fixed step (ADR-159). A client's frames use its
@@ -7311,6 +7326,65 @@ fn without_keys(input: &Input) -> Input {
     input.gamepad_down.clear();
     input.gamepad_released.clear();
     input
+}
+
+/// Whose the mouse's buttons and the fingers that are down are: the
+/// game's or the editor's, for as long as they are held.
+#[derive(Default)]
+struct Presses {
+    /// The buttons (left, right, middle) pressed on the editor.
+    buttons: [bool; 3],
+    /// The fingers that came down on it.
+    fingers: Vec<u64>,
+}
+
+impl Presses {
+    /// What the game gets of `input`, whose pointer is over the editor's
+    /// own parts when `own`; a finger is where `over_game` says not.
+    fn game(&mut self, mut input: Input, own: bool, over_game: impl Fn(Vec2) -> bool) -> Input {
+        let buttons = [
+            (
+                &mut input.mouse_left_pressed,
+                &mut input.mouse_left_down,
+                &mut input.mouse_left_released,
+            ),
+            (
+                &mut input.mouse_right_pressed,
+                &mut input.mouse_right_down,
+                &mut input.mouse_right_released,
+            ),
+            (
+                &mut input.mouse_middle_pressed,
+                &mut input.mouse_middle_down,
+                &mut input.mouse_middle_released,
+            ),
+        ];
+        for (held, (pressed, down, released)) in self.buttons.iter_mut().zip(buttons) {
+            if *pressed {
+                *held = own;
+            }
+            if std::mem::take(held) {
+                // Until it is up, with the frame that says so.
+                *held = *down;
+                (*pressed, *down, *released) = (false, false, false);
+            }
+        }
+        if own {
+            input.mouse_wheel = Vec2::ZERO;
+        }
+        let fingers = &mut self.fingers;
+        input.touch_points.retain(|t| {
+            if t.phase == TouchPhase::Started && !over_game(t.position) {
+                fingers.push(t.id);
+            }
+            let theirs = fingers.contains(&t.id);
+            if matches!(t.phase, TouchPhase::Ended | TouchPhase::Cancelled) {
+                fingers.retain(|id| *id != t.id);
+            }
+            !theirs
+        });
+        input
+    }
 }
 
 /// `input` with no mouse buttons or touches: what the game gets while

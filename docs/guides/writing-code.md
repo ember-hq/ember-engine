@@ -12,6 +12,32 @@ told the engine's API and your game's node classes.
 - Inside a call, its signature and what it does show by the caret.
 - Resting the pointer on a name shows its type.
 
+## Selecting, and several cursors
+
+Shift with the arrows, a drag or a double click selects. Several cursors type,
+delete, move and paste together, as one undo step.
+
+| Do | macOS | Windows and Linux |
+| --- | --- | --- |
+| Select the word, then add the next place it appears | ⌘D | Ctrl+D |
+| Add a cursor where you click, or take it away | ⌥-click | Alt+click |
+| Add one on the line above or below | ⌥⌘↑ ⌥⌘↓ | Ctrl+Alt+↑ ↓ |
+| Go back to one | Escape | Escape |
+| Indent or outdent the selected lines | Tab, ⇧Tab | Tab, Shift+Tab |
+| Move by a word | ⌥← ⌥→ | Ctrl+← → |
+
+Paste as many lines as there are cursors and each one gets a line.
+
+## Folding
+
+The arrow beside a line's number folds the function, block or table that
+starts there. ⌥⌘`[` (Ctrl+Alt+`[`) folds the one around the cursor, and again
+the one around that; ⌥⌘`]` unfolds. Those are the two keys right of P,
+whatever your keyboard prints on them.
+
+A fold opens by itself when a search, a problem you click or a breakpoint goes
+inside it. Folds stay as they are while the editor is open.
+
 ## How strict it is
 
 By default only what would break is an error: a function the engine does not
