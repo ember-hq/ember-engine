@@ -1227,17 +1227,17 @@ impl super::EditorApp {
         false
     }
 
-    /// Project Settings took `command`: once it is closed, open the
+    /// Project Settings took a command: once it is closed, what opens the
     /// window that waited for it. One that stays open to show a problem
     /// forgets it.
-    pub(super) fn settings_left(&mut self, saving: bool) {
+    pub(super) fn settings_left(&mut self, saving: bool) -> Option<EditorCommand> {
         if self.settings.is_none() {
-            if let Some(next) = self.settings_next.take() {
-                self.request(next);
-            }
-        } else if saving {
+            return self.settings_next.take();
+        }
+        if saving {
             self.settings_next = None;
         }
+        None
     }
 
     /// The pages of a game wait for one to be open, and its plugins for

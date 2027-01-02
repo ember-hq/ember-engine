@@ -4906,7 +4906,11 @@ impl EditorApp {
                 | EditorCommand::AddAction(_) => {
                     let saving = command == EditorCommand::SaveSettings;
                     self.settings_command(command, ctx);
-                    self.settings_left(saving);
+                    // The window that waited opens in the same frame: one
+                    // without either shows the bare editor, a flash.
+                    if let Some(next) = self.settings_left(saving) {
+                        return self.apply_request(Request::Command(next), ctx, panels);
+                    }
                 }
                 EditorCommand::OpenEditorSettings { page } => {
                     self.open_editor_settings(page, ctx.tree(), panels);

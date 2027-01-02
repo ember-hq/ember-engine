@@ -877,3 +877,76 @@ fn leaving_a_changed_game_page_asks_then_goes_on() {
     assert!(panel::<PluginsDialog>(&e.tree).unwrap().is_open(&e.tree));
     assert_eq!(app(&e).project.as_ref().unwrap().1, "Other");
 }
+
+/// The texts the last frame drew, and where.
+fn drawn(e: &Editor) -> Vec<String> {
+    let calls = e.rendering().calls();
+    let texts = calls.iter().filter_map(|c| {
+        let said = format!("{c:?}");
+        said.starts_with("DrawText").then_some(said)
+    });
+    texts.collect()
+}
+
+#[test]
+fn going_from_one_settings_page_to_another_never_flashes() {
+    let (mut e, _dir) = editor();
+    open_settings(&mut e);
+    settle(&mut e);
+    // Every window to every other, both ways.
+    for to in [
+        "Input map",
+        "Plugins",
+        "Input map",
+        "Appearance",
+        "Plugin library",
+        "Appearance",
+        "Input map",
+    ] {
+        let shells = |e: &Editor| {
+            [
+                settings(e).shell,
+                panel::<PluginsDialog>(&e.tree).unwrap().shell.clone(),
+                panel::<EditorSettingsPanel>(&e.tree).unwrap().shell.clone(),
+            ]
+        };
+        let open = |e: &Editor| shells(e).iter().filter(|s| s.is_open(&e.tree)).count();
+        let from = shells(&e).into_iter().find(|s| s.is_open(&e.tree)).unwrap();
+        let nav = e.tree.parent(from.nav[0]).unwrap();
+        let row = e
+            .tree
+            .children(nav)
+            .iter()
+            .copied()
+            .find(|id| e.tree.get_as::<Button>(*id).is_some_and(|b| b.text == to));
+        let r = rect_of(&e, row.unwrap());
+        let pos = Vec2::new(r.x + r.w / 2.0, r.y + r.h / 2.0);
+        let still = Input {
+            mouse_pos: pos,
+            ..Input::default()
+        };
+        let mut frames = Vec::new();
+        for i in 0..8 {
+            let input = Input {
+                mouse_left_pressed: i == 0,
+                mouse_left_down: i == 0,
+                mouse_left_released: i == 1,
+                ..still.clone()
+            };
+            e.rendering_mut().clear_calls();
+            step(&mut e, input);
+            assert_eq!(open(&e), 1, "to {to}, frame {i}: one window shows");
+            frames.push(drawn(&e));
+        }
+        // Two pictures at most: the page left and the page opened.
+        frames.dedup();
+        for f in &frames[1..frames.len() - 1] {
+            let last = frames.last().unwrap();
+            let odd: Vec<_> = f.iter().filter(|t| !last.contains(t)).take(3).collect();
+            panic!(
+                "to {to}: a picture between the two, {} of them: {odd:#?}",
+                frames.len()
+            );
+        }
+    }
+}
