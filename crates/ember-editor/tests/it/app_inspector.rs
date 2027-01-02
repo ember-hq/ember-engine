@@ -328,7 +328,16 @@ fn the_picker_overrides_and_signals() {
         .iter()
         .map(|(s, _)| s.clone())
         .collect();
-    assert_eq!(signals, ["body_entered", "body_exited", "opened"]);
+    assert_eq!(
+        signals,
+        [
+            "body_entered",
+            "body_exited",
+            "area_entered",
+            "area_exited",
+            "opened"
+        ]
+    );
     action(&mut e, Action::Connect("body_entered".into()));
     let form = inspector(&e).connecting.clone().unwrap();
     assert_eq!(form.targets.len(), 1);

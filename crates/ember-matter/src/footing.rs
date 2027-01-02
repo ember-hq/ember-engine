@@ -600,6 +600,15 @@ impl World {
                 .is_none_or(|p| !open(self.mat(p)))
     }
 
+    /// Whether the pixel holds, as [`cast`](Self::cast) meets it; outside the
+    /// world none does.
+    pub fn holds_at(&self, x: i32, y: i32) -> bool {
+        let in_it = |v: i32, n: usize| usize::try_from(v).ok().filter(|v| *v < n);
+        in_it(x, self.w)
+            .zip(in_it(y, self.h))
+            .is_some_and(|(x, y)| self.lies(x, y))
+    }
+
     /// The first pixel that holds on the line between two points, in pixels.
     /// A line that starts in matter meets it at once.
     pub fn cast(&self, from: [f32; 2], to: [f32; 2]) -> Option<Hit> {

@@ -1,12 +1,14 @@
 //! `NodeContext` and `DrawContext`, plus the `Servers` bundle the tree
 //! hands to every callback.
 
+use crate::physics_query::{self, QueryOptions};
 use crate::scene_change::{SceneChange, SceneLibrary};
 use crate::signal::ScopedConnection;
 use crate::{Node, NodeId, NodeTree, SceneError, Signal};
 use ember_assets::AssetServer;
 use ember_core::math::Rect;
 use ember_input::Input;
+use ember_servers::physics::{Probe, RayHit};
 use ember_servers::{AudioServer, Camera2d, PhysicsServer, RenderingServer};
 use glam::Vec2;
 
@@ -280,6 +282,99 @@ impl<'a> NodeContext<'a> {
             .filter(|h| !self.tree.physics_world().is_matter(*h))
             .find_map(|h| self.tree.physics_world().body_of(h));
         Some((hit, body))
+    }
+
+    /// The nodes at `point`, in the world (ADR-165): bodies, tile maps and
+    /// matter, as [`ray`](Self::ray) meets them, and areas when `options`
+    /// say so. Each is there once, in tree order, where the last physics
+    /// step left it. A shape the game registered itself has no node and is
+    /// left out.
+    pub fn at_point(&self, point: Vec2, options: &QueryOptions) -> Vec<NodeId> {
+        self.in_circle(point, 0.0, options)
+    }
+
+    /// The nodes a circle touches, as [`at_point`](Self::at_point). A
+    /// negative radius counts as its positive one; a number that is none
+    /// finds nothing.
+    pub fn in_circle(&self, center: Vec2, radius: f32, options: &QueryOptions) -> Vec<NodeId> {
+        let probe = Probe::circle(radius);
+        physics_query::touching(self.tree, &*self.physics, &probe, center, options)
+    }
+
+    /// The nodes that overlap a rectangle of `size` round `center`, turned
+    /// by the options' `angle`, as [`at_point`](Self::at_point). A box that
+    /// only lies against it does not overlap.
+    pub fn in_rect(&self, center: Vec2, size: Vec2, options: &QueryOptions) -> Vec<NodeId> {
+        let probe = options.rect(size);
+        physics_query::touching(self.tree, &*self.physics, &probe, center, options)
+    }
+
+    /// The first thing a circle meets on its way from `from` to `to`
+    /// (ADR-165), with its node as [`ray`](Self::ray) gives it: `distance`
+    /// is how far the circle went, `point` where the two touch, `normal` the
+    /// side it met. One that starts in something meets it there: `distance`
+    /// 0, `point` at `from` and `normal` back along the way. What it only
+    /// touches, such as the floor it stands on, stops it when it goes into
+    /// it.
+    pub fn cast_circle(
+        &self,
+        from: Vec2,
+        to: Vec2,
+        radius: f32,
+        options: &QueryOptions,
+    ) -> Option<(RayHit, Option<NodeId>)> {
+        let probe = Probe::circle(radius);
+        physics_query::cast(self.tree, &*self.physics, &probe, (from, to), options)
+    }
+
+    /// The same for a rectangle of `size`, turned by the options' `angle`.
+    pub fn cast_rect(
+        &self,
+        from: Vec2,
+        to: Vec2,
+        size: Vec2,
+        options: &QueryOptions,
+    ) -> Option<(RayHit, Option<NodeId>)> {
+        let probe = options.rect(size);
+        physics_query::cast(self.tree, &*self.physics, &probe, (from, to), options)
+    }
+
+    /// The `NavMap2D` `id` (ADR-165), up to date: it reads the scene first
+    /// if it was told to, or never did. The node whose callback runs is out
+    /// of the tree, so as an obstacle it counts from the next physics step.
+    pub fn nav_map(&mut self, id: NodeId) -> Option<&mut crate::NavMap2D> {
+        self.tree.read_nav_map(id, false);
+        self.tree.get_as_mut(id)
+    }
+
+    /// The same for a script host, which holds the running node: it counts
+    /// as an obstacle, and may be the map.
+    #[doc(hidden)]
+    pub fn read_nav_map(&mut self, id: NodeId, running: &mut dyn Node) {
+        self.tree
+            .note_place(self.current, running.transform().copied());
+        let origin = self.tree.global_transform(id).translation;
+        let order = self.tree.physics_nodes();
+        let of = |map: Option<&crate::NavMap2D>| map.and_then(|m| m.look(origin, false));
+        let own = id == self.current;
+        let look = if own {
+            of(running.as_any().downcast_ref())
+        } else {
+            of(self.tree.get_as(id))
+        };
+        let Some(look) = look else {
+            return;
+        };
+        let asks = Some((self.current, &*running));
+        let found = crate::nav::blockers(self.tree, &order, &look, asks);
+        let map = if own {
+            running.as_any_mut().downcast_mut()
+        } else {
+            self.tree.get_as_mut::<crate::NavMap2D>(id)
+        };
+        if let Some(map) = map {
+            map.take(origin, &look, found, true);
+        }
     }
 
     /// [`KinematicBody2D::move_and_slide`](crate::KinematicBody2D::move_and_slide)

@@ -52,6 +52,7 @@ or the editor stops it too. A new session gets a new token.
 | `play_game`, `stop_game` | Play (the main scene, or the open one; `held` to start held) and Stop |
 | `start_task`, `review_changes` | Name the job, and see what it has changed (below) |
 | `check_scripts` | Type check the scripts: file, line, column, severity, message |
+| `find_path` | The way between two places or nodes over a `NavMap2D`, or what closes it (`docs/guides/finding-a-way.md`) |
 | `find_in_project` | Where a text is in the scripts, shaders, notes, scenes and data |
 | `replace_in_project` | What replacing a text would change; with `apply`, changes it; with `undo`, puts it back |
 | `set_breakpoints`, `debug_state`, `debug_step`, `debug_eval` | Stop the game at a line and look (below) |

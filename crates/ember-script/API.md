@@ -130,6 +130,11 @@ Asking what is there. World points; bodies are where the last physics step left 
 | Call | |
 |---|---|
 | `physics.ray(from: vector, to: vector, mask: any) → any` | The first body on the line, or `nil`: `hit.node`, `hit.point`, `hit.normal` (the side it hit, pointing back) and `hit.distance`. `mask` is the collision layers to meet (all by default). |
+| `physics.at_point(point: vector, opts: { mask: number?, areas: boolean?, except: Node?, angle: number? }?) → { Node }` | The nodes at a world point, such as the one under the mouse: bodies, tile maps and matter, as `ray` meets them. Each is there once, in tree order. `opts` takes `mask` (the collision layers to meet, all by default), `areas` (`true`: an `Area2D` counts too), `except` (a node to leave out, such as `self`) and `angle` (how far a rectangle is turned, in degrees). |
+| `physics.in_circle(center: vector, radius: number, opts: { mask: number?, areas: boolean?, except: Node?, angle: number? }?) → { Node }` | The nodes a circle touches: who is in a blast. Lists and options as `at_point`. |
+| `physics.in_rect(center: vector, size: vector, opts: { mask: number?, areas: boolean?, except: Node?, angle: number? }?) → { Node }` | The nodes that overlap a rectangle of `size` round `center`, turned by the option `angle`. One that only lies against it does not count. Lists and options as `at_point`. |
+| `physics.cast_circle(from: vector, to: vector, radius: number, opts: { mask: number?, areas: boolean?, except: Node?, angle: number? }?) → any` | The first thing a circle meets on its way, or `nil`: a table as `ray`'s, where `distance` is how far the circle went and `point` where the two touch. One that starts in something meets it there: `distance` 0, `point` at `from`, `normal` back along the way. What it only touches, such as the floor under it, stops it when it goes into it. Options as `at_point`. |
+| `physics.cast_rect(from: vector, to: vector, size: vector, opts: { mask: number?, areas: boolean?, except: Node?, angle: number? }?) → any` | The same for a rectangle of `size`, turned by the option `angle`: does this box fit through there? |
 | `physics.wind_at(position: vector) → vector` | The wind at a world point, in pixels a second: the sum of the scene's `WindZone2D`s, gusts and swirls included (v0.5 W1). `vec2(0, 0)` without one. |
 | `physics.gust_at(position: vector) → number` | How strong the gust is at a world point, 0 (calm) to 1 (a full gust): what a rustle or a sway can follow. |
 
@@ -414,6 +419,20 @@ On a node of that class only. A script's own field or function of the same name 
 | Matter2D | `matter:room_under(sprite: Node) → number?` | How many pixels a `CarvableSprite` could go down from where it is before it meets something solid: 0 where it lies on something. `nil` where something is in its way now. To show where a piece will come to lie. |
 | Matter2D | `matter:spark(at: vector, radius: number?) → boolean` | A spark lands: one pixel of dry tinder or char within `radius` pixels (1) begins to glow. `false` when nothing there takes it: wet bark, a log. |
 | Matter2D | `matter:blow(at: vector, radius: number, hard: any)` | Blows on the embers in a disc, for this frame: they glow hotter, burn faster, light the wood beside them and flame up. `hard` is 0 to 1 (1). Call it each physics step for as long as somebody blows. |
+| NavMap2D | `nav:path(from: vector, to: vector) → { vector }?` | The way between two world points: both, and the corners between them, pulled tight. `nil` when there is none. From a little inside a wall, as a body that leans on it is, the way first leads out. |
+| NavMap2D | `nav:path_near(from: vector, to: vector) → { vector }?` | As `path`, but where there is no way it goes as near as one can get. `nil` only on a map without any free place. |
+| NavMap2D | `nav:can_walk(point: vector) → boolean` | Whether one can stand at a world point: on the map, and `agent_radius` away from everything in the way. |
+| NavMap2D | `nav:nearest(point: vector) → vector?` | The place nearest to a world point where one can stand, such as where to go for a click on a wall. `nil` on a map without any. |
+| NavMap2D | `nav:refresh(center: vector?, size: vector?)` | Reads the scene again, before the map's next answer: in the box of `size` round the world point `center`, where something came, went or moved, or all of it. Call it without either after a change of the map's own properties or place. |
+| NavMap2D | `nav:set_cost(center: vector, size: vector, cost: number)` | What walking costs in a box of the world: 1 is plain ground, 2 is twice as slow, 0.5 a road, 0 blocks; up to 1000. It counts for the cells whose middle is in the box, and stays through `refresh`. Grid mode only. |
+| NavAgent2D | `agent:go_to(point: vector)` | Walks to a world point from the next physics step on, round the walls of its map and clear of the other agents. It emits `arrived` there, or `blocked` when there is no way. Calling it again changes where it goes. |
+| NavAgent2D | `agent:follow(node: Node | string)` | Walks after a node (or the node at a path) until `stop`, and waits `stop_distance` from it while it stands. `arrived` each time it has come up to it. |
+| NavAgent2D | `agent:stop()` | Stops where it is and forgets where it was going. No signal. |
+| NavAgent2D | `agent:is_walking() → boolean` | Whether it is on its way: not stopped, arrived or blocked. |
+| NavAgent2D | `agent:is_blocked() → boolean` | Whether there is no way to where it was sent. It stands, and goes on by itself when the map has a way again. |
+| NavAgent2D | `agent:way() → { vector }` | The world points still before it, the next one first. Empty when it stands. |
+| NavAgent2D | `agent:problem() → string` | Why it is blocked, in words; empty when it is not. |
+| Area2D | `area:overlapping_areas() → { Node }` | The other areas in it after the last physics step: those whose `collision_layer` is in its `collision_mask`. |
 | RigidBody2D | `body:apply_impulse(impulse: vector, at: vector?)` | Pushes the body once at the next step. `impulse` is a `vector` in pixel units: 100 on a 1 kg body adds 100 pixels a second. `at` is a point in the world (pixels); without it the push goes through the centre of mass and does not spin the body. |
 | RigidBody2D | `body:apply_force(force: vector, at: vector?)` | Pushes the body during the next step (pixel units). Call it every physics step for a steady push, like wind or a rocket. |
 | RigidBody2D | `body:apply_torque(torque: number)` | Turns the body during the next step (pixel units, clockwise when positive). Call it every physics step for a steady turn. |
@@ -456,6 +475,8 @@ Connect a script function to them by name: `self:connect("Start", "clicked", "on
 | `particles_finished` | Particles2D | — |
 | `body_entered` | Area2D | the body |
 | `body_exited` | Area2D | the body |
+| `area_entered` | Area2D | the other area |
+| `area_exited` | Area2D | the other area |
 | `chunk_needed` | ChunkedTileMap | the chunk's x and y, its first cell's x and y, its width and height in cells, and the map's seed |
 | `chunk_dropped` | ChunkedTileMap | the chunk's x and y |
 | `origin_shifted` | ChunkedTileMap | how far everything beside the map moved (a vector) |
@@ -471,6 +492,8 @@ Connect a script function to them by name: `self:connect("Start", "clicked", "on
 | `split` | CarvableSprite | a list of the new pieces |
 | `ice_creaked` | Matter2D | the body the ice gives way under, and how much too heavy it is: from 0.7; over 1 the ice breaks within a second |
 | `ice_broke` | Matter2D | the body that broke the ice |
+| `arrived` | NavAgent2D | — |
+| `blocked` | NavAgent2D | — |
 | `clicked` | Button | — |
 | `text_changed` | TextInput | the text |
 | `text_submitted` | TextInput | the text (Enter) |
@@ -488,6 +511,7 @@ Only in an **editor script**, run by `ember-editor run <project> <script.luau>`,
 | `editor.save()` | Saves the open scene. Nothing is saved without it. |
 | `editor.changes() -> table?` | What the AI's task under way has changed: `{ by, reason, files = { { path, change, you_saved, unsaved, lines, nodes } } }`; `nil` with no task. Keeping and rejecting are the user's, in the editor window. |
 | `editor.check(path?) -> { problems }` | Type checks the game's saved scripts, or the one at `path`: `{ file, line, column, severity, message }` each. |
+| `editor.find_path(from, to, { map? }?) -> table` | The way between two places of the open scene over a `NavMap2D`, each a vector or a node's path: `{ found, map, agent_radius, points, length }`. Without one, `why` says it in words and `blocked_by = { { path, class, at } }` names what is in the way; `widest_gap = { at, agent_radius }` is a gap that is only too narrow. `map` is the map's path; else it is the one the `NavAgent2D` at `from` takes, or the one `from` is on. |
 | `editor.find_in_project(find, { match_case?, whole_word?, regex?, path?, limit? }?) -> table` | Finds a text in the game's scripts, shaders, notes, scenes and data: `{ files = { { path, unsaved, matches = { { line, column, text } } } }, total, more, too_long }`. `path` keeps to a file or a folder; `limit` is 200 unless given. A match lies on one line. Text not saved yet in the Script view is what is searched. |
 | `editor.replace_in_project(find, replace, { match_case?, whole_word?, regex?, path?, leave_out?, apply? }?) -> table` | What replacing a text in the scripts, shaders and notes would change, each match with its `new_text`; with `apply = true`, changes it. Scenes and data files are listed, never changed. `leave_out` lists files or places (`"scripts/a.luau:12"`) to keep. With `regex`, `$1` is a group. Files are written at once, but one with unsaved work in the Script view stays unsaved (`not_saved`). **Undo Replace** in the Search window puts them back. |
 | `editor.show_shapes(on)` | Draw the collision shapes over the running game, or stop. Only in the editor window. |
@@ -621,7 +645,7 @@ What `h.name` reads and writes on each built-in class, with its kind, its defaul
 | `visible` | bool | `true` | Off: hidden with everything under it, in the game and the editor. It still runs, moves and collides. |
 | `collision_layer` | integer | `1` | The layers it is on, as bits: 1 is layer 1, 2 is layer 2, 4 is layer 3, and they add up. Others find it there. |
 | `collision_mask` | integer | `1` | The layers it looks at, as bits: 1 is layer 1, 2 is layer 2, 4 is layer 3, and they add up. It meets what is there. |
-| `monitoring` | bool | `true` | On: it reports bodies coming in and going out. Off: every body counts as gone. |
+| `monitoring` | bool | `true` | On: it reports bodies and other areas coming in and going out. Off: all of them count as gone. Other areas see it either way. |
 
 ### AudioListener2D
 
@@ -1017,6 +1041,36 @@ What `h.name` reads and writes on each built-in class, with its kind, its defaul
 | `volume_group` | string | `""` | The volume group it plays in, from sound.emix. Empty: the file's, else music. |
 | `sound_near` | number | `0` | How far, in pixels, it is heard at full volume. |
 | `sound_reach` | number | `0` | How far it is heard at all. 0: it has no place, as music usually. |
+
+### NavAgent2D
+
+| Property | Kind | Default | What it does |
+|---|---|---|---|
+| `position` | vector | `vec2(0, 0)` | Where the node is, in pixels from its parent's origin. |
+| `rotation` | number | `0` | How far the node is turned, in radians. Positive turns clockwise. |
+| `scale` | vector | `vec2(1, 1)` | How big the node is drawn on each axis: 1 is its own size, -1 flips it. |
+| `speed` | number | `80` | How fast it walks, in pixels a second. |
+| `radius` | number | `8` | Half its width, in pixels: how far it keeps from the other agents. From walls it keeps the map's agent_radius. |
+| `stop_distance` | number | `4` | How near is near enough, in pixels: it stops there and emits arrived. |
+| `moves_parent` | bool | `true` | On: it moves its parent, a KinematicBody2D with move_and_slide, any other node by its position. Off: read velocity and move it yourself. |
+| `avoids` | bool | `true` | On: it and the other agents on its map keep clear of each other. Off: they walk through it, and it through them. |
+| `map` | string | `""` | The path to its NavMap2D. Empty: the map it is on; of several, the one with the smallest agent_radius it fits in. |
+| `velocity` | vector | `vec2(0, 0)` | Where to go now, in pixels a second. The agent sets it each physics step. |
+
+### NavMap2D
+
+| Property | Kind | Default | What it does |
+|---|---|---|---|
+| `position` | vector | `vec2(0, 0)` | Where the node is, in pixels from its parent's origin. |
+| `rotation` | number | `0` | How far the node is turned, in radians. Positive turns clockwise. |
+| `scale` | vector | `vec2(1, 1)` | How big the node is drawn on each axis: 1 is its own size, -1 flips it. |
+| `size` | vector | `vec2(320, 180)` | How big the map is, in pixels, from the node's place to the right and down. |
+| `mode` | string | `"Grid"` | Grid: square cells, for rooms, mazes and tiles. Mesh: an outline cut into pieces, for large open places and slanted edges. |
+| `cell_size` | number | `16` | Grid: the side of a cell, in pixels. Keep it at most twice agent_radius, or a thin wall may slip between two cells. |
+| `agent_radius` | number | `8` | How far from everything the middle of what walks stays, in pixels: half its width. |
+| `collision_mask` | integer | `1` | The layers that block the way, as bits: 1 is layer 1, 2 is layer 2, 4 is layer 3, and they add up. |
+| `diagonals` | string | `"WhenFree"` | Grid: whether a way goes slanted. WhenFree: only where both cells beside it are free. Never: it keeps to rows and columns. Always: between two blocked cells too. |
+| `outline` | array | `{}` | Mesh: the corners round the place to walk in, in pixels from the node. Without them it is the rectangle of size. |
 
 ### NinePatch
 

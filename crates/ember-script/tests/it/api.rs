@@ -2048,6 +2048,239 @@ fn a_ray_says_what_it_hit_where_and_on_which_side() {
     assert_eq!(*said.lock().unwrap(), vec!["StaticBody2D\t-1\t40"]);
 }
 
+/// The questions of ADR-165 and the areas' signals, as a script asks and
+/// hears them; a wrong option says which.
+#[test]
+fn a_script_asks_who_is_there_and_hears_areas_meet() {
+    let mut tree = rooted("scripts/a.luau");
+    let mut add = |node: Box<dyn ember_scene::Node>, name: &str| {
+        let root = tree.root().unwrap();
+        let id = tree.insert_boxed(node);
+        tree.get_mut(id).unwrap().set_name(name.into());
+        tree.attach(id, root).unwrap();
+        let shape = tree.insert(ember_scene::CollisionShape2D::rect(Vec2::splat(20.0)));
+        tree.attach(shape, id).unwrap();
+        id
+    };
+    let at = Vec2::new(50.0, 0.0);
+    add(
+        Box::new(ember_scene::StaticBody2D::default().at(at)),
+        "Wall",
+    );
+    let coin = add(Box::new(ember_scene::Area2D::new().at(at)), "Coin");
+    add(Box::new(ember_scene::Area2D::new().at(at)), "Gate");
+    let mut g = Game::new(tree, &[]);
+    let said = Arc::new(Mutex::new(Vec::new()));
+    let sink = said.clone();
+    let script = r#"
+function ready(self)
+  self:connect("Coin", "area_entered", "on_in")
+  self:connect("Coin", "area_exited", "on_out")
+end
+function on_in(self, other) print("in", other:node_name(), #self:get_node("Coin"):overlapping_areas()) end
+function on_out(self, other) print("out", other:node_name(), #self:get_node("Coin"):overlapping_areas()) end
+local function names(list)
+  local out = {}
+  for _, n in list do table.insert(out, n:node_name()) end
+  return table.concat(out, " ")
+end
+local function refuses(f, ...)
+  local ok, why = pcall(f, ...)
+  assert(not ok)
+  print((tostring(why):gsub("^.-`physics", "`physics"):match("^[^\n]*")))
+end
+function physics_process(self)
+  local wall = self:get_node("Wall")
+  local at = vec2(50, 0)
+  if self.asked then
+    self:get_node("Gate").position = vec2(500, 0)
+    return
+  end
+  self.asked = true
+  print(names(physics.at_point(at)), names(physics.at_point(at, { areas = true })))
+  print(names(physics.in_circle(vec2(50, 15), 6, { mask = 1, areas = true, except = wall })))
+  print(#physics.in_rect(vec2(50, 16), vec2(30, 2)), #physics.in_rect(vec2(50, 16), vec2(30, 2), { angle = 90 }))
+  local round = physics.cast_circle(vec2(0, 0), vec2(100, 0), 5)
+  print(round.node:node_name(), round.distance, round.point.x, round.normal.x)
+  print(physics.cast_rect(vec2(0, 0), vec2(100, 0), vec2(8, 8)).distance)
+  print(physics.cast_rect(vec2(0, 0), vec2(100, 0), vec2(8, 8), { except = wall }))
+  print(#physics.in_circle(at, 0/0), #physics.in_circle(at, math.huge))
+  refuses(physics.at_point, at, { maks = 1 })
+  refuses(physics.in_circle, at, 1, { mask = -1 })
+  refuses(physics.in_circle, at, 1, { mask = "1" })
+  refuses(physics.in_rect, at, at, { angle = "up" })
+  refuses(physics.cast_circle, at, at, 1, { areas = 1 })
+  refuses(physics.cast_rect, at, at, at, { except = "Wall" })
+  refuses(physics.at_point, at, { 2 })
+end
+"#;
+    g.host = LuaHost::from_sources([("scripts/a.luau", script)])
+        .unwrap()
+        .with_print(move |l| sink.lock().unwrap().push(l.to_string()));
+    let mut tree = std::mem::take(&mut g.tree);
+    tree.flush(&mut g.servers());
+    for _ in 0..3 {
+        tree.physics_process(&mut g.servers(), 1.0 / 60.0);
+    }
+    assert_eq!(tree.take_script_errors(), Vec::<String>::new());
+    let said = said.lock().unwrap();
+    let want = [
+        "Wall\tWall Coin Gate",
+        "Coin Gate",
+        "0\t1",
+        "Wall\t35\t40\t-1",
+        "36",
+        "nil",
+        "0\t1",
+        "`physics.at_point`: there is no option `maks` (there are `mask`, `areas`, `except`, `angle`)",
+        "`physics.in_circle`: `mask` is a whole number, the layers to meet",
+        "`physics.in_circle`: `mask` is a whole number, the layers to meet",
+        "`physics.in_rect`: `angle` is a number of degrees",
+        "`physics.cast_circle`: `areas` is true or false",
+        "`physics.cast_rect`: `except` is a node",
+        "`physics.at_point`: the options are by name, as `{ mask = 2 }`",
+        "in\tGate\t1",
+        "out\tGate\t0",
+    ];
+    assert_eq!(*said, want);
+    let area = tree.get_as::<ember_scene::Area2D>(coin).unwrap();
+    assert!(area.overlapping_areas().is_empty());
+}
+
+/// A `NavMap2D` in a script (ADR-165): it answers in `ready`, a wall moved
+/// counts after `refresh`, and strange calls say what is wrong.
+#[test]
+fn a_script_finds_its_way() {
+    let mut tree = rooted("scripts/a.luau");
+    let root = tree.root().unwrap();
+    let mut map = ember_scene::NavMap2D::new();
+    (map.size, map.cell_size, map.agent_radius) = (Vec2::new(200.0, 100.0), 10.0, 5.0);
+    let mut wall = ember_scene::StaticBody2D::default().at(Vec2::new(100.0, 40.0));
+    ember_scene::NodeName::set_name(&mut wall, "Wall".into());
+    for node in [Box::new(map) as Box<dyn ember_scene::Node>, Box::new(wall)] {
+        let id = tree.insert_boxed(node);
+        tree.attach(id, root).unwrap();
+        if tree.get(id).unwrap().name() == "Wall" {
+            let shape = ember_scene::CollisionShape2D::rect(Vec2::new(10.0, 80.0));
+            let shape = tree.insert(shape);
+            tree.attach(shape, id).unwrap();
+        }
+    }
+    let mut g = Game::new(tree, &[]);
+    let said = Arc::new(Mutex::new(Vec::new()));
+    let sink = said.clone();
+    let script = r#"
+local function refuses(f, ...)
+  local ok, why = pcall(f, ...)
+  assert(not ok)
+  print((tostring(why):gsub("^.-`set_cost", "`set_cost"):match("^[^\n]*")))
+end
+function ready(self)
+  local nav = self:get_node("NavMap2D")
+  local wall = self:get_node("Wall")
+  local a, b = vec2(15, 15), vec2(185, 15)
+  local way = nav:path(a, b)
+  print(#way > 2, way[1] == a, way[#way] == b)
+  print(nav:can_walk(vec2(100, 40)), nav:can_walk(a), nav:nearest(a) == a)
+  print(nav:path(a, vec2(100, 40)), #nav:path_near(a, vec2(100, 40)) > 1)
+  wall.position = vec2(100, 400)
+  print(#nav:path(a, b) > 2)
+  nav:refresh(vec2(100, 40), vec2(10, 80))
+  print(#nav:path(a, b))
+  nav:set_cost(vec2(100, 50), vec2(10, 100), 0)
+  print(nav:path(a, b))
+  nav:refresh()
+  print(nav:path(a, b), nav:nearest(vec2(0/0, 1)))
+  refuses(nav.set_cost, nav, a, b, -1)
+end
+"#;
+    g.host = LuaHost::from_sources([("scripts/a.luau", script)])
+        .unwrap()
+        .with_print(move |l| sink.lock().unwrap().push(l.to_string()));
+    let mut tree = std::mem::take(&mut g.tree);
+    tree.flush(&mut g.servers());
+    assert_eq!(tree.take_script_errors(), Vec::<String>::new());
+    let said = said.lock().unwrap();
+    assert_eq!(
+        said[..8],
+        [
+            "true\ttrue\ttrue",
+            "false\ttrue\ttrue",
+            "nil\ttrue",
+            "true",
+            "2",
+            "nil",
+            "nil\tnil",
+            "`set_cost`: a cost is from 0 to 1000, not -1",
+        ]
+    );
+}
+
+/// A `NavAgent2D` in a script (ADR-165): sent, sent after a node, stopped,
+/// and heard. Another script's own `blocked` signal still works.
+#[test]
+fn a_script_sends_an_agent() {
+    let mut tree = rooted("scripts/a.luau");
+    let root = tree.root().unwrap();
+    let mut map = ember_scene::NavMap2D::new();
+    (map.size, map.cell_size, map.agent_radius) = (Vec2::new(200.0, 100.0), 10.0, 5.0);
+    let map = tree.insert(map);
+    tree.attach(map, root).unwrap();
+    let guard = tree.insert(Node2D::default().at(Vec2::new(20.0, 50.0)));
+    tree.get_mut(guard).unwrap().set_name("Guard".into());
+    tree.attach(guard, root).unwrap();
+    let agent = tree.insert(ember_scene::NavAgent2D::new());
+    tree.attach(agent, guard).unwrap();
+    let mut g = Game::new(tree, &[]);
+    let said = Arc::new(Mutex::new(Vec::new()));
+    let sink = said.clone();
+    let script = r#"
+signals = { "blocked" }
+function ready(self)
+  self.agent = self:get_node("Guard/NavAgent2D")
+  self:connect(self.agent, "arrived", "on_arrived")
+  self:connect(self.agent, "blocked", "on_blocked")
+  self:connect(self, "blocked", "on_own")
+  self:emit("blocked", 7)
+  self.agent:go_to(vec2(120, 50))
+  print(self.agent:is_walking(), #self.agent:way(), self.agent:problem() == "")
+end
+function on_own(self, n) print("own", n) end
+function on_arrived(self)
+  print("arrived", self.agent:is_walking(), self:get_node("Guard").position.x > 110)
+  self.agent:go_to(vec2(900, 50))
+end
+function on_blocked(self)
+  print("blocked", self.agent:is_blocked(), self.agent:problem() ~= "")
+  self.agent:stop()
+  print(self.agent:is_blocked())
+  self.agent:follow("../../Nobody")
+end
+"#;
+    g.host = LuaHost::from_sources([("scripts/a.luau", script)])
+        .unwrap()
+        .with_print(move |l| sink.lock().unwrap().push(l.to_string()));
+    let mut tree = std::mem::take(&mut g.tree);
+    for _ in 0..120 {
+        tree.physics_process(&mut g.servers(), 1.0 / 60.0);
+    }
+    let errors = tree.take_script_errors();
+    assert!(
+        errors.len() == 1 && errors[0].contains("no node at"),
+        "{errors:?}"
+    );
+    assert_eq!(
+        *said.lock().unwrap(),
+        [
+            "true\t0\ttrue",
+            "own\t7",
+            "arrived\tfalse\ttrue",
+            "blocked\ttrue\ttrue",
+            "false",
+        ]
+    );
+}
+
 #[test]
 fn a_seed_makes_math_random_draw_the_same_numbers() {
     let draws = |seed: u32| {

@@ -38,6 +38,11 @@ pub(crate) fn to_cells(tree: &NodeTree, id: NodeId) -> Affine2 {
     let corner = tree
         .get_as::<Matter2D>(id)
         .map_or(Vec2::ZERO, |m| m.corner());
+    to_cells_of(tree, id, corner)
+}
+
+/// The same where the box of pixels begins at `corner` of the node `id`.
+pub(crate) fn to_cells_of(tree: &NodeTree, id: NodeId, corner: Vec2) -> Affine2 {
     Affine2::from_translation(-corner) * tree.global_transform(id).inverse()
 }
 

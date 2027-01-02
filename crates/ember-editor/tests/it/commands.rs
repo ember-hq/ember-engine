@@ -241,7 +241,9 @@ fn addable_classes_come_from_the_class_db() {
                     "KinematicBody2D",
                     "RigidBody2D",
                     "HingeJoint2D",
-                    "WeldJoint2D"
+                    "WeldJoint2D",
+                    "NavMap2D",
+                    "NavAgent2D"
                 ]
             ),
             ("UI", vec!["CanvasLayer"]),

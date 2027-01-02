@@ -102,7 +102,7 @@ engine 0.6.1.
 | | |
 |---|---|
 | **Drawing** | Sprites and Aseprite files, tile maps, parallax, particles, [lights with shadows](docs/guides/lights.md), [normal maps](docs/guides/normal-maps.md), shaders and [screen passes](docs/guides/screen-passes.md), a [pixel-perfect camera](docs/guides/pixel-perfect-camera.md) |
-| **Worlds** | [Rigid bodies](docs/guides/physics.md), [sprites you can cut](docs/guides/carving.md), [endless tile maps](docs/guides/tile-editing.md), [worlds made from a seed](docs/guides/procedural-generation.md), [weather](docs/guides/weather.md), [live matter](docs/guides/matter.md) |
+| **Worlds** | [Rigid bodies](docs/guides/physics.md), [finding a way](docs/guides/finding-a-way.md), [sprites you can cut](docs/guides/carving.md), [endless tile maps](docs/guides/tile-editing.md), [worlds made from a seed](docs/guides/procedural-generation.md), [weather](docs/guides/weather.md), [live matter](docs/guides/matter.md) |
 | **Playing** | Keyboard, mouse, gamepads and [touch](docs/guides/touch-controls.md) as named actions; saves with backups; sound; UI nodes |
 | **Editor** | Scenes, scripts, sprites and tiles in one window; undo for everything; Play with a live inspector, a console and a profiler; [recovery after a crash](docs/guides/autosave.md); [plugins](docs/guides/plugins.md) |
 | **Tools** | [Tests for your game](docs/guides/testing-games.md), pictures of a scene with no window, [frame times](docs/guides/performance.md), and an [MCP bridge](crates/ember-editor/BRIDGE.md) that lets an AI assistant work in the open editor |

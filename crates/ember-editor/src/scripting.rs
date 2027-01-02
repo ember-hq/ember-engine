@@ -340,6 +340,10 @@ impl SceneEditor for Workspace {
         crate::typecheck::report(&self.dir, &self.classes, path).map(Variant::Array)
     }
 
+    fn find_path(&mut self, args: &crate::animations::Args) -> Result<Variant, String> {
+        crate::ways::find_path(self.doc()?.tree(), &self.classes, args, false)
+    }
+
     fn find_in_project(&mut self, args: &crate::animations::Args) -> Result<Variant, String> {
         crate::find::script_find(&self.dir, args)
     }

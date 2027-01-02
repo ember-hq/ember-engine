@@ -17,12 +17,14 @@
 //! | [`AudioPlayer`] | plays one sound clip |
 //! | [`MusicPlayer`] | loops a music clip, with fades |
 //! | [`CollisionShape2D`] | gives its parent a rectangle, circle, capsule or polygon (ADR-070) |
-//! | [`Area2D`] | reports bodies entering and leaving ([`BodyEntered`], [`BodyExited`]) |
+//! | [`Area2D`] | reports bodies entering and leaving ([`BodyEntered`], [`BodyExited`]), and other areas ([`AreaEntered`], [`AreaExited`]) |
 //! | [`StaticBody2D`] | a wall or floor other things meet |
 //! | [`KinematicBody2D`] | moved by code: `move_and_slide`, `is_on_floor` |
 //! | [`RigidBody2D`] | moved by the physics: falls, rolls, stacks, bounces (v0.5 P1) |
 //! | [`HingeJoint2D`] | pins two bodies so they turn around it; breaks ([`JointBroken`]) |
 //! | [`WeldJoint2D`] | glues two bodies; breaks ([`JointBroken`]) |
+//! | [`NavMap2D`] | knows where one can walk, and finds the way (ADR-165) |
+//! | [`NavAgent2D`] | walks its parent over a `NavMap2D`, clear of the others ([`AgentArrived`], [`AgentBlocked`]) |
 //! | [`Tween`] | animates one property of a node, then emits [`TweenFinished`] |
 //! | [`AnimationPlayer`] | plays the keyed animations of a `.eanim` file |
 //! | [`Skeleton2D`] | one character made of parts, drawn together |
@@ -62,6 +64,8 @@ mod light;
 mod matter;
 mod matter_glow;
 mod mesh;
+pub(crate) mod nav;
+pub(crate) mod nav_agent;
 mod nine_patch;
 mod parallax;
 mod particles;
@@ -96,14 +100,16 @@ pub use label::{Label2D, TextAlign};
 pub use light::{Darkness2D, Light2D, Occluder2D};
 pub use matter::{Matter2D, MatterEvent};
 pub use mesh::{Mesh2D, MeshFile, skeleton_of, to_skeleton};
+pub use nav::{Diagonals, NavMap2D, NavMode};
+pub use nav_agent::{AgentArrived, AgentBlocked, NavAgent2D};
 pub use nine_patch::{NinePatch, SliceFill, SliceMargins, draw_nine_slices, nine_slices};
 pub(crate) use parallax::rect_in_space;
 pub use parallax::{MAX_COPIES, Parallax, ParallaxLayer, ParallaxView};
 pub use particles::{Dot, EmissionShape, GroundHit, Particles2D, ParticlesFinished};
 pub use path::{Path2D, PathEnded, PathFollow2D};
 pub use physics::{
-    Area2D, BodyEntered, BodyExited, CollisionObject2D, CollisionShape2D, CollisionShapeKind,
-    KinematicBody2D, SlideCollision, StaticBody2D,
+    Area2D, AreaEntered, AreaExited, BodyEntered, BodyExited, CollisionObject2D, CollisionShape2D,
+    CollisionShapeKind, KinematicBody2D, SlideCollision, StaticBody2D,
 };
 pub use plain::PlainNode;
 pub use procgen::{

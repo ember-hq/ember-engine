@@ -10,10 +10,10 @@ use crate::host::Shared;
 use crate::node::{NodeHandle, located, node_arg};
 use ember_core::Variant;
 use ember_scene::{
-    AnimatedSprite, AnimationPlayer, AudioPlayer, Bone2D, Camera2D, CarvableSprite, ChunkedTileMap,
-    Decals2D, FrameTarget, Grains2D, HingeJoint2D, Matter2D, MusicPlayer, Node, NoiseLayer,
-    PackedScene, Particles2D, PlayOptions, RigidBody2D, Scatter2D, Sky2D, SurfaceLayer2D, TileMap,
-    Timer, Tween, WeldJoint2D, WorldSeedNode,
+    AnimatedSprite, AnimationPlayer, Area2D, AudioPlayer, Bone2D, Camera2D, CarvableSprite,
+    ChunkedTileMap, Decals2D, FrameTarget, Grains2D, HingeJoint2D, Matter2D, MusicPlayer,
+    NavAgent2D, NavMap2D, Node, NoiseLayer, PackedScene, Particles2D, PlayOptions, RigidBody2D,
+    Scatter2D, Sky2D, SurfaceLayer2D, TileMap, Timer, Tween, WeldJoint2D, WorldSeedNode,
 };
 use glam::Vec2;
 use mlua::{AnyUserData, IntoLua, Lua, Table, Value, Vector};
@@ -122,6 +122,9 @@ const BY_CLASS: &[(&str, &[&str])] = &[
     ("SurfaceLayer2D", SURFACE),
     ("Matter2D", MATTER),
     ("Grains2D", GRAINS),
+    ("NavMap2D", NAV),
+    ("NavAgent2D", AGENT),
+    ("Area2D", &["overlapping_areas"]),
     (
         "RigidBody2D",
         &[
@@ -222,6 +225,27 @@ const GRAINS: &[&str] = &[
     "count_grains",
 ];
 
+/// A `NavMap2D`'s (ADR-165): where one can walk, and the way there.
+const NAV: &[&str] = &[
+    "refresh",
+    "set_cost",
+    "path",
+    "path_near",
+    "can_walk",
+    "nearest",
+];
+
+/// A `NavAgent2D`'s (ADR-165): where it is sent, and how it gets on.
+const AGENT: &[&str] = &[
+    "go_to",
+    "follow",
+    "stop",
+    "is_walking",
+    "is_blocked",
+    "way",
+    "problem",
+];
+
 /// `node`'s class among [`BY_CLASS`].
 fn class_of(node: &dyn Node) -> Option<&'static str> {
     let n = node.as_any();
@@ -243,6 +267,9 @@ fn class_of(node: &dyn Node) -> Option<&'static str> {
         _ if n.is::<SurfaceLayer2D>() => "SurfaceLayer2D",
         _ if n.is::<Matter2D>() => "Matter2D",
         _ if n.is::<Grains2D>() => "Grains2D",
+        _ if n.is::<NavMap2D>() => "NavMap2D",
+        _ if n.is::<NavAgent2D>() => "NavAgent2D",
+        _ if n.is::<Area2D>() => "Area2D",
         _ if n.is::<RigidBody2D>() => "RigidBody2D",
         _ if n.is::<HingeJoint2D>() => "HingeJoint2D",
         _ if n.is::<WeldJoint2D>() => "WeldJoint2D",
@@ -391,6 +418,8 @@ pub(crate) fn table(shared: &Rc<Shared>) -> mlua::Result<Table> {
                 } else if let Some(x) = cast::<AnimatedSprite>(n) {
                     x.stop();
                 } else if let Some(x) = cast::<AudioPlayer>(n) {
+                    x.stop();
+                } else if let Some(x) = cast::<NavAgent2D>(n) {
                     x.stop();
                 } else {
                     cast::<MusicPlayer>(n)?.stop();
@@ -585,6 +614,19 @@ pub(crate) fn table(shared: &Rc<Shared>) -> mlua::Result<Table> {
             Ok(Value::Table(t))
         })?,
     )?;
+    // The areas in an `Area2D` (ADR-165), without those freed since.
+    let s = shared.clone();
+    t.raw_set(
+        "overlapping_areas",
+        lua.create_function(move |lua, ud: AnyUserData| {
+            let mut ids = on(lua, &ud, "overlapping_areas", |n| {
+                cast::<Area2D>(n).map(|a| a.overlapping_areas().to_vec())
+            })?;
+            s.with_ctx(|ctx, _| ids.retain(|id| ctx.tree().contains(*id)))?;
+            crate::api::nodes(lua, &s, ids)
+        })?,
+    )?;
+
     // A `RigidBody2D`'s pushes (v0.5 P1), applied at the next step.
     type Push = fn(&mut RigidBody2D, Vec2, Option<Vec2>);
     let pushes: [(&str, Push); 2] = [
@@ -765,6 +807,8 @@ pub(crate) fn table(shared: &Rc<Shared>) -> mlua::Result<Table> {
     matter(shared, &t)?;
     firewood(shared, &t)?;
     grains(shared, &t)?;
+    nav(shared, &t)?;
+    agent(shared, &t)?;
 
     // --- CarvableSprite (v0.5 C1): world positions in, a frame's catch-up out ---
 
@@ -2117,6 +2161,141 @@ fn surface(lua: &Lua, t: &Table) -> mlua::Result<()> {
         lua.create_function(|lua, (ud, col): (AnyUserData, f64)| {
             let col = cell(lua, "column_x", col)?;
             layer(lua, &ud, "column_x", |l| l.column_x(col))
+        })?,
+    )?;
+    Ok(())
+}
+
+// --- Ways (ADR-165) ---
+
+/// Runs `f` on the `NavMap2D` of `ud`, up to date with the scene.
+fn on_nav<R>(
+    lua: &Lua,
+    shared: &Rc<Shared>,
+    ud: &AnyUserData,
+    method: &str,
+    f: impl FnOnce(&mut NavMap2D) -> R,
+) -> mlua::Result<R> {
+    let id = id_of(lua, ud, method)?;
+    shared.with_ctx(|ctx, frame| {
+        // SAFETY: the running frame's node, lent by `LuaHost::run` for as
+        // long as the frame is set; the borrow ends with the call, which
+        // runs no Lua.
+        ctx.read_nav_map(id, unsafe { &mut *frame.node });
+    })?;
+    on(lua, ud, method, |n| cast::<NavMap2D>(n).map(f))
+}
+
+fn agent(shared: &Rc<Shared>, t: &Table) -> mlua::Result<()> {
+    let lua = &shared.lua;
+    t.raw_set(
+        "go_to",
+        lua.create_function(|lua, (ud, at): (AnyUserData, Vector)| {
+            on(lua, &ud, "go_to", |n| {
+                cast::<NavAgent2D>(n).map(|a| a.go_to(Vec2::new(at.x(), at.y())))
+            })
+        })?,
+    )?;
+    let s = shared.clone();
+    t.raw_set(
+        "follow",
+        lua.create_function(move |lua, (ud, node): (AnyUserData, Value)| {
+            let id = id_of(lua, &ud, "follow")?;
+            let node = node_arg(&s, lua, id, &node)?;
+            on(lua, &ud, "follow", |n| {
+                cast::<NavAgent2D>(n).map(|a| a.follow(node))
+            })
+        })?,
+    )?;
+    type Asks = fn(&NavAgent2D) -> bool;
+    let asks: [(&str, Asks); 2] = [
+        ("is_walking", NavAgent2D::is_walking),
+        ("is_blocked", NavAgent2D::is_blocked),
+    ];
+    for (name, ask) in asks {
+        t.raw_set(
+            name,
+            lua.create_function(move |lua, ud: AnyUserData| {
+                on(lua, &ud, name, |n| cast::<NavAgent2D>(n).map(|a| ask(a)))
+            })?,
+        )?;
+    }
+    t.raw_set(
+        "way",
+        lua.create_function(|lua, ud: AnyUserData| {
+            let way = on(lua, &ud, "way", |n| {
+                cast::<NavAgent2D>(n).map(|a| a.way().to_vec())
+            })?;
+            lua.create_sequence_from(way.into_iter().map(|p| Vector::new(p.x, p.y, 0.0)))
+        })?,
+    )?;
+    t.raw_set(
+        "problem",
+        lua.create_function(|lua, ud: AnyUserData| {
+            on(lua, &ud, "problem", |n| {
+                cast::<NavAgent2D>(n).map(|a| a.problem().to_string())
+            })
+        })?,
+    )?;
+    Ok(())
+}
+
+fn nav(shared: &Rc<Shared>, t: &Table) -> mlua::Result<()> {
+    let lua = &shared.lua;
+    let place = |v: Vector| Vec2::new(v.x(), v.y());
+    let vector = |p: Vec2| Vector::new(p.x, p.y, 0.0);
+    t.raw_set(
+        "refresh",
+        lua.create_function(
+            move |lua, (ud, center, size): (AnyUserData, Option<Vector>, Option<Vector>)| {
+                on(lua, &ud, "refresh", |n| {
+                    let map = cast::<NavMap2D>(n)?;
+                    match center {
+                        Some(at) => map.refresh_at(place(at), size.map_or(Vec2::ZERO, place)),
+                        None => map.refresh(),
+                    }
+                    Some(())
+                })
+            },
+        )?,
+    )?;
+    t.raw_set(
+        "set_cost",
+        lua.create_function(
+            move |lua, (ud, center, size, cost): (AnyUserData, Vector, Vector, f32)| {
+                on(lua, &ud, "set_cost", |n| {
+                    cast::<NavMap2D>(n).map(|m| m.set_cost(place(center), place(size), cost))
+                })?
+                .map_err(|e| located(lua, format!("`set_cost`: {e}")))
+            },
+        )?,
+    )?;
+    type Find = fn(&mut NavMap2D, Vec2, Vec2) -> Option<Vec<Vec2>>;
+    let finds: [(&str, Find); 2] = [("path", NavMap2D::path), ("path_near", NavMap2D::path_near)];
+    for (name, find) in finds {
+        let s = shared.clone();
+        t.raw_set(
+            name,
+            lua.create_function(move |lua, (ud, from, to): (AnyUserData, Vector, Vector)| {
+                let way = on_nav(lua, &s, &ud, name, |m| find(m, place(from), place(to)))?;
+                way.map(|way| lua.create_sequence_from(way.into_iter().map(vector)))
+                    .transpose()
+            })?,
+        )?;
+    }
+    let s = shared.clone();
+    t.raw_set(
+        "can_walk",
+        lua.create_function(move |lua, (ud, at): (AnyUserData, Vector)| {
+            on_nav(lua, &s, &ud, "can_walk", |m| m.can_walk(place(at)))
+        })?,
+    )?;
+    let s = shared.clone();
+    t.raw_set(
+        "nearest",
+        lua.create_function(move |lua, (ud, at): (AnyUserData, Vector)| {
+            let found = on_nav(lua, &s, &ud, "nearest", |m| m.nearest(place(at)))?;
+            Ok(found.map(vector))
         })?,
     )?;
     Ok(())

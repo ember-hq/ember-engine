@@ -7,7 +7,7 @@ use ember_assets::AssetServer;
 use ember_core::math::Rect;
 use ember_core::{Color, MainLoop, Variant};
 use ember_editor::Document;
-use ember_editor::app::{EditorApp, Inspector, PropRow, build_app_tree, panel};
+use ember_editor::app::{EditorApp, Inspector, PropRow, build_app_tree, panel, prop_row};
 use ember_input::{Input, InputSink, Key};
 use ember_scene::{NodeId, SceneLoop};
 use ember_servers::{MockAudio, MockRenderer};
@@ -36,6 +36,7 @@ const SCENE: &str = r#"(
             parent: ".",
             properties: {"collision_mask": Int(4)},
         ),
+        (name: "Nav", class: "NavMap2D", parent: "."),
     ],
 )"#;
 
@@ -759,4 +760,39 @@ fn layers_are_boxes_and_a_number_past_the_last() {
     assert_eq!(prop(&e, "Zone", "collision_mask"), Variant::Int(256));
     let (id, _) = boxes(&e, "collision_mask");
     assert!(!e.tree.get(id).unwrap().visible());
+}
+
+/// A `NavMap2D` (ADR-165): numbers, lists, layers and the outline's corners.
+#[test]
+fn a_map_to_walk_on_is_set_in_its_rows() {
+    let mut e = editor();
+    select(&mut e, "Nav");
+    for (key, text) in [
+        ("cell_size", "12"),
+        ("agent_radius", "5"),
+        ("outline", "0, 0; 90, 0; 40.5, 60"),
+    ] {
+        let field = inspector(&e).fields(key)[0];
+        type_enter(&mut e, field, text);
+    }
+    assert_eq!(prop(&e, "Nav", "cell_size"), Variant::Float(12.0));
+    assert_eq!(prop(&e, "Nav", "agent_radius"), Variant::Float(5.0));
+    let corners = [(0.0, 0.0), (90.0, 0.0), (40.5, 60.0)];
+    assert_eq!(
+        prop(&e, "Nav", "outline"),
+        Variant::Array(corners.map(|(x, y)| Variant::Vec2(Vec2::new(x, y))).into())
+    );
+    for key in ["mode", "diagonals"] {
+        assert!(
+            matches!(row(&e, key).editor, Some(prop_row::RowEditor::Cycle(..))),
+            "{key}"
+        );
+    }
+    let (_, b) = boxes(&e, "collision_mask");
+    let r = b.cell(1);
+    let at = Vec2::new(r.x + r.w / 2.0, r.y + r.h / 2.0);
+    step(&mut e, mouse(at, true, true, false, &[]));
+    step(&mut e, mouse(at, false, false, true, &[]));
+    idle(&mut e);
+    assert_eq!(prop(&e, "Nav", "collision_mask"), Variant::Int(3));
 }

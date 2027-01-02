@@ -64,6 +64,31 @@ pub fn class_icon(class: &str, placed: bool) -> Icon {
     Icon::for_class(class).unwrap_or(if placed { Icon::Node2D } else { Icon::Node })
 }
 
+/// What the editor draws for a node class: as [`class_icon`], or one of
+/// [`More`] for a class that came after `Icon` was settled.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub(crate) enum Picture {
+    Icon(Icon),
+    More(More, NodeKind),
+}
+
+impl Picture {
+    pub(crate) fn kind(self) -> Option<NodeKind> {
+        match self {
+            Self::Icon(icon) => icon.kind(),
+            Self::More(_, kind) => Some(kind),
+        }
+    }
+}
+
+pub(crate) fn class_picture(class: &str, placed: bool) -> Picture {
+    match class {
+        "NavAgent2D" => Picture::More(More::NavAgent, NodeKind::Physics),
+        "NavMap2D" => Picture::More(More::NavMap, NodeKind::Physics),
+        _ => Picture::Icon(class_icon(class, placed)),
+    }
+}
+
 /// The icon sheet, loaded as a texture.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct IconSheet {
@@ -100,6 +125,14 @@ impl IconSheet {
     /// Where `icon` is in this sheet.
     pub fn image(&self, icon: Icon) -> IconImage {
         IconImage::new(self.texture, cell_rect(icon, self.scale))
+    }
+
+    /// Where a class's picture is in this sheet.
+    pub(crate) fn picture(&self, picture: Picture) -> IconImage {
+        match picture {
+            Picture::Icon(icon) => self.image(icon),
+            Picture::More(icon, _) => self.more(icon),
+        }
     }
 
     /// One of the icons [`Icon`] does not name.
@@ -204,6 +237,8 @@ mod tests {
             let icon = Icon::for_class(class)
                 .unwrap_or_else(|| panic!("{class} has no icon in assets/icons/nodes"));
             assert!(icon.kind().is_some(), "{class}");
+            // A picture of its own is tinted as the one it stood in for.
+            assert_eq!(class_picture(class, true).kind(), icon.kind(), "{class}");
         }
         assert_eq!(
             Icon::for_class("Sprite").and_then(Icon::kind),

@@ -379,6 +379,10 @@ impl EditorApp {
         // The same width on screen at any zoom.
         let width = preview::screen_unit(world, glam::Affine2::IDENTITY);
         if self.running_view.shapes {
+            let low = world.screen_to_world(corner);
+            let high = world.screen_to_world(corner + picture);
+            let shown = Rect::from_min_size(low.min(high), (high - low).abs());
+            super::nav_view::draw_game(r, tree, shown, width);
             for outline in tree.collision_outlines() {
                 let colour = outline_colour(outline.kind, outline.touching);
                 let points = &outline.points;

@@ -274,6 +274,7 @@ impl EditorApp {
             "pause" => self.bridge_pause(args, who),
             "start_task" => self.bridge_start_task(args, who),
             "review" => self.bridge_review(),
+            "find_path" => self.bridge_find_path(args),
             "check_scripts" => self.bridge_check_scripts(args),
             "find" => self.bridge_find_text(args, ctx.tree()),
             "replace" if self.game_here() && super::review_view::replaces(args) => {
@@ -549,6 +550,26 @@ impl EditorApp {
     }
 
     /// The node at `path` (`.` or empty: the root; `Room/Shelves`).
+    /// `find_path`: in the running game as it is now, else in the scene.
+    fn bridge_find_path(&self, args: &Value) -> Reply {
+        let args = args_of(args)?;
+        let tree = match &self.play {
+            Some(play) => play.tree(),
+            None if self.game_here() => {
+                return Err("the game is stopped in a script: let it go on first".into());
+            }
+            None => self.doc.tree(),
+        };
+        let found = crate::ways::find_path(tree, self.doc.classes(), &args, self.play.is_some())?;
+        let mut found = super::review_view::json_of(&found);
+        found["in"] = json!(if self.play.is_some() {
+            "the running game"
+        } else {
+            "the open scene"
+        });
+        Ok(found)
+    }
+
     fn bridge_find(&self, path: &str) -> Result<NodeId, String> {
         let p = path.trim().trim_start_matches("./");
         let p = if p == "." { "" } else { p };

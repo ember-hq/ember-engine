@@ -46,7 +46,7 @@ use super::{
     CommandRequested, EditorApp, EditorCommand, EditorLayout, NodeSelected, TAB_H, add, node_mut,
     pin_panel, place, set_visible,
 };
-use crate::icons::{Icon, IconSheet, class_icon};
+use crate::icons::{Icon, IconSheet, class_picture};
 use crate::{Document, Shift};
 use ember_core::Color;
 use ember_core::math::Rect;
@@ -1960,11 +1960,11 @@ fn class_icon_for(
     placed: bool,
     tinted: bool,
 ) -> Option<ButtonIcon> {
-    let icon = class_icon(class, placed);
+    let icon = class_picture(class, placed);
     Some(ButtonIcon {
         size: ROW_ICON,
         tint: icon.kind().filter(|_| tinted).map(|k| k.color()),
-        ..ButtonIcon::new(sheet?.image(icon))
+        ..ButtonIcon::new(sheet?.picture(icon))
     })
 }
 

@@ -49,7 +49,7 @@ use super::{
     CommandRequested, Edit, EditorApp, EditorCommand, EditorLayout, PropertyEdited, TAB_H, add,
     node_mut, pin_panel, place, set_button, set_field, set_label, set_visible,
 };
-use crate::icons::{Icon, IconSheet, class_icon};
+use crate::icons::{Icon, IconSheet, class_picture};
 use crate::{Document, value};
 use ember_core::procgen::WorldSeed;
 use ember_core::{Color, Variant};
@@ -1392,7 +1392,7 @@ impl Inspector {
         let Some((class, placed)) = class else {
             return;
         };
-        let icon = class_icon(class, placed);
+        let icon = class_picture(class, placed);
         let colour = icon
             .kind()
             .map_or(style::palette().text_secondary, |k| k.color());
@@ -1403,7 +1403,7 @@ impl Inspector {
                     size: 24.0,
                     only: true,
                     tint: Some(colour),
-                    ..ButtonIcon::new(sheet.image(icon))
+                    ..ButtonIcon::new(sheet.picture(icon))
                 };
                 if b.icon != Some(want) {
                     b.set_icon(Some(want));

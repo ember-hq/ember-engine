@@ -1,6 +1,7 @@
 //! Handles on the selection (v0.3 E3, ADR-073; v0.4 D7.5b): move,
 //! rotate and scale any `Node2D`, resize collision and drawn shapes, drag
-//! the points of a `Path2D` or an `Occluder2D` (ADR-105) and a
+//! the points of a `Path2D` or an `Occluder2D` (ADR-105), a
+//! `NavMap2D`'s corners (ADR-165) and a
 //! `Camera2D`'s limits. A drag changes the document through a gesture
 //! ([`Document::gesture_set`]) and lands as one undo step, however many
 //! nodes it moves.
@@ -35,6 +36,7 @@
 //! rest of a multi-selection `gizmo_multi`.
 
 use super::EditorLayout;
+use super::nav_view;
 use super::preview::{node_box, outline_box, pick, preview_camera};
 use super::style;
 use crate::Document;
@@ -329,6 +331,11 @@ pub fn handles_for(
                 Handle::Point(1),
                 camera.world_to_screen(at + Vec2::new(reach, 0.0)),
             ));
+        }
+        if let Some((corners, _)) = nav_view::corners(doc, id) {
+            for (i, &at) in corners.iter().enumerate() {
+                out.push((Handle::Point(i), camera.world_to_screen(at)));
+            }
         }
         if let Some((points, _)) = points_of(doc, id) {
             for (i, &point) in points.iter().enumerate() {
@@ -634,6 +641,11 @@ pub fn cursor(
         (None, Some(Hover::Node(_))) => return CursorIcon::Pointer,
         (None, None) => return CursorIcon::Default,
     };
+    if let Handle::Point(i) = handle
+        && ids.first().is_some_and(|id| is_map_box(doc, *id))
+    {
+        return nav_view::corner_cursor(i);
+    }
     let mode = drag.map_or(mode, |d| d.mode);
     let along = |h: Handle| {
         let pivot = frame(doc, ids).map(|f| camera.world_to_screen(f.pivot));
@@ -659,6 +671,11 @@ pub fn cursor(
         Handle::ScaleBoth => CursorIcon::ResizeNwse,
         Handle::ScaleX | Handle::ScaleY | Handle::Size | Handle::Radius => along(handle),
     }
+}
+
+/// A `NavMap2D` that is a rectangle: its points are that one's corners.
+fn is_map_box(doc: &Document, id: NodeId) -> bool {
+    nav_view::corners(doc, id).is_some_and(|(_, whole)| whole)
 }
 
 /// The resize arrows nearest the screen direction `dir` (y down).
@@ -777,6 +794,8 @@ pub struct Drag {
     /// drag past half a turn keeps going.
     turned: f32,
     last_angle: Option<f32>,
+    /// It drags a corner of a `NavMap2D`'s rectangle.
+    sizes: bool,
 }
 
 impl Drag {
@@ -835,6 +854,8 @@ impl Drag {
             readout: None,
             turned: 0.0,
             last_angle: None,
+            sizes: matches!(handle, Handle::Point(_))
+                && live.first().is_some_and(|id| is_map_box(doc, *id)),
         }
     }
 
@@ -865,6 +886,7 @@ impl Drag {
     pub fn done_text(&self) -> String {
         let what = match self.handle {
             Handle::Size | Handle::Radius => "Resized",
+            Handle::Point(_) if self.sizes => "Resized",
             Handle::Point(_) => "Moved the point",
             Handle::LimitMin | Handle::LimitMax => "Moved the limit",
             Handle::BoneTip => "Shaped the bone",
@@ -1138,6 +1160,36 @@ impl Drag {
                     detail: None,
                 }
             }
+            Handle::Point(i) if nav_view::corners(doc, first.id).is_some() => {
+                let Some((mut corners, whole)) = nav_view::corners(doc, first.id) else {
+                    return;
+                };
+                moved = 1;
+                let to = snap_to(now);
+                if whole {
+                    let Some((place, size)) = nav_view::resized(&corners, i, to) else {
+                        return;
+                    };
+                    let place = first.parent.inverse().transform_point2(place);
+                    let _ = doc.gesture_set(first.id, "position", &Variant::Vec2(place));
+                    let _ = doc.gesture_set(first.id, "size", &Variant::Vec2(size));
+                    Readout {
+                        text: format!("{} × {}", num(size.x), num(size.y)),
+                        detail: None,
+                    }
+                } else {
+                    let at = doc.tree().global_position(first.id);
+                    if let Some(p) = corners.get_mut(i) {
+                        *p = to;
+                    }
+                    let outline = corners.iter().map(|p| Variant::Vec2(*p - at)).collect();
+                    let _ = doc.gesture_set(first.id, "outline", &Variant::Array(outline));
+                    Readout {
+                        text: format!("Point {}: {}", i + 1, pair(to - at)),
+                        detail: None,
+                    }
+                }
+            }
             Handle::Point(i) => {
                 let local = doc
                     .tree()
@@ -1323,6 +1375,12 @@ pub fn draw(
         for pair in line.windows(2) {
             r.draw_line(pair[0], pair[1], 1.0, p.gizmo_point);
         }
+        if let Some((corners, false)) = nav_view::corners(doc, id) {
+            let line: Vec<Vec2> = corners.iter().map(|c| camera.world_to_screen(*c)).collect();
+            for (i, &a) in line.iter().enumerate() {
+                r.draw_line(a, line[(i + 1) % line.len()], 1.0, p.gizmo_point);
+            }
+        }
     }
     let frame = frame(doc, ids);
     let pivot = frame.map(|f| camera.world_to_screen(f.pivot));
@@ -1334,6 +1392,7 @@ pub fn draw(
         r.draw_circle_outline(c, RING, if ring { 3.0 } else { 2.0 }, colour);
     }
     let both = on(Handle::MoveBoth);
+    let corners = ids.first().is_some_and(|id| is_map_box(doc, *id));
     for (handle, at) in handles_for(doc, ids, view.mode, &camera) {
         let hot = on(handle);
         match (handle, pivot, frame) {
@@ -1380,7 +1439,9 @@ pub fn draw(
                     lit(p.accent, hot),
                 );
             }
-            (Handle::Size | Handle::Radius, _, _) => {
+            (Handle::Size | Handle::Radius, _, _) | (Handle::Point(_), _, _)
+                if !matches!(handle, Handle::Point(_)) || corners =>
+            {
                 let s = if hot { 5.0 } else { 4.0 };
                 let rect = Rect::new(at.x - s, at.y - s, 2.0 * s, 2.0 * s);
                 r.draw_rect(rect, lit(p.gizmo_shape, hot));

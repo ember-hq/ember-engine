@@ -31,6 +31,8 @@
 //! | `audio.set_master_volume(v)` / `audio.master_volume()` | every sound, 0..1 |
 //! | `audio.set_group_volume(g, v)` / `audio.group_volume(g)` | one volume group |
 //! | `physics.ray(from, to, mask?)` | the first body on a line, where and on which side |
+//! | `physics.at_point(p, opts?)` / `in_circle(c, r, opts?)` / `in_rect(c, size, opts?)` | the nodes there (ADR-165) |
+//! | `physics.cast_circle(from, to, r, opts?)` / `cast_rect(from, to, size, opts?)` | the first thing it meets on its way, as `ray` |
 //! | `replay.record()` / `replay.save(name?)` | keep the run's input, then save it as a replay (ADR-161) |
 //! | `time.now()` / `time.delta()` / `time.frame()` | the tree's clock |
 //! | `time.real_delta()` / `time.real_now()` | real seconds, the time scale aside (v0.5 E1) |
@@ -56,7 +58,8 @@ use crate::ScriptVm;
 use crate::host::Shared;
 use crate::node::{NodeHandle, located};
 use ember_core::Variant;
-use ember_scene::{Hearing, SoundSource};
+use ember_scene::{Hearing, NodeId, QueryOptions, SoundSource};
+use ember_servers::physics::RayHit;
 use ember_servers::{AudioServer, PlayOptions, SoundId};
 use glam::Vec2;
 use mlua::{AnyUserData, FromLua, Function, Lua, Table, UserData, UserDataMethods, Value, Vector};
@@ -64,6 +67,10 @@ use std::rc::{Rc, Weak};
 
 fn vector(v: Vec2) -> Vector {
     Vector::new(v.x, v.y, 0.0)
+}
+
+fn place(v: Vector) -> Vec2 {
+    Vec2::new(v.x(), v.y())
 }
 
 fn node(lua: &Lua, shared: &Rc<Shared>, id: ember_scene::NodeId) -> mlua::Result<Value> {
@@ -759,6 +766,81 @@ fn clipboard(lua: &Lua, shared: &Rc<Shared>) -> mlua::Result<Table> {
     Ok(t)
 }
 
+/// What a ray or a cast met, as a script reads it.
+fn met(
+    lua: &Lua,
+    shared: &Rc<Shared>,
+    hit: Option<(RayHit, Option<NodeId>)>,
+) -> mlua::Result<Value> {
+    let Some((hit, body)) = hit else {
+        return Ok(Value::Nil);
+    };
+    let out = lua.create_table()?;
+    out.raw_set("point", vector(hit.point))?;
+    out.raw_set("normal", vector(hit.normal))?;
+    out.raw_set("distance", hit.distance)?;
+    if let Some(id) = body {
+        out.raw_set("node", node(lua, shared, id)?)?;
+    }
+    Ok(Value::Table(out))
+}
+
+/// The options of a question to the physics (ADR-165).
+fn query_options(options: Option<&Table>) -> Result<QueryOptions, String> {
+    let mut asked = QueryOptions::default();
+    let Some(options) = options else {
+        return Ok(asked);
+    };
+    for pair in options.pairs::<Value, Value>() {
+        let (key, value) = pair.map_err(|e| e.to_string())?;
+        let key = match &key {
+            Value::String(key) => key.to_string_lossy(),
+            _ => return Err("the options are by name, as `{ mask = 2 }`".into()),
+        };
+        match (key.as_str(), &value) {
+            ("mask", value) => {
+                asked.mask = match value {
+                    Value::Integer(n) => u32::try_from(*n).ok(),
+                    Value::Number(n) if n.fract() == 0.0 && (0.0..=4294967295.0).contains(n) => {
+                        Some(*n as u32)
+                    }
+                    _ => None,
+                }
+                .ok_or("`mask` is a whole number, the layers to meet")?;
+            }
+            ("areas", Value::Boolean(on)) => asked.areas = *on,
+            ("areas", _) => return Err("`areas` is true or false".into()),
+            ("except", Value::UserData(ud)) if ud.is::<NodeHandle>() => {
+                asked.except = Some(ud.borrow::<NodeHandle>().map_err(|e| e.to_string())?.id);
+            }
+            ("except", _) => return Err("`except` is a node".into()),
+            ("angle", Value::Number(n)) => asked.angle = *n as f32,
+            ("angle", Value::Integer(n)) => asked.angle = *n as f32,
+            ("angle", _) => return Err("`angle` is a number of degrees".into()),
+            _ => {
+                return Err(format!(
+                    "there is no option `{key}` (there are `mask`, `areas`, `except`, `angle`)"
+                ));
+            }
+        }
+    }
+    Ok(asked)
+}
+
+/// [`query_options`] of the call `physics.name`.
+fn asked(lua: &Lua, name: &str, options: Option<Table>) -> mlua::Result<QueryOptions> {
+    query_options(options.as_ref()).map_err(|e| located(lua, format!("`physics.{name}`: {e}")))
+}
+
+/// A list of node handles.
+pub(crate) fn nodes(lua: &Lua, shared: &Rc<Shared>, ids: Vec<NodeId>) -> mlua::Result<Table> {
+    let list = lua.create_table_with_capacity(ids.len(), 0)?;
+    for id in ids {
+        list.raw_push(node(lua, shared, id)?)?;
+    }
+    Ok(list)
+}
+
 fn physics(lua: &Lua, shared: &Rc<Shared>) -> mlua::Result<Table> {
     let t = lua.create_table()?;
     let s = shared.clone();
@@ -769,17 +851,62 @@ fn physics(lua: &Lua, shared: &Rc<Shared>) -> mlua::Result<Table> {
                 let at = |v: Vector| Vec2::new(v.x(), v.y());
                 let hit =
                     s.with_ctx(|ctx, _| ctx.ray(at(from), at(to), mask.unwrap_or(u32::MAX)))?;
-                let Some((hit, body)) = hit else {
-                    return Ok(Value::Nil);
-                };
-                let out = lua.create_table()?;
-                out.raw_set("point", vector(hit.point))?;
-                out.raw_set("normal", vector(hit.normal))?;
-                out.raw_set("distance", hit.distance)?;
-                if let Some(id) = body {
-                    out.raw_set("node", node(lua, &s, id)?)?;
-                }
-                Ok(Value::Table(out))
+                met(lua, &s, hit)
+            },
+        )?,
+    )?;
+    let s = shared.clone();
+    t.raw_set(
+        "at_point",
+        lua.create_function(move |lua, (at, opts): (Vector, Option<Table>)| {
+            let opts = asked(lua, "at_point", opts)?;
+            let found = s.with_ctx(|ctx, _| ctx.at_point(place(at), &opts))?;
+            nodes(lua, &s, found)
+        })?,
+    )?;
+    let s = shared.clone();
+    t.raw_set(
+        "in_circle",
+        lua.create_function(
+            move |lua, (center, radius, opts): (Vector, f32, Option<Table>)| {
+                let opts = asked(lua, "in_circle", opts)?;
+                let found = s.with_ctx(|ctx, _| ctx.in_circle(place(center), radius, &opts))?;
+                nodes(lua, &s, found)
+            },
+        )?,
+    )?;
+    let s = shared.clone();
+    t.raw_set(
+        "in_rect",
+        lua.create_function(
+            move |lua, (center, size, opts): (Vector, Vector, Option<Table>)| {
+                let opts = asked(lua, "in_rect", opts)?;
+                let found = s.with_ctx(|ctx, _| ctx.in_rect(place(center), place(size), &opts))?;
+                nodes(lua, &s, found)
+            },
+        )?,
+    )?;
+    let s = shared.clone();
+    t.raw_set(
+        "cast_circle",
+        lua.create_function(
+            move |lua, (from, to, radius, opts): (Vector, Vector, f32, Option<Table>)| {
+                let opts = asked(lua, "cast_circle", opts)?;
+                let found =
+                    s.with_ctx(|ctx, _| ctx.cast_circle(place(from), place(to), radius, &opts))?;
+                met(lua, &s, found)
+            },
+        )?,
+    )?;
+    let s = shared.clone();
+    t.raw_set(
+        "cast_rect",
+        lua.create_function(
+            move |lua, (from, to, size, opts): (Vector, Vector, Vector, Option<Table>)| {
+                let opts = asked(lua, "cast_rect", opts)?;
+                let found =
+                    s.with_ctx(|ctx, _| ctx.cast_rect(place(from), place(to), place(size), &opts))?;
+                met(lua, &s, found)
             },
         )?,
     )?;

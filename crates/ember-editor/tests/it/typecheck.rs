@@ -44,6 +44,55 @@ fn a_wrong_call_is_found_and_the_templates_are_clean() {
     assert!(wrong.is_empty(), "{wrong:#?}");
 }
 
+/// The physics' questions (ADR-165), with options and without.
+#[test]
+fn the_physics_questions_are_typed() {
+    let mut check = checker();
+    check.set_file(
+        "ask.luau",
+        "local at = vector.create(1, 2)
+physics.at_point(at)
+physics.in_circle(at, 3, { mask = 2 })
+physics.in_rect(at, at, { angle = 45, except = tree.find(\"A\") })
+for _, n in physics.at_point(at, { areas = true }) do n:free() end
+local hit = physics.cast_rect(at, at, at)
+if hit then print(hit.node, hit.distance) end
+physics.in_circle(at, \"3\")
+",
+    );
+    let lines: Vec<u32> = check.check("ask.luau").iter().map(|p| p.line).collect();
+    assert_eq!(lines, [7]);
+}
+
+/// The map to walk on (ADR-165).
+#[test]
+fn the_way_is_typed() {
+    let mut check = checker();
+    check.set_file(
+        "walk.luau",
+        "--!strict
+local nav = tree.find(\"Nav\") :: NavMap2D
+local at = vector.create(1, 2)
+local way = nav:path(at, at)
+if way then print(way[1].x, #way) end
+nav:refresh()
+nav:refresh(at, at)
+nav:set_cost(at, at, 2)
+if nav:can_walk(at) then print(nav:nearest(at)) end
+nav:set_cost(at, at, \"mud\")
+local agent = tree.find(\"Agent\") :: NavAgent2D
+agent:go_to(at)
+agent:follow(nav)
+agent.speed = 40
+if agent:is_walking() then agent:stop() end
+print(agent:way()[1].x, agent:problem(), agent:is_blocked())
+agent:go_to(\"door\")
+",
+    );
+    let lines: Vec<u32> = check.check("walk.luau").iter().map(|p| p.line).collect();
+    assert_eq!(lines, [9, 16]);
+}
+
 #[test]
 fn a_games_check_editor_call_and_definitions() {
     let dir = std::env::temp_dir().join(format!("ember-editor-types-{}", std::process::id()));

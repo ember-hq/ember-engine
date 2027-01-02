@@ -71,6 +71,7 @@ pub mod sprites;
 pub mod tilesets;
 pub mod typecheck;
 pub mod value;
+pub mod ways;
 pub mod window_play;
 
 pub use document::{Clip, Command, Document, EditorError, OutlineRow, Shift};

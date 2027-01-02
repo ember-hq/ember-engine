@@ -196,6 +196,9 @@ struct PassLists {
     /// The ones the physics bookkeeping looks at (tile maps, shapes,
     /// areas), and any checked out when the lists were made.
     bodies: Arc<[NodeId]>,
+    /// The `NavMap2D`s and the `NavAgent2D`s (ADR-165).
+    nav_maps: Arc<[NodeId]>,
+    nav_agents: Arc<[NodeId]>,
 }
 
 /// Whether a node processes while the tree is paused (v0.3 U3), or at
@@ -1470,7 +1473,10 @@ impl NodeTree {
     /// pass (so a node's queries see where bodies are) and again after
     /// it; then each `Area2D` asks what it overlaps and emits
     /// `BodyEntered` / `BodyExited` (areas in tree order, bodies in id
-    /// order, exits first), and a last `flush` runs.
+    /// order, exits first), then `AreaEntered` / `AreaExited` for the
+    /// other areas in the same order, and a last `flush` runs. A
+    /// `NavMap2D` that was told to reads the scene before the pass, and
+    /// every `NavAgent2D` is steered.
     ///
     /// The time scale multiplies `fixed_dt`. While the tree is paused
     /// only `Always` nodes run, and bodies and areas are left as they
@@ -1488,6 +1494,7 @@ impl NodeTree {
         let fixed_dt = fixed_dt * self.time_scale.0;
         if self.paused {
             self.flush(servers);
+            self.steer_agents(servers, fixed_dt);
             let hook = Some(crate::script::Callback::PhysicsProcess(fixed_dt));
             self.run_pass(servers, fixed_dt, hook, |node, ctx| {
                 node.physics_process(fixed_dt, ctx)
@@ -1498,6 +1505,10 @@ impl NodeTree {
         self.flush(servers);
         self.touch_matter(servers, fixed_dt);
         self.sync_physics(servers);
+        for &id in self.pass_lists().nav_maps.clone().iter() {
+            self.read_nav_map(id, true);
+        }
+        self.steer_agents(servers, fixed_dt);
         let hook = Some(crate::script::Callback::PhysicsProcess(fixed_dt));
         self.run_pass(servers, fixed_dt, hook, |node, ctx| {
             node.physics_process(fixed_dt, ctx)
@@ -1596,6 +1607,17 @@ impl NodeTree {
         &self.physics
     }
 
+    /// The nodes the physics bookkeeping looks at, in tree order.
+    pub(crate) fn physics_nodes(&mut self) -> Arc<[NodeId]> {
+        self.pass_lists().bodies.clone()
+    }
+
+    /// The `NavAgent2D`s and the `NavMap2D`s, in tree order.
+    pub(crate) fn nav_nodes(&mut self) -> (Arc<[NodeId]>, Arc<[NodeId]>) {
+        let lists = self.pass_lists();
+        (lists.nav_agents.clone(), lists.nav_maps.clone())
+    }
+
     /// Bring the server's body shapes in step with the tree (ADR-070).
     fn sync_physics(&mut self, servers: &mut Servers) {
         let order = self.pass_lists().bodies.clone();
@@ -1627,18 +1649,20 @@ impl NodeTree {
 
     /// Areas' overlaps, stored on each `Area2D` and emitted as signals.
     fn detect_areas(&mut self, servers: &mut Servers) {
-        use crate::library::physics::{Area2D, BodyEntered, BodyExited};
+        use crate::library::physics::{Area2D, AreaEntered, AreaExited, BodyEntered, BodyExited};
         use crate::physics_world::AreaEvent;
         let order = self.pass_lists().bodies.clone();
         let mut world = std::mem::take(&mut self.physics);
         let (events, lists) = world.detect(self, &order, &*servers.physics);
+        let (met, mut others) = world.detect_areas(lists.iter().map(|(area, _)| *area));
         self.physics = world;
         for (area, bodies) in lists {
             if let Some(a) = self.get_as_mut::<Area2D>(area) {
                 a.set_overlapping(bodies);
+                a.set_overlapping_areas(others.remove(&area).unwrap_or_default());
             }
         }
-        if events.is_empty() {
+        if events.is_empty() && met.is_empty() {
             return;
         }
         let mut ctx = NodeContext::new(self, servers, NodeId::default(), 0.0);
@@ -1646,6 +1670,12 @@ impl NodeTree {
             match event {
                 AreaEvent::Entered { area, body } => ctx.emit(BodyEntered { area, body }),
                 AreaEvent::Exited { area, body } => ctx.emit(BodyExited { area, body }),
+            }
+        }
+        for event in met {
+            match event {
+                AreaEvent::Entered { area, body: other } => ctx.emit(AreaEntered { area, other }),
+                AreaEvent::Exited { area, body: other } => ctx.emit(AreaExited { area, other }),
             }
         }
     }
@@ -1686,11 +1716,23 @@ impl NodeTree {
                     || any.is::<crate::library::rigid::HingeJoint2D>()
                     || any.is::<crate::library::rigid::WeldJoint2D>()
             });
+            let only = |is: fn(&dyn std::any::Any) -> bool| -> Arc<[NodeId]> {
+                (live.iter().copied())
+                    .filter(|id| {
+                        let node = self.nodes[*id].node.as_deref();
+                        node.is_none_or(|n| is(n.as_any()))
+                    })
+                    .collect()
+            };
+            let nav_maps = only(|n| n.is::<crate::NavMap2D>());
+            let nav_agents = only(|n| n.is::<crate::NavAgent2D>());
             self.passes = Some(PassLists {
                 shape: self.shape,
                 process,
                 physics,
                 bodies,
+                nav_maps,
+                nav_agents,
             });
         }
         self.passes.as_ref().expect("just made")

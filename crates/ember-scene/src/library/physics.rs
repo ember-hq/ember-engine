@@ -12,7 +12,8 @@
 //! - An [`Area2D`] is not registered: after the pass it asks the server
 //!   what its shapes overlap, on its `collision_mask`, and emits
 //!   [`BodyEntered`] / [`BodyExited`] for the bodies that came or went
-//!   (a body that leaves the tree counts as gone).
+//!   (a body that leaves the tree counts as gone). Then the same for the
+//!   other areas, with [`AreaEntered`] / [`AreaExited`] (ADR-165).
 //!
 //! Shapes stay axis-aligned: a rotated shape keeps its unrotated box.
 //! Scale scales them (a circle by its larger axis).
@@ -38,6 +39,22 @@ pub struct BodyEntered {
 pub struct BodyExited {
     pub area: NodeId,
     pub body: NodeId,
+}
+
+/// Emitted when a shape of the area `other` starts overlapping one of
+/// `area`'s (ADR-165).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct AreaEntered {
+    pub area: NodeId,
+    pub other: NodeId,
+}
+
+/// Emitted when `other`, an area that was in `area`, no longer overlaps
+/// it, or left the tree.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct AreaExited {
+    pub area: NodeId,
+    pub other: NodeId,
 }
 
 /// A node that collision shapes attach to: it sits on the layers in
@@ -382,6 +399,10 @@ impl Node for CollisionShape2D {
 /// starts overlapping its shapes, [`BodyExited`] when it stops. It sees
 /// bodies on the layers in `collision_mask`; turning `monitoring` off
 /// lets every body out. Bodies pass through it.
+///
+/// It reports the other areas the same way ([`AreaEntered`],
+/// [`AreaExited`]): those whose `collision_layer` is in its
+/// `collision_mask`, whether they monitor or not.
 #[derive(Node, Debug, Clone)]
 #[class_name = "Area2D"]
 pub struct Area2D {
@@ -396,11 +417,12 @@ pub struct Area2D {
     pub collision_layer: u32,
     #[export]
     pub collision_mask: u32,
-    /// On: it reports bodies coming in and going out. Off: every body counts as
-    /// gone.
+    /// On: it reports bodies and other areas coming in and going out. Off:
+    /// all of them count as gone. Other areas see it either way.
     #[export]
     pub monitoring: bool,
     overlapping: Vec<NodeId>,
+    overlapping_areas: Vec<NodeId>,
 }
 
 impl Default for Area2D {
@@ -413,6 +435,7 @@ impl Default for Area2D {
             collision_mask: 1,
             monitoring: true,
             overlapping: Vec::new(),
+            overlapping_areas: Vec::new(),
         }
     }
 }
@@ -445,6 +468,15 @@ impl Area2D {
 
     pub fn overlaps_body(&self, body: NodeId) -> bool {
         self.overlapping.binary_search(&body).is_ok()
+    }
+
+    /// The other areas in it after the last physics step, sorted (ADR-165).
+    pub fn overlapping_areas(&self) -> &[NodeId] {
+        &self.overlapping_areas
+    }
+
+    pub(crate) fn set_overlapping_areas(&mut self, areas: Vec<NodeId>) {
+        self.overlapping_areas = areas;
     }
 
     pub(crate) fn set_overlapping(&mut self, bodies: Vec<NodeId>) {

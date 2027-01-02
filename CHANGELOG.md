@@ -9,12 +9,43 @@ the starter kit.
 
 ### Added
 
+- **Questions to the physics** (ADR-165): `physics.at_point`,
+  `physics.in_circle` and `physics.in_rect` list the nodes at a place;
+  `physics.cast_circle` and `physics.cast_rect` say what a circle or a box
+  meets first on its way, as `physics.ray` does for a line. Bodies, tile maps
+  and matter answer, and areas when asked; the options are `mask`, `areas`,
+  `except` and `angle`. In Rust they are on `NodeContext`, with
+  `QueryOptions`.
+- **Areas meet areas**: `Area2D` has the signals `area_entered` and
+  `area_exited`, with the other area, and `overlapping_areas()`. A script
+  that declares a signal of its own with one of these two names has to rename
+  it.
+- **A map to walk on** (ADR-165): the node `NavMap2D` knows where one can
+  walk and finds the way round the walls, over a grid of cells or inside an
+  outline (`mode`). In a script: `path`, `path_near`, `can_walk`, `nearest`,
+  `refresh` when something moved, and `set_cost` for mud and roads. Static and
+  rigid bodies, tile maps and matter block; areas and kinematic bodies do not.
+  See `docs/guides/finding-a-way.md`.
+- **Nodes that walk** (ADR-165): a `NavAgent2D` under a node takes it round the
+  walls to a place (`go_to`) or after another node (`follow`), clear of the
+  other agents, and finds a new way when the map changes. Signals `arrived`
+  and `blocked`; `moves_parent` off gives only the `velocity`.
+- **Maps in the editor**: a selected `NavMap2D` shows where one can walk and
+  has corners to drag; Shapes, over the Game tab, draws maps, agents and their
+  ways.
+- **Why is there no way?** `find_path`, for an AI over MCP, and
+  `editor.find_path`, for editor scripts, give the way between two places or
+  nodes, or name the nodes that close it.
 - Three more demos on the start screen and in the Help menu: Work with an
   AI, Find a Bug, Write Code Faster. `demo.ai(tool, args?)` lets a demo
   script play the part of a connected AI.
 
 ### Fixed
 
+- The guide on physics said that a turned rectangle counts as the box round
+  it. It counts as if it was not turned, except under a `RigidBody2D`.
+- A `CollisionShape2D` whose size is not a number no longer stops the game
+  when its corners are needed, as to draw the collision shapes.
 - A click in the Debug or AI changes panel also clicked the Scene tree or
   the file list hidden behind it.
 - Rejecting an AI's change to a scene could leave the scene marked as not

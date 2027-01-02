@@ -14,8 +14,8 @@ use crate::tile_collision::{RowPiece, TileCollider};
 use crate::{CarvableSprite, KinematicBody2D, Matter2D, Node, NodeId, NodeTree, RigidBody2D};
 use ember_core::math::Rect;
 use ember_matter::{Footing, Rect as Changed, World};
-use ember_servers::physics::RayHit;
-use glam::{Affine2, Vec2};
+use ember_servers::physics::{Probe, RayHit};
+use glam::{Affine2, DVec2, IVec2, Vec2};
 use std::collections::BTreeMap;
 
 /// The side of a box of ground, in pixels of matter.
@@ -483,6 +483,227 @@ pub(crate) fn ray(tree: &NodeTree, from: Vec2, to: Vec2, mask: u32) -> Option<(R
         distance: d.length() * t,
     };
     Some((hit, id))
+}
+
+/// The pixels of a `Matter2D` as a probe in world space meets them
+/// (ADR-165).
+struct Pixels<'a> {
+    world: &'a World,
+    /// From the pixels of the box to world space, and back.
+    out: Affine2,
+    inside: Affine2,
+}
+
+impl<'a> Pixels<'a> {
+    fn of(tree: &'a NodeTree, id: NodeId, mask: u32) -> Option<Self> {
+        Self::new(tree, id, tree.get_as::<Matter2D>(id)?, mask)
+    }
+
+    /// The same for `matter`, which is the node `id`, in the tree or not.
+    fn new(tree: &NodeTree, id: NodeId, matter: &'a Matter2D, mask: u32) -> Option<Self> {
+        let out = tree.global_transform(id) * Affine2::from_translation(matter.corner());
+        (matter.collision_layer & mask != 0).then_some(Self {
+            world: matter.world.as_ref()?,
+            out,
+            inside: crate::matter_window::to_cells_of(tree, id, matter.corner()),
+        })
+    }
+
+    /// The box round `probe` at `at`, in pixels.
+    fn round(&self, probe: &Probe, at: Vec2) -> Rect {
+        // No world is as large, and sums stay finite.
+        let half = probe.half_size().min(Vec2::splat(1e9));
+        let low = at - half;
+        moved(
+            Rect::new(low.x, low.y, 2.0 * half.x, 2.0 * half.y),
+            self.inside,
+        )
+    }
+
+    fn holds(&self, p: IVec2) -> bool {
+        self.world.holds_at(p.x, p.y)
+    }
+
+    /// The pixels in `r` that hold.
+    fn held(&self, r: Rect) -> impl Iterator<Item = IVec2> + '_ {
+        let (w, h) = (self.world.w as i32, self.world.h as i32);
+        let span = |at: f32, long: f32, n: i32| {
+            (at.floor() as i32).max(0)..((at + long).floor() as i32).min(n - 1).saturating_add(1)
+        };
+        let (rows, columns) = (span(r.y, r.h, h), span(r.x, r.w, w));
+        rows.flat_map(move |y| columns.clone().map(move |x| IVec2::new(x, y)))
+            .filter(|p| self.holds(*p))
+    }
+
+    /// The corners of a pixel in world space.
+    fn corners(&self, p: IVec2) -> [Vec2; 4] {
+        [(0, 0), (1, 0), (1, 1), (0, 1)]
+            .map(|d| self.out.transform_point2((p + IVec2::from(d)).as_vec2()))
+    }
+
+    /// A pixel with an open one beside it: what comes from outside meets one
+    /// of these first.
+    fn is_edge(&self, p: IVec2) -> bool {
+        [IVec2::X, IVec2::Y, IVec2::NEG_X, IVec2::NEG_Y]
+            .iter()
+            .any(|d| !self.holds(p + *d))
+    }
+}
+
+/// Whether `probe` at `center` touches a pixel of the `Matter2D` `id` that
+/// holds, if it is on `mask`.
+pub(crate) fn touches(tree: &NodeTree, id: NodeId, probe: &Probe, center: Vec2, mask: u32) -> bool {
+    let Some(pixels) = Pixels::of(tree, id, mask).filter(|_| center.is_finite()) else {
+        return false;
+    };
+    pixels
+        .held(pixels.round(probe, center))
+        .any(|p| probe.touches_corners(center, &pixels.corners(p)))
+}
+
+/// The side of the tiles [`held_boxes`] goes by, in pixels of matter.
+const TILE: usize = 64;
+
+/// The ground of `matter`, the node `id`, as `look` wants it: boxes of
+/// squares that hold somewhere, each given by its corners and those of its
+/// tile. A tile comes whole or not at all, so its boxes do not depend on
+/// where one looks.
+pub(crate) fn held_boxes(
+    tree: &NodeTree,
+    id: NodeId,
+    matter: &Matter2D,
+    look: &crate::nav::Look,
+    add: &mut dyn FnMut([Vec2; 4], [Vec2; 4]),
+) {
+    let Some(pixels) = Pixels::new(tree, id, matter, look.mask) else {
+        return;
+    };
+    // No world is as large, and sums stay finite.
+    let most = Vec2::splat(1e9);
+    let low = look.area.min.clamp(-most, most);
+    let size = look.area.max.clamp(-most, most) - low;
+    let r = moved(Rect::new(low.x, low.y, size.x, size.y), pixels.inside);
+    let (w, h) = (pixels.world.w, pixels.world.h);
+    let side = look.matter.clamp(1, TILE);
+    // One that only touches the place counts.
+    let tiles = |at: f32, long: f32, n: usize| {
+        let to = ((at + long + 1.0).ceil().max(0.0) as usize).min(n);
+        ((at - 1.0).floor().max(0.0) as usize / TILE)..to.div_ceil(TILE)
+    };
+    let corners = |x0: usize, y0: usize, x1: usize, y1: usize| {
+        [(x0, y0), (x1, y0), (x1, y1), (x0, y1)].map(|(x, y)| {
+            let p = Vec2::new(x.min(w) as f32, y.min(h) as f32);
+            pixels.out.transform_point2(p)
+        })
+    };
+    let held = |x: usize, y: usize| {
+        (y..(y + side).min(h))
+            .any(|y| (x..(x + side).min(w)).any(|x| pixels.holds(IVec2::new(x as i32, y as i32))))
+    };
+    for (ty, tx) in tiles(r.y, r.h, h).flat_map(|y| tiles(r.x, r.w, w).map(move |x| (y, x))) {
+        let (left, top) = (tx * TILE, ty * TILE);
+        let tile = corners(left, top, left + TILE, top + TILE);
+        // The runs of the row above, each with where it began: one that
+        // goes on in the next row is one box.
+        let mut above: Vec<((usize, usize), usize)> = Vec::new();
+        for y in (top..=top + TILE).step_by(side) {
+            let mut runs = Vec::new();
+            let end = if y < top + TILE { left + TILE } else { left };
+            let mut x = left;
+            while x < end {
+                let from = x;
+                while x < end && held(x, y) {
+                    x += side;
+                }
+                if x > from {
+                    let goes_on = above.iter().position(|(run, _)| *run == (from, x));
+                    let began = goes_on.map_or(y, |i| above.swap_remove(i).1);
+                    runs.push(((from, x), began));
+                }
+                x += side;
+            }
+            for ((from, to), began) in std::mem::replace(&mut above, runs) {
+                add(corners(from, began, to, y), tile);
+            }
+        }
+    }
+}
+
+/// The least a probe goes between two looks at the matter round it, in
+/// pixels of matter.
+const LOOK: f64 = 8.0;
+
+/// Where `probe` first meets a pixel of the `Matter2D` `id` that holds, if it
+/// is on `mask`.
+pub(crate) fn cast(
+    tree: &NodeTree,
+    id: NodeId,
+    probe: &Probe,
+    from: Vec2,
+    to: Vec2,
+    mask: u32,
+) -> Option<RayHit> {
+    let way = to.as_dvec2() - from.as_dvec2();
+    let pixels = Pixels::of(tree, id, mask).filter(|_| from.is_finite() && to.is_finite())?;
+    let first = pixels.round(probe, from);
+    // Where it stands, deep inside matter too.
+    let stuck = pixels
+        .held(first)
+        .find_map(|p| probe.cast_corners(from, from, &pixels.corners(p)));
+    if stuck.is_some() {
+        return Some(RayHit {
+            point: from,
+            normal: -way.normalize_or_zero().as_vec2(),
+            distance: 0.0,
+        });
+    }
+    // The part of the way where it may meet the box of pixels.
+    let d = pixels.inside.matrix2.as_dmat2() * way;
+    let size = DVec2::new(pixels.world.w as f64, pixels.world.h as f64);
+    let low = Vec2::new(first.x, first.y).as_dvec2();
+    let high = low + Vec2::new(first.w, first.h).as_dvec2();
+    // A pixel, and what the numbers of a far place leave out.
+    let slack = 1.0 + (low.abs().max(high.abs()) + d.abs()).max_element() * 1e-6;
+    let (mut start, mut end) = (0.0f64, 1.0f64);
+    for i in 0..2 {
+        let (least, most) = (-high[i] - slack, size[i] - low[i] + slack);
+        if d[i] == 0.0 {
+            if least > 0.0 || most < 0.0 {
+                return None;
+            }
+            continue;
+        }
+        let (a, b) = (least / d[i], most / d[i]);
+        start = start.max(a.min(b));
+        end = end.min(a.max(b));
+    }
+    if start > end {
+        return None;
+    }
+    // From look to look, so that matter behind the first hit costs nothing.
+    let far = (high - low).max_element().max(slack).max(LOOK);
+    let looks = ((d * (end - start)).length() / far).ceil().clamp(1.0, 1e4) as u32;
+    let step = (end - start) / f64::from(looks);
+    let mut best: Option<RayHit> = None;
+    for look in 0..looks {
+        let at = |n: u32| d * (start + step * f64::from(n));
+        let (a, b) = (at(look), at(look + 1));
+        let least = (low + a.min(b) - slack).as_vec2();
+        let long = (high + a.max(b) + slack).as_vec2() - least;
+        let round = Rect::new(least.x, least.y, long.x, long.y);
+        for p in pixels.held(round).filter(|p| pixels.is_edge(*p)) {
+            if let Some(hit) = probe.cast_corners(from, to, &pixels.corners(p))
+                && best.is_none_or(|b| hit.distance < b.distance)
+            {
+                best = Some(hit);
+            }
+        }
+        let gone = way.length() * (start + step * f64::from(look + 1));
+        if best.is_some_and(|b| f64::from(b.distance) <= gone) {
+            break;
+        }
+    }
+    best
 }
 
 /// Whether the `Matter2D` `id` has snow at `at`, in world space.

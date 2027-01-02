@@ -10,11 +10,13 @@
 //! (I1). The scene layer maps `NodeId ↔ u64` (ADR-017).
 
 mod linear;
+mod probe;
 pub mod rigid;
 pub mod shape;
 
 pub use ember_physics::grains;
 pub use linear::LinearPhysics;
+pub use probe::Probe;
 pub use rigid::{
     EmberRigid, GroundEdge, MAX_POLYGON_CORNERS, PieceShape, RigidBodyDef, RigidEvent,
     RigidJointDef, RigidJointKind, RigidKind, RigidPiece, RigidServer, RigidState,
@@ -90,6 +92,24 @@ pub trait PhysicsServer {
         _skip: &dyn Fn(u64) -> bool,
     ) -> Option<RayHit> {
         self.raycast(from, to, mask)
+    }
+    /// The handles whose shapes `probe` overlaps at `center` (ADR-165). A
+    /// server that cannot tell finds none.
+    fn query_probe(&self, _probe: &Probe, _center: Vec2, _mask: CollisionMask) -> Vec<u64> {
+        Vec::new()
+    }
+    /// The first shape `probe` meets on its way from `from` to `to`
+    /// ([`Probe::cast`]), through those whose handles `skip` names. A server
+    /// that cannot tell finds none.
+    fn cast_probe(
+        &self,
+        _probe: &Probe,
+        _from: Vec2,
+        _to: Vec2,
+        _mask: CollisionMask,
+        _skip: &dyn Fn(u64) -> bool,
+    ) -> Option<(u64, RayHit)> {
+        None
     }
     fn rebuild(&mut self);
 
