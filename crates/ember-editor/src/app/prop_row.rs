@@ -1014,11 +1014,15 @@ pub fn rect_of(tree: &NodeTree, id: NodeId) -> Option<Rect> {
 
 /// The pointer at `pos` reaches control `id`: no dialog, menu or popup
 /// drawn over it takes the pointer first ([`UiRoot::reaches`], found by
-/// walking up to the `UiRoot` above `id`). For panels that read the raw
+/// walking up to the `UiRoot` above `id`), and neither it nor what holds
+/// it is hidden. For panels that read the raw
 /// mouse (a tree's rows, the shell, a graph).
 pub fn reaches(tree: &NodeTree, id: NodeId, pos: Vec2) -> bool {
     let mut at = id;
     while let Some(p) = tree.parent(at) {
+        if tree.get(at).is_some_and(|n| !n.visible()) {
+            return false;
+        }
         if let Some(root) = tree.get_as::<UiRoot>(p) {
             return root.reaches(tree, p, id, pos);
         }

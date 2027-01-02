@@ -2014,7 +2014,7 @@ impl Control for TextEdit {
                 };
                 draw_arrow(ui, at, fold.is_some(), colour);
             }
-            if on && focused {
+            if on && focused && self.stopped_line != Some(l) {
                 ui.draw_background(
                     Rect::new(
                         left - 2.0,
