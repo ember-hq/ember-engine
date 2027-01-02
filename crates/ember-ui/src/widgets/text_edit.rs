@@ -7,12 +7,16 @@
 //! Shift-free outdent with Backspace over an indent, undo / redo, find,
 //! and lines underlined with an error.
 //!
+//! Lines are never wrapped: a longer one than the view scrolls sideways
+//! (a swipe, Shift with the wheel, the bar at the bottom), and the view
+//! follows the caret. The line numbers stay.
+//!
 //! The editor [captures keys](Control::captures_keys): Tab, the arrows
 //! and Enter reach it instead of moving focus. Every edit emits
 //! [`TextChanged`] with the whole text.
 
 use super::scroll::{MIN_THUMB, SCROLLBAR_WIDTH, draw_bar};
-use crate::{Control, ControlBase, FontRole, Measure, TextChanged, UiDrawContext};
+use crate::{Control, ControlBase, FontRole, KeyMods, Measure, TextChanged, UiDrawContext};
 use ember_core::Color;
 use ember_core::math::Rect;
 use ember_input::{Key, MouseButton};
@@ -209,12 +213,28 @@ struct Completions {
 /// Rows of the list shown at once.
 const ROWS: usize = 8;
 
+/// Where the text is sideways, and what draw measured for it.
+#[derive(Default)]
+struct Sideways {
+    /// How far the text is moved to the left, in points.
+    x: f32,
+    /// Bring the caret into view at the next draw.
+    follow: bool,
+    /// The text's left edge, the width it shows in, and how far it goes.
+    left: f32,
+    room: f32,
+    max: f32,
+    /// The widest line, for this font and size, until the text changes.
+    widest: Option<(Option<FontId>, f32, f32)>,
+}
+
 /// What draw measured, for clicks: the first line shown, the line
-/// height, the text's left edge, and each shown line's character x
-/// positions.
+/// height, the text's edges (it is cut at `left`), and each shown line's
+/// character x positions.
 #[derive(Default)]
 struct Layout {
     top: usize,
+    left: f32,
     line_h: f32,
     text_y: f32,
     xs: Vec<Vec<f32>>,
@@ -223,7 +243,7 @@ struct Layout {
 impl Layout {
     /// The shown character under `pos`, none past a line's end.
     fn under(&self, pos: Vec2) -> Option<(usize, usize)> {
-        if self.line_h <= 0.0 || pos.y < self.text_y {
+        if self.line_h <= 0.0 || pos.y < self.text_y || pos.x < self.left {
             return None;
         }
         let row = ((pos.y - self.text_y) / self.line_h).floor() as usize;
@@ -248,6 +268,8 @@ pub struct TextEdit {
     wheel: f32,
     /// While the scrollbar's thumb is held: where on it.
     grab: Option<f32>,
+    /// The same, of the one at the bottom.
+    grab_x: Option<f32>,
     /// Lines with an error, and its message: underlined in red.
     pub errors: Vec<(usize, String)>,
     /// `None` = `Theme::font_size`.
@@ -274,6 +296,7 @@ pub struct TextEdit {
     /// Lines that fit, from the last draw.
     visible_lines: Mutex<usize>,
     layout: Mutex<Layout>,
+    side: Mutex<Sideways>,
 }
 
 impl TextEdit {
@@ -286,6 +309,7 @@ impl TextEdit {
             scroll: 0,
             wheel: 0.0,
             grab: None,
+            grab_x: None,
             errors: Vec::new(),
             size: None,
             plain: false,
@@ -302,6 +326,7 @@ impl TextEdit {
             typing: None,
             visible_lines: Mutex::new(20),
             layout: Mutex::new(Layout::default()),
+            side: Mutex::new(Sideways::default()),
         }
     }
 
@@ -342,6 +367,7 @@ impl TextEdit {
         }
         self.caret = (0, 0);
         self.scroll = 0;
+        *self.side() = Sideways::default();
         self.undo.clear();
         self.redo.clear();
         self.typing = None;
@@ -552,6 +578,7 @@ impl TextEdit {
     }
 
     fn changed(&mut self) {
+        self.side().widest = None;
         let text = self.text();
         self.base.emit(move |input| TextChanged { input, text });
     }
@@ -682,8 +709,84 @@ impl TextEdit {
         }
     }
 
-    /// Scroll so the caret's line is shown.
+    fn side(&self) -> std::sync::MutexGuard<'_, Sideways> {
+        self.side.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    /// How far the text is scrolled sideways, in points.
+    pub fn scroll_x(&self) -> f32 {
+        self.side().x
+    }
+
+    /// Scroll sideways to `x` points, as far as the longest line goes
+    /// (as last drawn).
+    pub fn set_scroll_x(&mut self, x: f32) {
+        {
+            let mut side = self.side();
+            side.x = x.clamp(0.0, side.max);
+            side.follow = false;
+        }
+        self.completions = None;
+        self.tip = None;
+    }
+
+    /// The thumb of the bar at the bottom, under the text, while a line
+    /// is longer than the view.
+    pub fn thumb_x(&self) -> Option<Rect> {
+        let side = self.side();
+        if side.max <= 0.0 {
+            return None;
+        }
+        let r = self.rect();
+        let w = side.room * side.room / (side.room + side.max);
+        let w = w.max(MIN_THUMB).min(side.room);
+        let x = side.left + (side.room - w) * (side.x / side.max).min(1.0);
+        let y = r.y + r.h - SCROLLBAR_WIDTH;
+        Some(Rect::new(x, y, w, SCROLLBAR_WIDTH))
+    }
+
+    /// Scroll so that thumb's left is at `left` (screen x).
+    fn thumb_x_to(&mut self, left: f32) {
+        let Some(thumb) = self.thumb_x() else { return };
+        let (from, travel, max) = {
+            let side = self.side();
+            (side.left, side.room - thumb.w, side.max)
+        };
+        if travel > 0.0 {
+            self.set_scroll_x((left - from) / travel * max);
+        }
+    }
+
+    /// The widest of all the lines. Measured again when the text or the
+    /// font changed.
+    fn widest(&self, ui: &mut UiDrawContext, face: Option<FontId>, size: f32, space: f32) -> f32 {
+        if let Some((f, s, w)) = self.side().widest
+            && (f, s) == (face, size)
+        {
+            return w;
+        }
+        // Where every letter is as wide, counting them is enough.
+        let (i, m) = (
+            measure(ui, face, "i", size).width,
+            measure(ui, face, "M", size).width,
+        );
+        let w = if (i - m).abs() < 0.01 && (space - m).abs() < 0.01 {
+            self.lines.iter().map(|l| char_len(l)).max().unwrap_or(0) as f32 * m
+        } else {
+            let widths = self.lines.iter().map(|l| {
+                let words = l.split([' ', '\t']).filter(|w| !w.is_empty());
+                let words: f32 = words.map(|w| measure(ui, face, w, size).width).sum();
+                words + l.matches([' ', '\t']).count() as f32 * space
+            });
+            widths.fold(0.0, f32::max)
+        };
+        self.side().widest = Some((face, size, w));
+        w
+    }
+
+    /// Scroll so the caret is shown.
     fn show_caret(&mut self) {
+        self.side().follow = true;
         let shown = (*self.visible_lines.lock().unwrap_or_else(|e| e.into_inner())).max(1);
         let l = self.caret.0;
         if l < self.scroll {
@@ -831,10 +934,12 @@ impl Control for TextEdit {
                     .count();
                 self.caret.1 = if self.caret.1 == lead { 0 } else { lead };
                 self.typing = None;
+                self.show_caret();
             }
             Key::End => {
                 self.caret.1 = char_len(self.line());
                 self.typing = None;
+                self.show_caret();
             }
             Key::Enter => {
                 self.newline();
@@ -843,10 +948,17 @@ impl Control for TextEdit {
             Key::Tab => {
                 self.before_edit(false);
                 self.insert(INDENT);
+                self.show_caret();
                 self.changed();
             }
-            Key::Backspace => self.backspace(),
-            Key::Delete => self.delete(),
+            Key::Backspace => {
+                self.backspace();
+                self.show_caret();
+            }
+            Key::Delete => {
+                self.delete();
+                self.show_caret();
+            }
             _ => {}
         }
     }
@@ -861,6 +973,20 @@ impl Control for TextEdit {
         self.scroll = (to.max(0.0) as usize).min(last);
         self.completions = None;
         self.tip = None;
+    }
+
+    /// A swipe goes one way at a time, so reading down never drifts
+    /// sideways; Shift turns the wheel.
+    fn on_mouse_wheel_2d(&mut self, delta: Vec2, mods: KeyMods) {
+        let (mut dx, mut dy) = (delta.x, delta.y);
+        if mods.shift && dx == 0.0 {
+            (dx, dy) = (dy, 0.0);
+        }
+        if dx.abs() > dy.abs() {
+            self.set_scroll_x(self.scroll_x() - dx);
+        } else {
+            self.on_mouse_wheel(dy);
+        }
     }
 
     fn on_mouse_down(&mut self, button: MouseButton, pos: Vec2) {
@@ -880,16 +1006,25 @@ impl Control for TextEdit {
             }
             return;
         }
+        if let Some(thumb) = self.thumb_x()
+            && pos.y >= thumb.y
+            && pos.x >= self.side().left
+        {
+            if (thumb.x..thumb.x + thumb.w).contains(&pos.x) {
+                self.grab_x = Some(pos.x - thumb.x);
+            } else {
+                self.grab_x = Some(thumb.w / 2.0);
+                self.thumb_x_to(pos.x - thumb.w / 2.0);
+            }
+            return;
+        }
         self.completions = None;
         let (line, col) = {
             let l = self.layout.lock().unwrap_or_else(|e| e.into_inner());
             if l.line_h <= 0.0 {
                 return;
             }
-            let gutter = l.xs.first().and_then(|xs| xs.first());
-            if self.breakpoints.is_some()
-                && gutter.is_some_and(|&text_x| pos.x < text_x - TEXT_EDIT_PADDING)
-            {
+            if self.breakpoints.is_some() && pos.x < l.left - TEXT_EDIT_PADDING {
                 let row = ((pos.y - l.text_y) / l.line_h).floor().max(0.0) as usize;
                 if l.top + row < self.lines.len() {
                     self.gutter_click = Some(l.top + row);
@@ -901,8 +1036,9 @@ impl Control for TextEdit {
             let col =
                 l.xs.get(row)
                     .map(|xs| {
+                        let x = pos.x.max(l.left);
                         xs.windows(2)
-                            .position(|w| pos.x < (w[0] + w[1]) / 2.0)
+                            .position(|w| x < (w[0] + w[1]) / 2.0)
                             .unwrap_or(xs.len().saturating_sub(1))
                     })
                     .unwrap_or(0);
@@ -916,10 +1052,14 @@ impl Control for TextEdit {
         if let Some(grab) = self.grab {
             self.thumb_to(pos.y - grab);
         }
+        if let Some(grab) = self.grab_x {
+            self.thumb_x_to(pos.x - grab);
+        }
     }
 
     fn on_mouse_up(&mut self, _button: MouseButton, _pos: Vec2) {
         self.grab = None;
+        self.grab_x = None;
     }
 
     fn draw_control(&self, ui: &mut UiDrawContext) {
@@ -953,7 +1093,7 @@ impl Control for TextEdit {
         let inner_h = (rect.h - 2.0 * TEXT_EDIT_PADDING).max(0.0);
         let shown = ((inner_h / line_h).floor() as usize).max(1);
         *self.visible_lines.lock().unwrap_or_else(|e| e.into_inner()) = shown;
-        let text_x = rect.x + gutter + TEXT_EDIT_PADDING;
+        let left = rect.x + gutter + TEXT_EDIT_PADDING;
         let text_y = rect.y + TEXT_EDIT_PADDING;
         if !page {
             // Inside the border, so rounded with what is left of its corner.
@@ -963,11 +1103,41 @@ impl Control for TextEdit {
                 Color::new(0.0, 0.0, 0.0, 0.18),
             );
         }
+        // A space is a fixed width.
+        let space_w = match face {
+            Some(_) => measure(ui, face, "0", size).width,
+            None => m.width / 4.0,
+        };
+        let columns: Vec<Vec<f32>> = (self.scroll..self.lines.len())
+            .take(shown)
+            .map(|l| columns(ui, face, &self.lines[l], size, space_w))
+            .collect();
+        let widest = self.widest(ui, face, size, space_w);
+        let text_x = {
+            let mut side = self.side();
+            side.left = left;
+            side.room = (rect.x + rect.w - SCROLLBAR_WIDTH - left).max(1.0);
+            // Some room past the longest line, and around the caret.
+            let margin = (2.0 * space_w).min(side.room / 4.0);
+            side.max = if widest + 2.0 > side.room {
+                widest + margin - side.room
+            } else {
+                0.0
+            };
+            let row = self.caret.0.checked_sub(self.scroll);
+            let caret = row
+                .and_then(|row| columns.get(row)?.get(self.caret.1))
+                .copied();
+            if let (true, Some(at)) = (side.follow, caret) {
+                side.x = side.x.min(at - margin).max(at + margin - side.room);
+                side.follow = false;
+            }
+            side.x = side.x.clamp(0.0, side.max.max(0.0));
+            left - side.x
+        };
         ui.push_clip(Rect::new(rect.x, rect.y, rect.w, rect.h));
-        let mut xs_all = Vec::new();
         for (row, l) in (self.scroll..self.lines.len()).take(shown).enumerate() {
             let y = text_y + row as f32 * line_h;
-            let text = &self.lines[l];
             let baseline = y + (line_h - m.height) / 2.0 + m.offset_y;
             // Line number, right-aligned.
             let num = (l + 1).to_string();
@@ -1004,7 +1174,7 @@ impl Control for TextEdit {
             if l == self.caret.0 && focused {
                 ui.draw_background(
                     Rect::new(
-                        text_x - 2.0,
+                        left - 2.0,
                         y,
                         (rect.w - gutter - TEXT_EDIT_PADDING).max(0.0),
                         line_h,
@@ -1012,31 +1182,22 @@ impl Control for TextEdit {
                     look.current,
                 );
             }
-            // Character positions (for the caret and clicks). Inside a
-            // word, each is the width of the word up to it, as the font
-            // draws it (kerning included); a space is a fixed width. Words
-            // are drawn one by one at these positions, so a coloured span
-            // never drifts from the text around it.
-            let space_w = match face {
-                Some(_) => measure(ui, face, "0", size).width,
-                None => m.width / 4.0,
-            };
-            let chars: Vec<(usize, char)> = text.char_indices().collect();
-            let mut xs = Vec::with_capacity(chars.len() + 1);
-            xs.push(text_x);
-            let mut x = text_x;
-            let mut word: Option<(usize, f32)> = None; // (byte start, x)
-            for &(at, ch) in &chars {
-                if ch == ' ' || ch == '\t' {
-                    word = None;
-                    x += space_w;
-                } else {
-                    let (start, x0) = *word.get_or_insert((at, x));
-                    let end = at + ch.len_utf8();
-                    x = x0 + measure(ui, face, &text[start..end], size).width;
-                }
-                xs.push(x);
-            }
+        }
+        // The text slides under the numbers' edge.
+        ui.push_clip(Rect::new(
+            left - 2.0,
+            rect.y,
+            (rect.x + rect.w - left + 2.0).max(0.0),
+            rect.h,
+        ));
+        let mut xs_all = Vec::new();
+        for (row, xs) in columns.into_iter().enumerate() {
+            let l = self.scroll + row;
+            let y = text_y + row as f32 * line_h;
+            let text = &self.lines[l];
+            let baseline = y + (line_h - m.height) / 2.0 + m.offset_y;
+            let error = self.errors.iter().any(|(e, _)| *e == l);
+            let xs: Vec<f32> = xs.into_iter().map(|x| text_x + x).collect();
             let spans = if self.plain {
                 vec![(Token::Plain, 0..text.len())]
             } else {
@@ -1080,10 +1241,26 @@ impl Control for TextEdit {
                 );
             }
             if focused && l == self.caret.0 {
-                let cx = xs.get(self.caret.1).copied().unwrap_or(x);
+                let cx = xs
+                    .get(self.caret.1)
+                    .or(xs.last())
+                    .copied()
+                    .unwrap_or(text_x);
                 ui.draw_background(Rect::new(cx, y + 2.0, 1.5, line_h - 4.0), theme.text);
             }
             xs_all.push(xs);
+        }
+        ui.pop_clip();
+        if let Some(thumb) = self.thumb_x() {
+            let track = Rect::new(left, thumb.y, self.side().room, thumb.h);
+            draw_bar(
+                ui,
+                thumb,
+                track,
+                false,
+                ui.is_hovered(),
+                self.grab_x.is_some(),
+            );
         }
         if let Some(thumb) = self.thumb() {
             let track = Rect::new(thumb.x, rect.y, thumb.w, rect.h);
@@ -1091,6 +1268,7 @@ impl Control for TextEdit {
         }
         let layout = Layout {
             top: self.scroll,
+            left,
             line_h,
             text_y,
             xs: xs_all,
@@ -1312,6 +1490,35 @@ impl TextEdit {
     }
 }
 
+/// Character positions from the line's left (for the caret and clicks).
+/// Inside a word, each is the width of the word up to it, as the font
+/// draws it (kerning included); a space is `space_w` wide. Words are
+/// drawn one by one at these positions, so a coloured span never drifts
+/// from the text around it.
+fn columns(
+    ui: &mut UiDrawContext,
+    face: Option<FontId>,
+    text: &str,
+    size: f32,
+    space_w: f32,
+) -> Vec<f32> {
+    let mut xs = vec![0.0];
+    let mut x = 0.0;
+    let mut word: Option<(usize, f32)> = None; // (byte start, x)
+    for (at, ch) in text.char_indices() {
+        if ch == ' ' || ch == '\t' {
+            word = None;
+            x += space_w;
+        } else {
+            let (start, x0) = *word.get_or_insert((at, x));
+            let end = at + ch.len_utf8();
+            x = x0 + measure(ui, face, &text[start..end], size).width;
+        }
+        xs.push(x);
+    }
+    xs
+}
+
 /// A line's ink in `face` (`None`: the default font).
 fn measure(ui: &mut UiDrawContext, face: Option<FontId>, text: &str, size: f32) -> TextMetrics {
     match face {
@@ -1433,6 +1640,73 @@ mod tests {
         // A press on the track brings it there.
         e.on_mouse_down(MouseButton::Left, Vec2::new(195.0, 2.0));
         assert_eq!(e.scroll, 0);
+    }
+
+    /// A text with lines too long for a 200 wide view, as drawn.
+    #[test]
+    fn a_long_line_scrolls_sideways_and_the_view_follows_the_caret() {
+        let mut e = TextEdit::new().with_text("one\ntwo");
+        e.set_rect(Rect::new(0.0, 0.0, 200.0, 100.0));
+        let mut r = ember_servers::MockRenderer::new();
+        let mut draw = |e: &TextEdit| {
+            let mut inner = ember_scene::DrawContext::new(&mut r);
+            let theme = crate::Theme::default();
+            e.draw_control(&mut UiDrawContext::new(&mut inner, &theme, true, false));
+        };
+        draw(&e);
+        assert_eq!(e.thumb_x(), None, "it all fits");
+        let long = format!("{}end\nshort", "word ".repeat(30));
+        e.set_text(&long);
+        draw(&e);
+        let (thumb, left) = (e.thumb_x().unwrap(), e.side().left);
+        assert_eq!((thumb.x, thumb.y), (left, 90.0));
+        let caret_x = |e: &TextEdit| {
+            let l = e.layout.lock().unwrap();
+            l.xs[e.caret.0 - l.top][e.caret.1]
+        };
+        let in_view = |e: &TextEdit| (left..left + e.side().room).contains(&caret_x(e));
+
+        // To the end of the line and back, as the End and Home keys do.
+        e.on_key_press(Key::End);
+        draw(&e);
+        assert!(e.scroll_x() > 0.0 && in_view(&e));
+        assert_eq!(e.scroll_x(), e.side().max);
+        e.set_caret(1, 0);
+        draw(&e);
+        assert_eq!(e.scroll_x(), 0.0);
+
+        // A swipe moves it one way; the wheel with Shift too.
+        let shift = KeyMods {
+            shift: true,
+            ..KeyMods::default()
+        };
+        e.on_mouse_wheel_2d(Vec2::new(-30.0, 4.0), KeyMods::default());
+        assert_eq!((e.scroll_x(), e.scroll), (30.0, 0));
+        e.on_mouse_wheel_2d(Vec2::new(0.0, 20.0), shift);
+        assert_eq!(e.scroll_x(), 10.0);
+        draw(&e);
+        assert_eq!(e.scroll_x(), 10.0, "the caret does not pull it back");
+        // A click lands on the character under it.
+        let (x, y) = {
+            let l = e.layout.lock().unwrap();
+            (l.xs[0][7], l.text_y + 1.0)
+        };
+        e.on_mouse_down(MouseButton::Left, Vec2::new(x, y));
+        assert_eq!(e.caret(), (0, 7));
+
+        // The bar: held, it goes to the end and no further.
+        let thumb = e.thumb_x().unwrap();
+        e.on_mouse_down(MouseButton::Left, Vec2::new(thumb.x + 2.0, 95.0));
+        e.on_mouse_drag(Vec2::new(900.0, 95.0));
+        assert_eq!(e.scroll_x(), e.side().max);
+        e.on_mouse_up(MouseButton::Left, Vec2::ZERO);
+        assert_eq!(e.caret(), (0, 7), "the bar does not move the caret");
+
+        // The long line gone, so is the bar.
+        e.set_caret(0, 0);
+        e.set_text("short");
+        draw(&e);
+        assert_eq!((e.thumb_x(), e.scroll_x()), (None, 0.0));
     }
 
     #[test]
