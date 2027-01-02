@@ -4,7 +4,9 @@
 
 use super::live_view::LiveAsk;
 use super::preview::{self, game_camera};
+use super::toolbar::LOOK_H;
 use super::{Edit, EditorApp, MenuBar, Request, Toolbar, game_canvas, style};
+use crate::icons::Icon;
 use ember_core::math::Rect;
 use ember_core::{Color, Variant};
 use ember_input::Input;
@@ -196,6 +198,9 @@ impl EditorApp {
             };
             if let Some(b) = super::node_mut::<Button>(tree, id) {
                 b.set_selected(on);
+                if i < OVER_GAME {
+                    b.text_color = on.then(|| style::palette().accent_fg);
+                }
                 // The menu's entries always show.
                 if i < OVER_GAME {
                     b.base_mut().visible = shown;
@@ -213,26 +218,36 @@ impl EditorApp {
         };
         let Some(row) = tree.parent(pick) else { return };
         let at = tree.children(row).iter().position(|&c| c == pick);
-        for (i, (text, tip, action)) in [
+        let icons = super::node_mut::<Toolbar>(tree, panels.toolbar).and_then(|t| t.icons);
+        for (i, (text, tip, icon, action)) in [
             (
                 "Shapes",
                 "Draw collision shapes over the running game",
+                Icon::CollisionShape2D,
                 LookAction::Shapes,
             ),
             (
                 "Free camera",
                 "Pan and zoom away from the game's camera",
+                Icon::Camera2D,
                 LookAction::Free,
             ),
         ]
         .into_iter()
         .enumerate()
         {
-            let b = Button::new(text)
+            let mut b = Button::new(text)
                 .flat()
                 .with_align(Alignment::Center)
                 .with_padding(Vec2::new(style::space::SM, 0.0))
+                .with_min_size(Vec2::new(0.0, LOOK_H))
                 .with_tooltip(tip);
+            if let Some(sheet) = icons {
+                b.set_icon(Some(ButtonIcon {
+                    size: 14.0,
+                    ..ButtonIcon::new(sheet.image(icon))
+                }));
+            }
             let id = tree.insert(b);
             let _ = tree.attach_at(id, row, at.unwrap_or(0) + i);
             self.running_view.buttons.push((id, action));

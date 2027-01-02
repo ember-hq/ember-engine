@@ -19,7 +19,7 @@ use crate::play::OutputLine;
 use ember_ui::ButtonIcon;
 
 /// How round a panel is.
-const RADIUS: f32 = 10.0;
+pub(super) const RADIUS: f32 = 10.0;
 /// How thick the ring is that cuts a panel's corners: less than a gap.
 const RING: f32 = GAP - 1.0;
 
@@ -108,10 +108,12 @@ impl Control for Frame {
         }
         for r in [l.outline(), l.viewport(), bottom, l.inspector()] {
             if r.w > 0.0 && r.h > 0.0 {
-                // The ring's line runs along its middle.
-                let out = RING / 2.0;
-                let around = Rect::new(r.x - out, r.y - out, r.w + 2.0 * out, r.h + 2.0 * out);
-                ui.draw_border_rounded(around, RADIUS + out, RING, ground);
+                // Over the panel's corners alone. What is drawn is the half
+                // of the line inside `around`.
+                let around = Rect::new(r.x - RING, r.y - RING, r.w + 2.0 * RING, r.h + 2.0 * RING);
+                ui.push_clip(r);
+                ui.draw_border_rounded(around, RADIUS + RING, 2.0 * RING, ground);
+                ui.pop_clip();
             }
         }
     }
