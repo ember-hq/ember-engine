@@ -11,8 +11,8 @@
 //! and Enter reach it instead of moving focus. Every edit emits
 //! [`TextChanged`] with the whole text.
 
-use crate::{Control, ControlBase, FontRole, Measure, TextChanged, UiDrawContext};
 use super::scroll::{MIN_THUMB, SCROLLBAR_WIDTH, draw_bar};
+use crate::{Control, ControlBase, FontRole, Measure, TextChanged, UiDrawContext};
 use ember_core::Color;
 use ember_core::math::Rect;
 use ember_input::{Key, MouseButton};
