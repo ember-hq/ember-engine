@@ -32,8 +32,9 @@ include!(concat!(env!("OUT_DIR"), "/guides.rs"));
 pub const CHANGELOG: &str = include_str!("../../../../CHANGELOG.md");
 pub const LUAU_API: &str = include_str!("../../../ember-script/API.md");
 
-/// The editor's version (the workspace's).
-pub const VERSION: &str = env!("CARGO_PKG_VERSION");
+/// The editor's version (the workspace's), as it is shown: Cargo takes no
+/// fourth number, so 0.6.4.1 is `0.6.4+1` there.
+pub const VERSION: &str = env!("EMBER_SHOWN_VERSION");
 
 /// The parts of Help, in the order the list shows them.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
@@ -582,7 +583,7 @@ mod tests {
         assert!(b.find("changes/index").is_some());
         // The version being built has its page: a section of its own, or
         // the one that waits for a release.
-        let own = format!("changes/{}", env!("CARGO_PKG_VERSION"));
+        let own = format!("changes/{VERSION}");
         assert!(b.find(&own).is_some() || b.find("changes/unreleased").is_some());
         assert!(b.find("changes/0.4.3").is_some());
         for (name, _) in GUIDES {

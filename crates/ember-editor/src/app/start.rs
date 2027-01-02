@@ -1241,7 +1241,7 @@ pub fn build_start_into(tree: &mut NodeTree, screen: StartScreen) -> NodeId {
     add(
         tree,
         left,
-        Label::new(format!("Editor {}", env!("CARGO_PKG_VERSION"))).with_color(theme.text_dim),
+        Label::new(format!("Editor {}", crate::help::VERSION)).with_color(theme.text_dim),
     );
     add(
         tree,

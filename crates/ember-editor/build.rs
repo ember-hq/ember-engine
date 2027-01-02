@@ -6,6 +6,11 @@
 use std::path::PathBuf;
 
 fn main() {
+    let version = std::env::var("CARGO_PKG_VERSION").unwrap();
+    println!(
+        "cargo:rustc-env=EMBER_SHOWN_VERSION={}",
+        version.replace('+', ".")
+    );
     let manifest = PathBuf::from(std::env::var("CARGO_MANIFEST_DIR").expect("manifest dir"));
     let guides = manifest.join("../../docs/guides");
     println!("cargo:rerun-if-changed={}", guides.display());

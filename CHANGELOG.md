@@ -7,6 +7,12 @@ the starter kit.
 
 ## [Unreleased]
 
+## [0.6.4.1] — 2027-01-02
+
+What was planned for 0.6.4 and was missing from it: find and replace in the
+whole game, and folding and several cursors in the code editor. No game has
+to change anything. Cargo writes this version `0.6.4+1`.
+
 ### Added
 
 - **Find and replace in the whole game** (ADR-164): Shift+Cmd+F (Ctrl+Shift+F)
