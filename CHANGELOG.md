@@ -85,6 +85,12 @@ the starter kit.
 - **Scripts**: `require` reads a file whose `return` comes first, and a watch
   in the debugger has two seconds to answer.
 
+- **Editor, scripts**: "Stop on errors" stops. Undo, caret and scroll stay
+  with each open script, the Script tab's buttons work while a game plays,
+  Find goes on with Enter, a click picks a name from the list, breakpoints
+  follow their lines and their file, an error in a required script is shown
+  as that script's, warnings are amber, and Windows line ends are kept.
+
 ## [0.6.3] — 2027-01-01
 
 Living worlds and animation: matter made of live pixels, loose grains, a

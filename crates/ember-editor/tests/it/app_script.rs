@@ -450,3 +450,136 @@ fn typing_offers_names_and_underlines_mistakes() {
         "a number for a name"
     );
 }
+
+const CTRL: &[Key] = &[Key::LeftSuper];
+
+fn open(e: &mut Editor, path: &str) {
+    command(e, EditorCommand::OpenScriptFile(path.into()));
+}
+
+fn code_mut(e: &mut Editor) -> &mut TextEdit {
+    let id = view(e).editor;
+    e.tree.get_as_mut::<TextEdit>(id).unwrap()
+}
+
+#[test]
+fn each_script_keeps_its_caret_and_its_undo_steps() {
+    let (mut e, dir) = editor();
+    open(&mut e, "scripts/door.luau");
+    code_mut(&mut e).set_caret(1, 0);
+    type_text(&mut e, "x");
+    open(&mut e, "scripts/util.luau");
+    type_text(&mut e, "y");
+    // To the first tab and back, and a click on the tab already shown.
+    command(&mut e, EditorCommand::ScriptTab(0));
+    command(&mut e, EditorCommand::ScriptTab(0));
+    assert_eq!(code(&e).caret(), (1, 1));
+    keys(&mut e, CTRL, &[Key::Z]);
+    assert_eq!(code(&e).text(), DOOR);
+    command(&mut e, EditorCommand::ScriptTab(1));
+    assert!(code(&e).text().starts_with('y'));
+    keys(&mut e, CTRL, &[Key::Z]);
+    assert!(code(&e).text().starts_with("local"));
+    // Closed without saving, then opened: what is on disk.
+    type_text(&mut e, "z");
+    command(&mut e, EditorCommand::CloseScript(1));
+    command(&mut e, EditorCommand::CloseScript(1));
+    assert_eq!(app(&e).scripts.len(), 1);
+    open(&mut e, "scripts/util.luau");
+    assert!(code(&e).text().starts_with("local"));
+    assert!(!code(&e).can_undo());
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+#[test]
+fn enter_in_find_goes_on_to_the_next_and_leaves_the_code_alone() {
+    let (mut e, dir) = editor();
+    open(&mut e, "scripts/door.luau");
+    type_text(&mut e, "-- ");
+    let typed = code(&e).text();
+    keys(&mut e, CTRL, &[Key::F]);
+    type_text(&mut e, "e");
+    keys(&mut e, &[], &[Key::Enter]);
+    let first = code(&e).caret();
+    keys(&mut e, &[], &[Key::Enter]);
+    assert_ne!(code(&e).caret(), first, "the next one");
+    assert_eq!(code(&e).text(), typed);
+    // Cmd+Z there is not the code's.
+    keys(&mut e, CTRL, &[Key::Z]);
+    assert_eq!(code(&e).text(), typed);
+    // Escape goes to the code.
+    keys(&mut e, &[], &[Key::Escape]);
+    keys(&mut e, CTRL, &[Key::Z]);
+    assert_eq!(code(&e).text(), DOOR);
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+#[test]
+fn a_file_with_windows_line_ends_keeps_them() {
+    let (mut e, dir) = editor();
+    let file = dir.join("scripts/win.luau");
+    std::fs::write(&file, "local a = 1\r\nlocal b = 2\r\n").unwrap();
+    open(&mut e, "scripts/win.luau");
+    assert!(!code(&e).text().contains('\r'));
+    assert!(!app(&e).scripts[0].is_dirty());
+    keys(&mut e, &[], &[Key::End]);
+    type_text(&mut e, "0");
+    command(&mut e, EditorCommand::SaveScript);
+    let saved = std::fs::read_to_string(&file).unwrap();
+    assert_eq!(saved, "local a = 10\r\nlocal b = 2\r\n");
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+#[test]
+fn breakpoints_follow_their_lines_and_their_file() {
+    use ember_script::debug::Breakpoint;
+    let (mut e, dir) = editor();
+    open(&mut e, "scripts/door.luau");
+    let at = |line| Breakpoint {
+        line,
+        condition: None,
+    };
+    app_mut(&mut e).set_breakpoints("scripts/door.luau", vec![at(1), at(3)]);
+    settle(&mut e);
+    // A line more above the second one only.
+    code_mut(&mut e).set_caret(1, 0);
+    keys(&mut e, &[], &[Key::Enter]);
+    let list = |e: &Editor, path: &str| {
+        let all = app(e).breakpoints();
+        let list = all.get(path).cloned().unwrap_or_default();
+        list.iter().map(|b| b.line).collect::<Vec<_>>()
+    };
+    assert_eq!(list(&e, "scripts/door.luau"), [1, 4]);
+    keys(&mut e, CTRL, &[Key::Z]);
+    assert_eq!(list(&e, "scripts/door.luau"), [1, 3]);
+    let (from, to) = ("scripts/door.luau".into(), "scripts/gate.luau".into());
+    command(&mut e, EditorCommand::File(FileOp::Rename { from, to }));
+    assert_eq!(list(&e, "scripts/gate.luau"), [1, 3]);
+    assert!(list(&e, "scripts/door.luau").is_empty());
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+#[test]
+fn an_error_in_a_required_script_is_shown_as_that_scripts() {
+    let (mut e, dir) = editor();
+    std::fs::write(dir.join("scripts/bad.luau"), "local M = {}\n\nlocal = 3\n").unwrap();
+    std::fs::write(
+        dir.join("scripts/uses.luau"),
+        "local bad = require(\"scripts/bad\")\nlocal a = 1\nlocal b = 2\n",
+    )
+    .unwrap();
+    open(&mut e, "scripts/uses.luau");
+    assert!(
+        app(&e).script_error.contains("scripts/bad.luau:3"),
+        "{}",
+        app(&e).script_error
+    );
+    assert!(code(&e).errors.is_empty(), "{:?}", code(&e).errors);
+    let row = view(&e).error;
+    let asked = view(&e).on_click(&e.tree, row);
+    assert_eq!(
+        asked,
+        Some(EditorCommand::OpenScriptAt("scripts/bad.luau".into(), 3))
+    );
+    let _ = std::fs::remove_dir_all(dir);
+}

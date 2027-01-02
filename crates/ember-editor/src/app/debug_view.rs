@@ -83,6 +83,11 @@ pub(super) struct DebugView {
     before: BTreeMap<String, String>,
     /// The stop opened the panel: going on gives the dock back.
     took_side: bool,
+    /// The panel's head and its list, filled anew at each change: the
+    /// list keeps its scroll.
+    parts: Option<(NodeId, NodeId)>,
+    /// What was typed of a watch is now one.
+    watched: bool,
     /// The panel's words are out of date.
     stale: bool,
     /// The script at the stop is to be shown.
@@ -93,7 +98,55 @@ pub(super) struct DebugView {
     reveal: bool,
 }
 
+/// Where a line (from 1) of `old` is in `new`, when one stretch of it
+/// changed; `None` when it is gone.
+fn line_after(old: &[&str], new: &[&str], line: u32) -> Option<u32> {
+    let same = |(a, b): &(&&str, &&str)| a == b;
+    let top = old.iter().zip(new).take_while(same).count();
+    let rest = (old.iter().skip(top).rev()).zip(new.iter().skip(top).rev());
+    let end = rest.take_while(same).count();
+    let at = line.saturating_sub(1) as usize;
+    let moved = if at < top {
+        at
+    } else if at + end >= old.len() {
+        at + new.len() - old.len()
+    } else {
+        // In what changed: as far into it, if there is still something.
+        let left = new.len() - top - end;
+        top + (at - top).min(left.checked_sub(1)?)
+    };
+    Some(moved as u32 + 1)
+}
+
 impl DebugView {
+    /// The text of `path` changed: its breakpoints stay on their lines.
+    pub(super) fn follow_edit(&mut self, path: &str, old: &str, new: &str) {
+        let Some(list) = self.breakpoints.get_mut(path) else {
+            return;
+        };
+        let old: Vec<&str> = old.split('\n').collect();
+        let new: Vec<&str> = new.split('\n').collect();
+        let before = list.clone();
+        list.retain_mut(|b| {
+            let at = line_after(&old, &new, b.line);
+            b.line = at.unwrap_or(b.line);
+            at.is_some()
+        });
+        list.dedup_by_key(|b| b.line);
+        self.stale |= *list != before;
+        if list.is_empty() {
+            self.breakpoints.remove(path);
+        }
+    }
+
+    /// Files moved: `follow` gives a path its new name.
+    pub(super) fn follow_rename(&mut self, follow: impl Fn(&mut String) -> bool) {
+        for (mut path, list) in std::mem::take(&mut self.breakpoints) {
+            self.stale |= follow(&mut path);
+            self.breakpoints.insert(path, list);
+        }
+    }
+
     pub(super) fn action(&self, button: NodeId) -> Option<DebugAction> {
         self.actions
             .iter()
@@ -271,6 +324,16 @@ impl EditorApp {
             self.debug.breakpoints.insert(path.into(), breakpoints);
         }
         self.debug.stale = true;
+    }
+
+    /// The running game takes the open scripts' breakpoints as their
+    /// edits moved them, with the text it is given.
+    pub(super) fn tell_breakpoints(&mut self) {
+        let open: Vec<String> = self.scripts.iter().map(|s| s.path.clone()).collect();
+        for path in open {
+            let list = self.debug.breakpoints.get(&path).cloned();
+            self.set_breakpoints(&path, list.unwrap_or_default());
+        }
     }
 
     /// Stop Play where a script raises an error.
@@ -506,6 +569,7 @@ impl EditorApp {
             return;
         };
         let click = edit.take_gutter_click();
+        edit.keep_caret_shown();
         let Some(path) = code else {
             edit.set_breakpoints(None);
             edit.set_stopped_line(None);
@@ -585,6 +649,7 @@ impl EditorApp {
         let source = source.trim();
         if !source.is_empty() {
             self.debug.watches.push(source.into());
+            self.debug.watched = true;
             self.debug.stale = true;
         }
     }
@@ -607,10 +672,17 @@ impl EditorApp {
     }
 
     fn build_debug_panel(&mut self, ctx: &mut NodeContext) {
-        if let Some(panel) = self.debug.panel.take() {
-            ctx.tree().remove(panel);
-        }
-        self.debug.input = None;
+        // A watch half typed stays, and the keys with it.
+        let input = self.debug.input.take();
+        let root = self.panels.map(|p| p.ui_root);
+        let typed = input
+            .and_then(|id| ctx.tree().get_as::<TextInput>(id))
+            .map(|f| f.text().to_string())
+            .filter(|_| !std::mem::take(&mut self.debug.watched));
+        let focused = input.is_some()
+            && root
+                .and_then(|r| node_mut::<UiRoot>(ctx.tree(), r))
+                .is_some_and(|r| r.focused() == input);
         self.debug.errors = None;
         self.debug.actions.clear();
         let stop = self.debug_stop();
@@ -633,22 +705,43 @@ impl EditorApp {
         let p = style::palette();
         let tree = ctx.tree();
         let sheet = self.icon_sheet(tree);
-        let panel = Panel::new()
-            .with_background(p.dock)
-            .with_border(0.0, None)
-            .blocking()
-            .hidden();
-        let Some(panel) = self.under_frame(tree, panel) else {
+        if let Some((column, list)) = self.debug.parts {
+            for id in [column, list] {
+                for child in tree.children(id).to_vec() {
+                    tree.remove(child);
+                }
+            }
+        } else {
+            let panel = Panel::new()
+                .with_background(p.dock)
+                .with_border(0.0, None)
+                .blocking()
+                .hidden();
+            let Some(panel) = self.under_frame(tree, panel) else {
+                return;
+            };
+            self.debug.panel = Some(panel);
+            let all = add(
+                tree,
+                panel,
+                VBox::new()
+                    .with_spacing(0.0)
+                    .with_anchors(Anchors::FULL_RECT),
+            );
+            let head = add(tree, all, VBox::new().with_spacing(0.0));
+            let scroll = add(tree, all, ScrollContainer::new().expanding());
+            let list = add(
+                tree,
+                scroll,
+                VBox::new()
+                    .with_spacing(0.0)
+                    .with_padding(space::xy(space::SM, space::XS)),
+            );
+            self.debug.parts = Some((head, list));
+        }
+        let Some((column, list)) = self.debug.parts else {
             return;
         };
-        self.debug.panel = Some(panel);
-        let column = add(
-            tree,
-            panel,
-            VBox::new()
-                .with_spacing(0.0)
-                .with_anchors(Anchors::FULL_RECT),
-        );
         let head = molecules::panel_head(tree, column, "Debug", "");
         if let Some(stop) = &stop {
             let go = Button::new("Continue")
@@ -704,15 +797,6 @@ impl EditorApp {
             .with_min_size(Vec2::new(atoms::SWITCH.x + space::XS, style::CONTROL_H));
         self.debug.errors = Some(add(tree, bar, errors));
         style::separator(tree, column, false);
-        let scroll = add(tree, column, ScrollContainer::new().expanding());
-        let list = add(
-            tree,
-            scroll,
-            VBox::new()
-                .with_spacing(0.0)
-                .with_padding(space::xy(space::SM, space::XS)),
-        );
-
         if let Some(stop) = &stop {
             molecules::section(tree, list, "Call stack");
             for (i, frame) in stop.frames.iter().enumerate() {
@@ -763,8 +847,14 @@ impl EditorApp {
                 sheet,
             );
         }
-        let input = TextInput::new().with_placeholder("Watch a name or an expression");
-        self.debug.input = Some(add(tree, list, input));
+        let input = TextInput::new()
+            .with_placeholder("Watch a name or an expression")
+            .with_text(typed.unwrap_or_default());
+        let input = add(tree, list, input);
+        self.debug.input = Some(input);
+        if focused && let Some(r) = root.and_then(|r| node_mut::<UiRoot>(tree, r)) {
+            r.request_focus(Some(input));
+        }
 
         molecules::section(tree, list, "Breakpoints");
         let points: Vec<(String, Breakpoint)> = self
@@ -999,4 +1089,22 @@ fn breakpoints_of(list: &Value) -> Result<Vec<Breakpoint>, String> {
             })
         })
         .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::line_after;
+
+    #[test]
+    fn a_line_is_found_again_after_an_edit() {
+        let old = ["a", "b", "c", "d"];
+        let at = |new: &[&str], line| line_after(&old, new, line);
+        assert_eq!(at(&["a", "x", "b", "c", "d"], 1), Some(1));
+        assert_eq!(at(&["a", "x", "b", "c", "d"], 2), Some(3));
+        assert_eq!(at(&["a", "b2", "c", "d"], 2), Some(2));
+        assert_eq!(at(&["a", "d"], 4), Some(2));
+        assert_eq!(at(&["a", "d"], 2), None);
+        assert_eq!(at(&[""], 3), Some(1));
+        assert_eq!(at(&old, 9), Some(9));
+    }
 }

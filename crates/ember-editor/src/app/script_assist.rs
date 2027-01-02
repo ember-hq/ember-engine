@@ -4,6 +4,7 @@
 
 use super::add;
 use super::script_view::{ProblemRow, count_problems, set_problem};
+use super::style::Tone;
 use crate::typecheck::Types;
 use ember_core::ClassDB;
 use ember_scene::{NodeId, NodeTree};
@@ -41,7 +42,7 @@ pub(super) struct Assist {
     found: Vec<TextMark>,
     /// The problems, as the panel lists them under the code: the first
     /// in its error line, the rest in `rows`.
-    pub listed: Vec<String>,
+    pub listed: Vec<(String, Tone)>,
     rows: Vec<NodeId>,
 }
 
@@ -66,8 +67,10 @@ impl Assist {
             self.rows.push(add(tree, column, ProblemRow::new()));
         }
         for (i, &row) in self.rows.iter().enumerate() {
-            let said = rest.get(i).map_or("", String::as_str);
-            set_problem(tree, row, said, i < rest.len());
+            let (said, tone) = rest
+                .get(i)
+                .map_or(("", Tone::Error), |(s, t)| (s.as_str(), *t));
+            set_problem(tree, row, said, tone, i < rest.len());
         }
     }
 
@@ -357,19 +360,20 @@ fn column(line: &str, bytes: u32) -> usize {
 }
 
 /// The first problems, errors first, as lines.
-fn listed(found: &[ember_luau_analysis::Problem]) -> Vec<String> {
+fn listed(found: &[ember_luau_analysis::Problem]) -> Vec<(String, Tone)> {
     let mut found: Vec<_> = found.iter().collect();
     found.sort_by_key(|p| (!p.error, p.line));
-    let mut lines: Vec<String> = found
+    let mut lines: Vec<(String, Tone)> = found
         .iter()
         .take(LISTED)
         .map(|p| {
             let message = p.message.lines().next().unwrap_or_default();
-            format!("line {}: {message}", p.line + 1)
+            let tone = if p.error { Tone::Error } else { Tone::Held };
+            (format!("line {}: {message}", p.line + 1), tone)
         })
         .collect();
     if found.len() > LISTED
-        && let Some(last) = lines.last_mut()
+        && let Some((last, _)) = lines.last_mut()
     {
         last.push_str(&format!("  (+{} more)", found.len() - LISTED));
     }

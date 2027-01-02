@@ -435,7 +435,7 @@ impl ScriptPanel {
         ctx: &mut NodeContext,
         open: bool,
         tabs: &Tabs,
-        error: &str,
+        (error, tone): (&str, Tone),
         view: DocView,
     ) {
         set_visible(ctx.tree(), self.panel, open);
@@ -444,11 +444,12 @@ impl ScriptPanel {
             self.show_parts(ctx.tree(), view);
         }
         let wrong = view == DocView::Code && !error.is_empty();
-        set_problem(ctx.tree(), self.error, error, wrong);
+        set_problem(ctx.tree(), self.error, error, tone, wrong);
         let row = ctx.tree().parent(self.find);
         let chip = row.and_then(|r| named(ctx.tree(), r, PROBLEMS));
         if let Some(c) = chip.and_then(|id| node_mut::<atoms::Chip>(ctx.tree(), id)) {
             c.base_mut().visible = wrong;
+            c.tone = tone;
         }
         if *tabs == self.shown {
             return;
@@ -496,6 +497,7 @@ impl ScriptPanel {
         }
         if let Some(row) = tree.get_as::<ProblemRow>(button) {
             let (path, _) = self.shown.files.get(self.shown.current)?;
+            let path = row.path.as_ref().unwrap_or(path);
             return Some(C::OpenScriptAt(path.clone(), row.line?));
         }
         if button == self.find_next {
@@ -646,7 +648,10 @@ pub struct ProblemRow {
     base: ControlBase,
     said: String,
     line: Option<usize>,
+    /// The script it is in, when it names one.
+    path: Option<String>,
     text: String,
+    tone: Tone,
 }
 
 impl ProblemRow {
@@ -656,7 +661,9 @@ impl ProblemRow {
             base: ControlBase::new(),
             said: String::new(),
             line: None,
+            path: None,
             text: String::new(),
+            tone: Tone::Error,
         }
     }
 
@@ -684,13 +691,24 @@ fn problem(said: &str) -> (Option<usize>, &str) {
 }
 
 /// Show `said` in the strip `id`, or hide it.
-pub(super) fn set_problem(tree: &mut NodeTree, id: NodeId, said: &str, shown: bool) {
+pub(super) fn set_problem(tree: &mut NodeTree, id: NodeId, said: &str, tone: Tone, shown: bool) {
     let Some(row) = node_mut::<ProblemRow>(tree, id) else {
         return;
     };
     row.base.visible = shown;
+    row.tone = tone;
     if row.said != said {
-        let (line, text) = problem(said);
+        let place = super::error_place(said);
+        let (line, text) = match place {
+            Some((path, line)) => {
+                let at = said.find(&format!("{path}:{line}:")).unwrap_or(0);
+                let rest = &said[at + path.len()..];
+                let words = rest.split_once(' ').map_or("", |(_, words)| words);
+                (Some(line), words)
+            }
+            None => problem(said),
+        };
+        row.path = place.map(|(path, _)| path.to_string());
         row.line = line;
         row.text = text.into();
         row.said = said.into();
@@ -727,7 +745,7 @@ impl Control for ProblemRow {
 
     fn draw_control(&self, ui: &mut UiDrawContext) {
         let p = style::palette();
-        let tone = p.tone(Tone::Error);
+        let tone = p.tone(self.tone);
         let r = self.rect();
         let mid = r.y + r.h / 2.0;
         ui.draw_background(r, tone.tint);

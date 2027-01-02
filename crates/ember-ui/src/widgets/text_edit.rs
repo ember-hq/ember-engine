@@ -140,6 +140,25 @@ struct Snapshot {
     caret: (usize, usize),
 }
 
+/// A text with its caret, its place on screen and its undo steps, taken
+/// out of a [`TextEdit`] that shows another one
+/// ([`take_state`](TextEdit::take_state)).
+#[derive(Clone, Debug)]
+pub struct TextEditState {
+    lines: Vec<String>,
+    caret: (usize, usize),
+    scroll: usize,
+    x: f32,
+    undo: Vec<Snapshot>,
+    redo: Vec<Snapshot>,
+}
+
+impl TextEditState {
+    pub fn text(&self) -> String {
+        self.lines.join("\n")
+    }
+}
+
 /// A stretch of a line to underline: columns in characters.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct TextMark {
@@ -295,6 +314,12 @@ pub struct TextEdit {
     typing: Option<usize>,
     /// Lines that fit, from the last draw.
     visible_lines: Mutex<usize>,
+    /// Draw has less room than before, and the caret was in it.
+    squeezed: Mutex<bool>,
+    /// What the last find found: its line and columns.
+    found: Option<(usize, usize, usize)>,
+    /// The list of names as drawn: its rows' place, and the first's index.
+    names: Mutex<Option<(Rect, Rect, usize)>>,
     layout: Mutex<Layout>,
     side: Mutex<Sideways>,
 }
@@ -325,6 +350,9 @@ impl TextEdit {
             redo: Vec::new(),
             typing: None,
             visible_lines: Mutex::new(20),
+            squeezed: Mutex::new(false),
+            found: None,
+            names: Mutex::new(None),
             layout: Mutex::new(Layout::default()),
             side: Mutex::new(Sideways::default()),
         }
@@ -374,6 +402,46 @@ impl TextEdit {
         self.marks.clear();
         self.completions = None;
         self.tip = None;
+        self.found = None;
+    }
+
+    /// The text with its caret, scroll and undo steps, for when another
+    /// is shown in its place ([`put_state`](Self::put_state)).
+    pub fn take_state(&mut self) -> TextEditState {
+        let x = self.side().x;
+        let state = TextEditState {
+            lines: std::mem::take(&mut self.lines),
+            caret: self.caret,
+            scroll: self.scroll,
+            x,
+            undo: std::mem::take(&mut self.undo),
+            redo: std::mem::take(&mut self.redo),
+        };
+        self.set_text("");
+        state
+    }
+
+    /// Show a text as it was left.
+    pub fn put_state(&mut self, state: TextEditState) {
+        self.set_text("");
+        self.lines = state.lines;
+        self.caret = state.caret;
+        self.scroll = state.scroll;
+        self.side().x = state.x;
+        self.undo = state.undo;
+        self.redo = state.redo;
+    }
+
+    /// Scroll to the caret when what is under the text took its room
+    /// since the last frame. Call it once a frame.
+    pub fn keep_caret_shown(&mut self) {
+        let squeezed = {
+            let mut s = self.squeezed.lock().unwrap_or_else(|e| e.into_inner());
+            std::mem::take(&mut *s)
+        };
+        if squeezed {
+            self.show_caret();
+        }
     }
 
     /// Underline these.
@@ -499,6 +567,7 @@ impl TextEdit {
         let line = line.min(self.lines.len() - 1);
         self.caret = (line, col.min(char_len(&self.lines[line])));
         self.typing = None;
+        self.found = None;
         self.show_caret();
     }
 
@@ -521,7 +590,9 @@ impl TextEdit {
                 .or_else(|| (step == n).then(|| text.find(needle)).flatten());
             if let Some(at) = hit {
                 let end = text[..at + needle.len()].chars().count();
+                let wide = char_len(needle);
                 self.set_caret(l, end);
+                self.found = Some((l, end - wide, end));
                 return true;
             }
         }
@@ -558,6 +629,7 @@ impl TextEdit {
     }
 
     fn restore(&mut self, s: Snapshot) {
+        self.found = None;
         self.lines = s.lines;
         self.caret = s.caret;
         self.typing = None;
@@ -567,6 +639,7 @@ impl TextEdit {
 
     /// Save an undo step before an edit (typing on one line is one step).
     fn before_edit(&mut self, typing: bool) {
+        self.found = None;
         if !(typing && self.typing == Some(self.caret.0)) {
             self.undo.push(self.snapshot());
             if self.undo.len() > 500 {
@@ -661,6 +734,7 @@ impl TextEdit {
     }
 
     fn move_caret(&mut self, line: isize, col: isize) {
+        self.found = None;
         let (l, c) = self.caret;
         if line != 0 {
             let l = (l as isize + line).clamp(0, self.lines.len() as isize - 1) as usize;
@@ -993,6 +1067,18 @@ impl Control for TextEdit {
         if button != MouseButton::Left {
             return;
         }
+        // A name of the list: picked. Beside them, what it is: kept.
+        let names = *self.names.lock().unwrap_or_else(|e| e.into_inner());
+        if let (Some((area, rows, first)), Some(c)) = (names, &mut self.completions)
+            && area.contains(pos)
+        {
+            let row = ((pos.y - rows.y) / NAME_ROW).floor().max(0.0) as usize;
+            if rows.contains(pos) && first + row < c.items.len() {
+                c.picked = first + row;
+                self.accept();
+            }
+            return;
+        }
         if let Some(thumb) = self.thumb()
             && pos.x >= thumb.x
         {
@@ -1019,6 +1105,7 @@ impl Control for TextEdit {
             return;
         }
         self.completions = None;
+        self.found = None;
         let (line, col) = {
             let l = self.layout.lock().unwrap_or_else(|e| e.into_inner());
             if l.line_h <= 0.0 {
@@ -1089,10 +1176,24 @@ impl Control for TextEdit {
         let m = measure(ui, face, "Mg", size);
         let line_h = (m.height * 1.35).max(size * 1.2);
         let digits = self.lines.len().to_string().len().max(2);
-        let gutter = measure(ui, face, &"0".repeat(digits), size).width + 2.0 * TEXT_EDIT_PADDING;
+        // A breakpoint's dot has its own room beside the number.
+        let dots = if self.breakpoints.is_some() {
+            TEXT_EDIT_PADDING
+        } else {
+            0.0
+        };
+        let gutter =
+            measure(ui, face, &"0".repeat(digits), size).width + 2.0 * TEXT_EDIT_PADDING + dots;
         let inner_h = (rect.h - 2.0 * TEXT_EDIT_PADDING).max(0.0);
         let shown = ((inner_h / line_h).floor() as usize).max(1);
-        *self.visible_lines.lock().unwrap_or_else(|e| e.into_inner()) = shown;
+        {
+            let mut before = self.visible_lines.lock().unwrap_or_else(|e| e.into_inner());
+            let row = self.caret.0.checked_sub(self.scroll);
+            if row.is_some_and(|row| row >= shown && row < *before) {
+                *self.squeezed.lock().unwrap_or_else(|e| e.into_inner()) = true;
+            }
+            *before = shown;
+        }
         let left = rect.x + gutter + TEXT_EDIT_PADDING;
         let text_y = rect.y + TEXT_EDIT_PADDING;
         if !page {
@@ -1198,6 +1299,14 @@ impl Control for TextEdit {
             let baseline = y + (line_h - m.height) / 2.0 + m.offset_y;
             let error = self.errors.iter().any(|(e, _)| *e == l);
             let xs: Vec<f32> = xs.into_iter().map(|x| text_x + x).collect();
+            if let Some((_, from, to)) = self.found.filter(|f| f.0 == l) {
+                let at = |col: usize| xs.get(col).or(xs.last()).copied().unwrap_or(text_x);
+                let (from, to) = (at(from), at(to));
+                ui.draw_background(
+                    Rect::new(from, y, (to - from).max(2.0), line_h),
+                    look.stopped,
+                );
+            }
             let spans = if self.plain {
                 vec![(Token::Plain, 0..text.len())]
             } else {
@@ -1296,11 +1405,12 @@ impl TextEdit {
             Some((x, layout.text_y + row as f32 * layout.line_h))
         };
         let caret = at(self.caret.0, self.caret.1);
+        *self.names.lock().unwrap_or_else(|e| e.into_inner()) = None;
         if let (Some(c), Some((x, y)), true) = (&self.completions, caret, focused) {
-            let first = c.picked.saturating_sub(ROWS - 1);
             if let Some(look) = &self.look {
-                return self.draw_names(ui, look, size, (x, y, layout.line_h), c, first);
+                return self.draw_names(ui, look, size, (x, y, layout.line_h), c);
             }
+            let first = c.picked.saturating_sub(ROWS - 1);
             let mut rows: Vec<(String, String, bool)> = c
                 .items
                 .iter()
@@ -1322,9 +1432,20 @@ impl TextEdit {
                 None => caret.filter(|_| focused),
             };
             if let Some((x, y)) = spot {
+                // As many letters a line as the box has room for.
+                let room = self.rect().w - 4.0 * TEXT_EDIT_PADDING;
+                let mut letters = 80;
+                let fits = |ui: &mut UiDrawContext, letters: usize| {
+                    text.lines()
+                        .flat_map(|line| wrap(line, letters))
+                        .all(|line| ui.render().measure_text(&line, size).width <= room)
+                };
+                while letters > 16 && !fits(ui, letters) {
+                    letters -= 4;
+                }
                 let rows: Vec<(String, String, bool)> = text
                     .lines()
-                    .flat_map(|line| wrap(line, 80))
+                    .flat_map(|line| wrap(line, letters))
                     .map(|line| (line, String::new(), false))
                     .collect();
                 self.draw_box(ui, size, (x, y, layout.line_h), &rows);
@@ -1416,7 +1537,6 @@ impl TextEdit {
         size: f32,
         (x, y, line_h): (f32, f32, f32),
         c: &Completions,
-        first: usize,
     ) {
         let theme = ui.theme().clone();
         let face = self.face(&theme);
@@ -1424,7 +1544,11 @@ impl TextEdit {
         let pad = TEXT_EDIT_PADDING;
         let small = theme.font_size_small;
         let item = &c.items[c.picked];
-        let room = (rect.w - 2.0 * pad - NAMES_W).clamp(0.0, ABOUT_W);
+        // As wide as the longest name, up to half the view.
+        let longest = c.items.iter().map(|i| &i.label);
+        let longest = longest.fold(0.0_f32, |w, l| w.max(measure(ui, face, l, size).width));
+        let names_w = (longest + pad + 22.0 + 8.0).clamp(NAMES_W, NAMES_W.max(rect.w * 0.5));
+        let room = (rect.w - 2.0 * pad - names_w).clamp(0.0, ABOUT_W);
         let silent = item.detail.is_empty() && item.doc.is_empty();
         let about = if silent || room < 120.0 { 0.0 } else { room };
         let letter = measure(ui, face, "0", size).width.max(1.0);
@@ -1432,24 +1556,33 @@ impl TextEdit {
         let signature = wrap(&item.detail, (inner / letter) as usize);
         // The body's letters are about half their size wide.
         let words = wrap(&item.doc, (inner / (small * 0.52)) as usize);
-        let shown = c.items.len().saturating_sub(first).min(ROWS);
+        // Under the line, or over it, or where there is more room, with
+        // the rows that fit there.
+        let (under, over) = (rect.y + rect.h - y - line_h, y - rect.y);
+        let room_h = |rows: usize| rows as f32 * NAME_ROW + 2.0 * pad;
+        let mut shown = c.items.len().min(ROWS);
+        while shown > 1 && room_h(shown) > under.max(over) {
+            shown -= 1;
+        }
+        let first = c.picked.saturating_sub(shown - 1);
         let small_h = small * 1.45;
         let told = signature.len() as f32 * line_h + words.len() as f32 * small_h + 3.0 * pad;
         let list_h = shown as f32 * NAME_ROW + 2.0 * pad;
         let h = if about > 0.0 {
-            list_h.max(told)
+            list_h.max(told.min(under.max(over)))
         } else {
             list_h
         };
-        let w = NAMES_W + about;
-        let below = y + line_h;
-        let top = if below + h <= rect.y + rect.h || y - h < rect.y {
-            below
+        let w = names_w + about;
+        let top = if h <= under || (h > over && under >= over) {
+            y + line_h
         } else {
             y - h
         };
         let left = x.min(rect.x + rect.w - w - pad).max(rect.x + pad);
         let area = Rect::new(left, top, w, h);
+        let rows = Rect::new(left, top + pad, names_w, shown as f32 * NAME_ROW);
+        *self.names.lock().unwrap_or_else(|e| e.into_inner()) = Some((area, rows, first));
         let radius = theme.corner_radius;
         ui.draw_background_rounded(area, radius, look.popup);
         ui.draw_border_rounded(area, radius, 1.0, look.popup_line);
@@ -1462,7 +1595,7 @@ impl TextEdit {
         for (i, item) in c.items.iter().enumerate().skip(first).take(shown) {
             let at = Vec2::new(left + pad, top + pad + (i - first) as f32 * NAME_ROW);
             if i == c.picked {
-                let row = Rect::new(left + 4.0, at.y, NAMES_W - 8.0, NAME_ROW);
+                let row = Rect::new(left + 4.0, at.y, names_w - 8.0, NAME_ROW);
                 ui.draw_background_rounded(row, 5.0, look.picked);
             }
             if item.detail.contains('(') {
@@ -1470,10 +1603,18 @@ impl TextEdit {
                 say(ui, face, "f", at, NAME_ROW, size, look.call);
             }
             let at = at + Vec2::new(22.0, 0.0);
-            say(ui, face, &item.label, at, NAME_ROW, size, theme.text);
+            // A long name is cut short of what it is.
+            let room = names_w - pad - 22.0 - 6.0;
+            let mut label = item.label.clone();
+            let mut keep = label.chars().count();
+            while keep > 1 && measure(ui, face, &label, size).width > room {
+                keep -= 1;
+                label = item.label.chars().take(keep).collect::<String>() + "…";
+            }
+            say(ui, face, &label, at, NAME_ROW, size, theme.text);
         }
         if about > 0.0 {
-            let x = left + NAMES_W;
+            let x = left + names_w;
             ui.draw_background(Rect::new(x, top + 1.0, 1.0, h - 2.0), look.popup_line);
             let mut at = Vec2::new(x + pad + 2.0, top + pad);
             for line in signature.iter().filter(|l| !l.is_empty()) {
@@ -1765,6 +1906,21 @@ mod tests {
         assert!(e.redo());
         assert_eq!(e.text(), "abc");
         assert_eq!(e.base().queued_signals(), 10, "every edit and undo says so");
+    }
+
+    #[test]
+    fn a_text_put_away_comes_back_as_it_was() {
+        let mut e = TextEdit::new().with_text("one\ntwo");
+        e.set_caret(1, 3);
+        typed(&mut e, "!");
+        let state = e.take_state();
+        assert_eq!(state.text(), "one\ntwo!");
+        assert_eq!((e.text().as_str(), e.can_undo()), ("", false));
+        e.set_text("another");
+        e.put_state(state);
+        assert_eq!((e.text().as_str(), e.caret()), ("one\ntwo!", (1, 4)));
+        assert!(e.undo());
+        assert_eq!(e.text(), "one\ntwo");
     }
 
     #[test]
