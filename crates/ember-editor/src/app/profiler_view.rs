@@ -875,7 +875,7 @@ impl ProfilerPanel {
         } else {
             (
                 "Play the game to see where each frame's time goes",
-                "F5 plays it. While this tab is open, each frame is timed: scripts, physics, UI and drawing.",
+                "F5 plays it. Frames are timed while this tab is open.",
             )
         };
         set_label(tree, self.empty_title, title);

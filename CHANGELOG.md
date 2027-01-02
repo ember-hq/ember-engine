@@ -90,8 +90,8 @@ them have new variants and fields.
 - **Editor, animation and sound**: a file that cannot be read is never saved
   over, a condition's text keeps its quotes, faders keep their places, Cmd+Z
   in the mixer undoes the mix, and ducking skips a group's own children.
-- **Editor, small windows**: the tile editor, the States view and the bottom
-  dock's tabs fit at 1100 x 700.
+- **Editor, small windows**: the tile and sprite editors, the States view and
+  the bottom dock's tabs fit at 1100 x 700.
 - **Scripts**: `require` reads a file whose `return` comes first, and a watch
   in the debugger has two seconds to answer.
 - **Editor, scripts**: "Stop on errors" stops. Undo, caret and scroll stay

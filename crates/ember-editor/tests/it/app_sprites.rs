@@ -9,8 +9,8 @@ use ember_core::MainLoop;
 use ember_core::math::Rect;
 use ember_editor::Document;
 use ember_editor::app::{
-    AtlasView, EditorApp, EditorCommand, FileOp, MenuBar, SpriteField, SpritePanel, build_app_tree,
-    panel,
+    AtlasView, EditorApp, EditorCommand, FileOp, FramePreview, MenuBar, SpriteField, SpritePanel,
+    build_app_tree, panel,
 };
 use ember_input::{Input, InputSink, Key};
 use ember_scene::{SceneLoop, SpriteFrames};
@@ -399,4 +399,21 @@ fn an_open_sheet_follows_renames() {
     assert_eq!(draft(&e).frames.columns, 4);
     assert_eq!(draft(&e).frames.texture, "art/knight.png");
     let _ = std::fs::remove_dir_all(dir);
+}
+
+#[test]
+fn the_sheet_and_the_preview_are_whole_in_the_default_window() {
+    let (mut e, dir) = editor();
+    command(
+        &mut e,
+        EditorCommand::OpenSpritesFile("sprites/hero.esprites".into()),
+    );
+    let p = sprites(&e);
+    let whole = |r: Rect, outer: Rect| r.w > 0.0 && r.x + r.w <= outer.x + outer.w + 0.01;
+    let view = app(&e).layout.centre();
+    let sheet = e.tree.get_as::<AtlasView>(p.sheet).unwrap().rect();
+    let preview = e.tree.get_as::<FramePreview>(p.preview).unwrap().rect();
+    assert!(whole(sheet, view), "the sheet {sheet:?} in {view:?}");
+    assert!(whole(preview, view), "the preview {preview:?} in {view:?}");
+    std::fs::remove_dir_all(dir).ok();
 }
