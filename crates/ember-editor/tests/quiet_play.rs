@@ -617,3 +617,18 @@ fn a_missing_player_is_said_in_output_and_nothing_breaks() {
     );
     frames(&mut e, 1);
 }
+/// A menu opens as high as its rows: no empty strip under them.
+#[test]
+fn the_play_menu_ends_with_its_last_row() {
+    let (mut e, _dir) = editor();
+    let more = toolbar(&e).play_more;
+    click(&mut e, more);
+    frames(&mut e, 2);
+    let m = menu(&e);
+    let panel = m.rect(&e.tree).unwrap();
+    let last = m.row(4).and_then(|b| e.tree.get_as::<Button>(b));
+    let last = last.unwrap().rect();
+    assert!(last.h >= 24.0, "{last:?}");
+    let under = panel.y + panel.h - (last.y + last.h);
+    assert!((under - 4.0).abs() < 0.5, "{last:?} in {panel:?}");
+}

@@ -856,3 +856,42 @@ fn a_dialog_keeps_the_pointer_from_the_scene_tree_under_it() {
     }
     assert_eq!(outline(&e).hovered, Some(coin));
 }
+
+#[test]
+fn a_script_s_icon_sits_by_the_eye_and_a_click_opens_it() {
+    let (mut e, dir) = editor();
+    std::fs::write(dir.join("player.luau"), "export = {}\n").unwrap();
+    std::fs::write(dir.join("game.eproject"), "").unwrap();
+    let player = id(&e, "Player");
+    let doc = &mut app_mut(&mut e).doc;
+    doc.set_script(player, Some("player.luau")).unwrap();
+    idle(&mut e);
+    idle(&mut e);
+    let marks: Vec<(NodeId, Rect)> = e
+        .tree
+        .iter()
+        .filter_map(|(id, n)| {
+            let b = n.as_any().downcast_ref::<Button>()?;
+            (b.text == "Open script" && b.base().visible).then(|| (id, b.rect()))
+        })
+        .collect();
+    assert_eq!(marks.len(), 1, "one node has a script");
+    let (mark, at) = marks[0];
+    let r = row(&e, "Player");
+    let (eye, lock) = (rect(&e, r.eye.unwrap()), rect(&e, r.lock.unwrap()));
+    assert!((eye.x - at.x - at.w).abs() < 0.5, "{at:?} then {eye:?}");
+    assert!((at.x - lock.x - lock.w).abs() < 0.5, "{lock:?} then {at:?}");
+    // Without one, the lock is by the eye.
+    let other = row(&e, "Coin");
+    let (eye, lock) = (rect(&e, other.eye.unwrap()), rect(&e, other.lock.unwrap()));
+    assert!(
+        (eye.x - lock.x - lock.w).abs() < 0.5,
+        "{lock:?} then {eye:?}"
+    );
+
+    click(&mut e, mark);
+    idle(&mut e);
+    idle(&mut e);
+    let open: Vec<&str> = app(&e).scripts.iter().map(|s| s.path.as_str()).collect();
+    assert_eq!(open, ["player.luau"], "{}", app(&e).status);
+}
