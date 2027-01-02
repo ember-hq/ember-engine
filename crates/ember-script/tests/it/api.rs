@@ -661,6 +661,34 @@ end
     );
 }
 
+/// As 0.6.3 took it: a module that is one expression needs no `return`.
+#[test]
+fn require_takes_a_module_that_is_one_expression() {
+    let a = r#"
+export = { speed = 0, line = 0 }
+function ready(self)
+  self.speed = require("scripts/data").speed
+  self.line = require("scripts/both").line
+end
+"#;
+    let (tree, ids) = tree_of(&[("A", Some("scripts/a.luau"))]);
+    let mut g = Game::new(
+        tree,
+        &[
+            ("scripts/a.luau", a),
+            ("scripts/data.luau", "{ speed = 5 }\n"),
+            (
+                "scripts/both.luau",
+                "local line = 2\nreturn { line = line }\n",
+            ),
+        ],
+    );
+    g.frames(1);
+    assert_eq!(g.errors(), Vec::<String>::new());
+    assert_eq!(g.field(ids[0], "speed"), Some(Variant::Int(5)));
+    assert_eq!(g.field(ids[0], "line"), Some(Variant::Int(2)));
+}
+
 #[test]
 fn a_game_reads_its_plugins_and_requires_their_files() {
     use ember_assets::plugins::ProjectPlugins;

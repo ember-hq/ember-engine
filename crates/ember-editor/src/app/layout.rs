@@ -57,6 +57,9 @@ pub struct EditorLayout {
     pub view: SceneView,
     /// The docks' sizes, which are shown and their tabs (D7.3).
     pub docks: DockLayout,
+    /// What the centre shows needs this width: the right dock steps aside
+    /// (its setting kept) when it has less. 0: it takes what there is.
+    pub needs_w: f32,
 }
 
 impl Default for EditorLayout {
@@ -73,6 +76,7 @@ impl EditorLayout {
             palette: false,
             view: SceneView::fitted(),
             docks: DockLayout::default(),
+            needs_w: 0.0,
         }
     }
 
@@ -104,6 +108,18 @@ impl EditorLayout {
     /// The left and right docks' widths (0 while hidden), fitted to the
     /// window.
     fn side_widths(&self) -> (f32, f32) {
+        let (left, right) = self.wanted_widths();
+        let gap = |w: f32| if w > 0.0 { w + GAP } else { 0.0 };
+        let centre = self.window.x - RAIL_W - GAP - gap(left) - gap(right);
+        if right <= 0.0 || centre >= self.needs_w {
+            return (left, right);
+        }
+        let mut alone = *self;
+        alone.docks.right_shown = false;
+        alone.wanted_widths()
+    }
+
+    fn wanted_widths(&self) -> (f32, f32) {
         let d = &self.docks;
         let (mut wants, mut mins) = (Vec::new(), Vec::new());
         if d.left_shown {

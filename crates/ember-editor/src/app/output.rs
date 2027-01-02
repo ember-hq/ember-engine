@@ -339,7 +339,11 @@ impl OutputPanel {
         let (mut any, mut run) = (false, 1);
         for (i, (&row, line)) in self.labels.iter().zip(&self.shown).enumerate() {
             let last = self.shown.get(i + 1) != Some(line);
-            let shown = last && (picked == 0 || kind_of(line) == picked);
+            // The next one takes its place once it is in the tree: with a
+            // new one every frame, none would ever show.
+            let next = self.labels.get(i + 1);
+            let stays = last || next.is_some_and(|&n| tree.get(n).is_none());
+            let shown = stays && (picked == 0 || kind_of(line) == picked);
             any |= shown;
             if let Some(r) = node_mut::<LogRow>(tree, row) {
                 r.times = run;
@@ -433,7 +437,8 @@ impl LogRow {
             name: "LogRow".into(),
             base,
             time: time.into(),
-            text: text.into(),
+            // The font has no tab.
+            text: text.replace('\t', "    "),
             place: short,
             tone: match line {
                 OutputLine::Error(_) => Tone::Error,

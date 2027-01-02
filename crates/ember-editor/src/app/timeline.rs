@@ -12,6 +12,7 @@ use ember_scene::NodeId;
 use ember_scene::animation::{
     Animation, AnimationFile, AnimationRepeat, KeyData, KeyEase, Track, TrackId, sample,
 };
+use std::collections::BTreeMap;
 use std::path::Path;
 
 /// The eases the arrows go through, in order.
@@ -51,6 +52,12 @@ pub struct Timeline {
     /// The scene view shows the animation at `time`.
     pub previewing: bool,
     pub recording: bool,
+    /// PingPong, on its way back.
+    back: bool,
+    /// The file is there and does not read: nothing is written over it.
+    broken: bool,
+    /// Where the states without a place of their own are shown.
+    pub(super) places: BTreeMap<String, (f32, f32)>,
     /// Where the scene's undo stack stood before the change being recorded.
     mark: Option<usize>,
     /// The panel has the keys: Delete and Undo are its own.
@@ -103,7 +110,9 @@ impl Timeline {
     }
 
     fn take(&mut self, text: Option<String>) {
-        match text.as_deref().map(AnimationFile::from_ron) {
+        let read = text.as_deref().map(AnimationFile::from_ron);
+        self.broken = matches!(read, Some(Err(_)));
+        match read {
             Some(Ok(data)) => {
                 self.data = data;
                 self.note.clear();
@@ -130,6 +139,10 @@ impl Timeline {
         f: impl FnOnce(&mut AnimationFile) -> Result<(), String>,
     ) {
         self.look(root);
+        if self.broken {
+            self.note = format!("{}: mend the file first, it cannot be read", self.file);
+            return;
+        }
         let mut data = self.data.clone();
         data.format = ember_scene::animation::ANIMATION_FORMAT;
         let done = f(&mut data).and_then(|()| {
@@ -279,15 +292,26 @@ impl EditorApp {
         }
         if let (true, Some(a)) = (t.playing, t.data.animations.get(&t.animation)) {
             let (length, repeat) = (a.length.max(0.001), a.repeat);
-            t.time += dt;
-            if t.time >= length {
-                if repeat == AnimationRepeat::Once {
-                    t.time = length;
-                    t.playing = false;
-                } else {
-                    t.time %= length;
+            let back = t.back && repeat == AnimationRepeat::PingPong;
+            t.time += if back { -dt } else { dt };
+            if back && t.time <= 0.0 {
+                t.time = (-t.time).min(length);
+                t.back = false;
+            } else if t.time >= length {
+                match repeat {
+                    AnimationRepeat::Once => {
+                        t.time = length;
+                        t.playing = false;
+                    }
+                    AnimationRepeat::Loop => t.time %= length,
+                    AnimationRepeat::PingPong => {
+                        t.time = (2.0 * length - t.time).max(0.0);
+                        t.back = true;
+                    }
                 }
             }
+        } else {
+            t.back = false;
         }
     }
 

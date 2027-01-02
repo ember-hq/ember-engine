@@ -205,6 +205,9 @@ pub struct RefreshKey {
     drop: Option<Drop>,
     rows: usize,
     first: Option<NodeId>,
+    wide: bool,
+    /// Frames left to bring the selected row into view.
+    reveal: u8,
 }
 
 /// Where a dragged row would land.
@@ -497,7 +500,10 @@ impl Outline {
     /// Fit the dock and its pages to `layout`.
     pub fn place(&mut self, tree: &mut NodeTree, layout: &EditorLayout) {
         let r = layout.outline();
-        self.width = r.w;
+        let was_wide = std::mem::replace(&mut self.width, r.w) >= WIDE_DOCK;
+        if was_wide != (r.w >= WIDE_DOCK) && !self.live {
+            self.paint_hover(tree);
+        }
         pin_panel(tree, self.panel, r, layout.window);
         let page = Vec2::new(r.w, (r.h - TAB_H).max(0.0));
         place::<Panel>(tree, self.scene_page, Vec2::new(0.0, TAB_H), page);
@@ -549,12 +555,17 @@ impl Outline {
         if self.live {
             return;
         }
+        self.want_reveal(selected);
         self.selected = selected;
-        self.scene_key = doc
+        let scene = doc
             .path()
             .map(|p| p.display().to_string())
             .unwrap_or_default();
         let new = entries(doc);
+        if scene == self.scene_key {
+            self.carry_folds(&new);
+        }
+        self.scene_key = scene;
         let fits = self.rows_fit(ctx.tree(), &new);
         self.entries = Arc::new(new);
         let text = match self.entries.len() {
@@ -566,10 +577,76 @@ impl Outline {
         }
         if fits {
             self.show_rows(ctx.tree(), false);
-            self.refresh_key = None;
+            if let Some(key) = &mut self.refresh_key {
+                key.revision = u64::MAX;
+            }
             self.refresh(ctx.tree(), doc, selected);
         } else {
             self.respawn(ctx);
+        }
+    }
+
+    /// Folds are kept by path: a folded node renamed or moved stays
+    /// folded, and so do the ones under it.
+    fn carry_folds(&mut self, new: &[TreeEntry]) {
+        let Some(folded) = self.folded.get_mut(&self.scene_key) else {
+            return;
+        };
+        let now: BTreeMap<NodeId, &String> = new.iter().map(|e| (e.node, &e.path)).collect();
+        let moved: Vec<(&String, &String)> = self
+            .entries
+            .iter()
+            .filter(|e| folded.contains(&e.path))
+            .filter_map(|e| Some((&e.path, *now.get(&e.node)?)))
+            .filter(|(from, to)| from != to)
+            .collect();
+        for (from, _) in &moved {
+            folded.remove(*from);
+        }
+        for (_, to) in moved {
+            folded.insert(to.clone());
+        }
+    }
+
+    /// Another node is selected: its row is to come into view.
+    fn want_reveal(&mut self, selected: Option<NodeId>) {
+        if selected.is_some()
+            && selected != self.selected
+            && let Some(key) = &mut self.refresh_key
+        {
+            // New rows are laid out over the next frames.
+            key.reveal = 3;
+        }
+    }
+
+    /// Scroll to the selected row, if it was just selected.
+    fn reveal(&mut self, tree: &mut NodeTree) {
+        let Some(key) = self.refresh_key.as_mut().filter(|k| k.reveal > 0) else {
+            return;
+        };
+        key.reveal -= 1;
+        // A row pressed is in view, and must not move under the pointer.
+        if self.live || self.drag.is_some() {
+            return;
+        }
+        let Some(k) = self
+            .tree_rows
+            .iter()
+            .position(|r| Some(r.node) == self.selected)
+        else {
+            return;
+        };
+        if let Some(s) = node_mut::<ScrollContainer>(tree, self.scroll) {
+            let (now, h) = (s.scroll(), s.rect().h);
+            let top = k as f32 * ROW_H;
+            if h < ROW_H {
+                return;
+            }
+            if top < now {
+                s.set_scroll(top);
+            } else if top + ROW_H > now + h {
+                s.set_scroll(top + ROW_H - h);
+            }
         }
     }
 
@@ -607,14 +684,20 @@ impl Outline {
         }
         self.clear_rows(ctx);
         let wide = self.width >= WIDE_DOCK;
+        // A new row cannot be hidden before the next frame: the ones
+        // folded or filtered away are made hidden.
+        self.row_shown = vec![false; self.entries.len()];
+        for i in self.shown_entries() {
+            self.row_shown[i] = true;
+        }
         for i in 0..self.entries.len() {
             let e = self.entries[i].clone();
             let row = self.spawn_row(ctx, i, &e, wide);
             self.all_rows.push(row);
         }
-        // A row is spawned shown.
-        self.row_shown = vec![true; self.all_rows.len()];
         self.hovered = None;
+        // It names a row by its place, which may be another's now.
+        self.drag = None;
         self.show_rows(ctx.tree(), false);
     }
 
@@ -659,7 +742,8 @@ impl Outline {
                     if f { ">" } else { "v" },
                 );
             }
-            // A row spawned this frame is not in the tree yet: it shows.
+            // A row spawned this frame is not in the tree yet: it was
+            // made shown or hidden.
             if tree.get(row.panel).is_none() {
                 continue;
             }
@@ -872,6 +956,10 @@ impl Outline {
 
     /// Fold or unfold the node of entry `i`.
     pub fn toggle_fold(&mut self, ctx: &mut NodeContext, i: usize) {
+        // A filter shows what matches, folded or not.
+        if !self.filter.trim().is_empty() {
+            return;
+        }
         let Some(e) = self.entries.get(i) else { return };
         let set = self.folded.entry(self.scene_key.clone()).or_default();
         if !set.remove(&e.path) {
@@ -898,6 +986,7 @@ impl Outline {
             .clipping()
             .with_min_size(Vec2::new(0.0, ROW_H));
         paint_panel(&mut panel, selected, false, false);
+        panel.base_mut().visible = self.row_shown.get(i).copied().unwrap_or(true);
         let panel = ctx.spawn_child(self.list, panel);
         // Held at the top at full height: a sliding row shows its top.
         let hbox = ctx.spawn_child(
@@ -1011,6 +1100,7 @@ impl Outline {
         if self.live {
             return;
         }
+        self.want_reveal(selected);
         self.selected = selected;
         let p = style::palette();
         let hovered = self.hovered;
@@ -1028,6 +1118,8 @@ impl Outline {
             drop: self.drag.and_then(|d| d.drop),
             rows: self.tree_rows.len(),
             first: self.tree_rows.first().map(|r| r.panel),
+            wide: self.width >= WIDE_DOCK,
+            reveal: self.refresh_key.as_ref().map_or(0, |k| k.reveal),
         };
         let all = self.refresh_key.as_ref() != Some(&key);
         self.refresh_key = Some(key);
@@ -1399,6 +1491,14 @@ impl Outline {
         if self.menu.is_open() {
             // The row under a moving pointer lights.
             let _ = self.menu.frame(ctx.tree(), pos);
+            // Its entries act on the selection: gone with its node.
+            if self
+                .menu_for
+                .is_some_and(|n| self.entries.iter().all(|e| e.node != n))
+            {
+                self.close_menu(ctx);
+                return;
+            }
             let outside = self.menu.press_outside(ctx.tree(), pos);
             if ((input.mouse_left_pressed || input.mouse_right_pressed) && outside)
                 || input.is_key_pressed(Key::Escape)
@@ -1804,7 +1904,8 @@ impl Outline {
                     .with_hint(hint)
                     .with_indent(row.depth as f32 * INDENT)
                     .with_selected(selected == Some(row.id))
-                    .with_min_size(Vec2::new(0.0, ROW_H));
+                    .with_min_size(Vec2::new(0.0, ROW_H))
+                    .with_ellipsis();
                 set_row_icon(&mut b, class_icon_for(self.icons, row.class, false, true));
                 (ctx.spawn_child(self.list, b), row.id)
             })
@@ -1997,6 +2098,7 @@ impl ember_scene::Node for Outline {
     fn process(&mut self, dt: f32, ctx: &mut NodeContext) {
         self.slide(ctx.tree(), dt);
         self.frame(ctx);
+        self.reveal(ctx.tree());
         self.cull(ctx.tree());
         let me = ctx.current_id();
         for command in self.project.frame(ctx) {
@@ -2171,8 +2273,7 @@ impl EditorApp {
 
     /// The node is locked in the scene view (editor-only).
     pub fn is_edit_locked(&self, id: NodeId) -> bool {
-        let scene = self.lock_scene();
-        self.locks.is_locked(&scene, &self.node_path(id))
+        self.locked_nodes().contains(&id)
     }
 
     /// Lock or unlock `id` in the scene view, kept in the editor's
@@ -2180,11 +2281,48 @@ impl EditorApp {
     pub fn toggle_lock(&mut self, id: NodeId) -> bool {
         let scene = self.lock_scene();
         let path = self.node_path(id);
+        let mut nodes = self.locked_nodes();
         let on = self.locks.toggle(&scene, &path);
+        if on {
+            nodes.insert(id);
+        } else {
+            nodes.remove(&id);
+        }
+        self.lock_nodes = Some((scene, nodes));
         if let Some(store) = &self.storage {
             self.locks.save(store);
         }
         on
+    }
+
+    /// The locks are kept by path and mean the node: after an edit, its
+    /// path may be another.
+    pub(super) fn follow_locks(&mut self) {
+        let scene = self.lock_scene();
+        if self.lock_nodes.as_ref().is_none_or(|(s, _)| *s != scene) {
+            self.lock_nodes = Some((scene, self.locks_by_path()));
+            return;
+        }
+        let paths: std::collections::BTreeSet<String> = self
+            .locked_nodes()
+            .into_iter()
+            .map(|id| self.node_path(id))
+            .collect();
+        if self
+            .locks
+            .paths(&scene)
+            .eq(paths.iter().map(String::as_str))
+        {
+            return;
+        }
+        if paths.is_empty() {
+            self.locks.scenes.remove(&scene);
+        } else {
+            self.locks.scenes.insert(scene, paths);
+        }
+        if let Some(store) = &self.storage {
+            self.locks.save(store);
+        }
     }
 
     /// The selection without the nodes locked in the scene view: what a
@@ -2199,6 +2337,18 @@ impl EditorApp {
 
     /// The nodes of the open scene locked in the scene view.
     pub fn locked_nodes(&self) -> HashSet<NodeId> {
+        match &self.lock_nodes {
+            // A node taken away keeps its lock for an undo.
+            Some((scene, nodes)) if *scene == self.lock_scene() => nodes
+                .iter()
+                .copied()
+                .filter(|&id| self.doc.is_live(id))
+                .collect(),
+            _ => self.locks_by_path(),
+        }
+    }
+
+    fn locks_by_path(&self) -> HashSet<NodeId> {
         let scene = self.lock_scene();
         self.locks
             .paths(&scene)

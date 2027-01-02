@@ -333,6 +333,9 @@ impl EditorApp {
                         "`shapes` and `camera` need a game running in the editor: play_game first"
                             .into(),
                     ));
+                } else {
+                    // The one before may still show its own camera.
+                    self.put_back();
                 }
                 let max_side = args["max_side"].as_u64().unwrap_or(1024).clamp(64, 4096) as u32;
                 let ask = PictureAsk {

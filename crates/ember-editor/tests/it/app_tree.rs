@@ -10,7 +10,9 @@ use ember_assets::storage::Storage;
 use ember_core::math::Rect;
 use ember_core::{MainLoop, Variant};
 use ember_editor::Document;
-use ember_editor::app::{EditorApp, Inspector, Outline, build_app_tree, panel, preview_camera};
+use ember_editor::app::{
+    EditorApp, EditorCommand, Inspector, Outline, build_app_tree, panel, preview_camera,
+};
 use ember_input::{Input, InputSink, Key};
 use ember_scene::{NodeId, SceneLoop};
 use ember_servers::{MockAudio, MockRenderer, RecordedCall};
@@ -126,6 +128,7 @@ fn rect(e: &Editor, id: NodeId) -> Rect {
         .map(|b| b.rect())
         .or_else(|| n.downcast_ref::<OptionButton>().map(|o| o.rect()))
         .or_else(|| n.downcast_ref::<Panel>().map(|p| p.rect()))
+        .or_else(|| n.downcast_ref::<ScrollContainer>().map(|s| s.rect()))
         .or_else(|| n.downcast_ref::<TextInput>().map(|p| p.rect()))
         .unwrap()
 }
@@ -982,4 +985,158 @@ fn a_long_name_or_class_never_moves_the_eye() {
         |c| matches!(c, RecordedCall::DrawText { text, pos, .. } if text == "Node2D" && pos.y > rect(&e, gun).y),
     );
     assert!(classes.count() > 0);
+}
+
+/// Folded and filtered rows stay away when the rows are made again: what
+/// is seen, not what the tree believes.
+#[test]
+fn a_new_node_never_brings_folded_or_filtered_rows_back() {
+    let seen = |e: &Editor| -> usize {
+        let rows = outline(e).all_rows;
+        rows.iter()
+            .filter(|r| e.tree.get(r.panel).unwrap().visible())
+            .count()
+    };
+    let (mut e, _d) = editor();
+    let fold = row(&e, "Player").fold.unwrap();
+    click(&mut e, fold);
+    let coin = id(&e, "Coin");
+    app_mut(&mut e).select(Some(coin));
+    key(&mut e, &[Key::LeftControl], Key::D);
+    for _ in 0..3 {
+        idle(&mut e);
+        assert_eq!((seen(&e), shown(&e).len()), (5, 5));
+    }
+    type_filter(&mut e, "coin");
+    app_mut(&mut e).select(Some(coin));
+    app_mut(&mut e).request(EditorCommand::Duplicate);
+    for _ in 0..3 {
+        idle(&mut e);
+    }
+    assert_eq!((seen(&e), shown(&e).len()), (4, 4), "{:?}", shown(&e));
+}
+
+/// A fold and a lock belong to the node, whatever its name becomes.
+#[test]
+fn a_fold_and_a_lock_follow_a_renamed_node() {
+    let (mut e, _d) = editor();
+    let fold = row(&e, "Player").fold.unwrap();
+    click(&mut e, fold);
+    let lock = row(&e, "Player").lock.unwrap();
+    click(&mut e, lock);
+    let (player, coin) = (id(&e, "Player"), id(&e, "Coin"));
+    app_mut(&mut e).select(Some(player));
+    app_mut(&mut e).request(EditorCommand::Rename("Hero".into()));
+    idle(&mut e);
+    idle(&mut e);
+    assert_eq!(shown(&e), ["Level", "Back", "Hero", "Coin"]);
+    assert!(app(&e).is_edit_locked(player));
+    // Another node of the old name is not locked.
+    app_mut(&mut e).select(Some(coin));
+    app_mut(&mut e).request(EditorCommand::Rename("Player".into()));
+    idle(&mut e);
+    idle(&mut e);
+    assert!(!app(&e).is_edit_locked(coin));
+    // Deleted and brought back, it is locked again.
+    app_mut(&mut e).select(Some(player));
+    app_mut(&mut e).request(EditorCommand::Delete);
+    idle(&mut e);
+    idle(&mut e);
+    assert!(app(&e).locked_nodes().is_empty());
+    undo(&mut e);
+    idle(&mut e);
+    assert!(app(&e).is_edit_locked(player));
+}
+
+/// Keys do not change the selection or the scene under an open row menu.
+#[test]
+fn no_key_reaches_the_scene_while_the_row_menu_is_open() {
+    let (mut e, _d) = editor();
+    let r = rect(&e, row(&e, "Coin").button);
+    let at = Input {
+        mouse_pos: Vec2::new(r.x + 30.0, r.y + r.h / 2.0),
+        mouse_right_pressed: true,
+        mouse_right_down: true,
+        ..Input::default()
+    };
+    step(&mut e, at);
+    idle(&mut e);
+    let coin = id(&e, "Coin");
+    for k in [Key::Up, Key::Backspace, Key::Delete, Key::F2] {
+        key(&mut e, &[], k);
+        assert_eq!(app(&e).selected, Some(coin), "{k:?}");
+    }
+    assert_eq!(names(&e).len(), 6);
+    assert!(outline(&e).menu.is_open());
+}
+
+/// A typed name is kept when a click in the scene view selects another
+/// node, and a refused one does not stay in the field.
+#[test]
+fn a_typed_name_is_kept_or_put_back() {
+    let (mut e, _d) = editor();
+    let (back, gun) = (id(&e, "Back"), id(&e, "Player/Gun"));
+    let field = |e: &Editor| {
+        let f = inspector(e).name_input;
+        e.tree.get_as::<TextInput>(f).unwrap().text().to_string()
+    };
+    let typed = |e: &mut Editor, text: &str| {
+        key(e, &[], Key::F2);
+        idle(e);
+        idle(e);
+        let name = inspector(e).name_input;
+        e.tree.get_as_mut::<TextInput>(name).unwrap().set_text(text);
+        idle(e);
+    };
+    app_mut(&mut e).select(Some(gun));
+    idle(&mut e);
+    typed(&mut e, "Cannon");
+    let camera = preview_camera(app(&e).viewport, &app(&e).layout);
+    click_at(&mut e, camera.world_to_screen(Vec2::new(105.0, 105.0)));
+    idle(&mut e);
+    assert_eq!(app(&e).selected, Some(back));
+    assert_eq!(app(&e).node_path(gun), "Player/Cannon");
+    assert_eq!(field(&e), "Back");
+    // Taken by a sibling.
+    typed(&mut e, "Coin");
+    key(&mut e, &[], Key::Enter);
+    idle(&mut e);
+    idle(&mut e);
+    assert_eq!(app(&e).node_path(back), "Back", "{}", app(&e).status);
+    assert_eq!(field(&e), "Back");
+}
+
+#[test]
+fn the_tree_scrolls_to_a_node_selected_elsewhere() {
+    let dir = dir();
+    let mut scene = String::from(
+        "(format: 1, uid: \"uid://many\", nodes: [(name: \"Level\", class: \"Node2D\"),",
+    );
+    for i in 0..80 {
+        scene += &format!("(name: \"N{i}\", class: \"Node2D\", parent: \".\"),");
+    }
+    std::fs::write(dir.join("level.escene"), scene + "])").unwrap();
+    let mut e = editor_in(&dir);
+    for _ in 0..3 {
+        idle(&mut e);
+    }
+    let in_view = |e: &Editor, path: &str| {
+        let (r, v) = (rect(e, row(e, path).panel), rect(e, outline(e).scroll));
+        r.y >= v.y - 0.5 && r.y + r.h <= v.y + v.h + 0.5
+    };
+    for path in ["N70", "N2"] {
+        let node = id(&e, path);
+        app_mut(&mut e).select(Some(node));
+        for _ in 0..5 {
+            idle(&mut e);
+        }
+        assert!(in_view(&e, path), "{path}");
+    }
+    // A new one, last.
+    app_mut(&mut e).request(EditorCommand::Duplicate);
+    for _ in 0..6 {
+        idle(&mut e);
+    }
+    let new = app(&e).node_path(app(&e).selected.unwrap());
+    assert!(in_view(&e, &new), "{new}");
 }

@@ -1013,7 +1013,7 @@ impl Default for ClassCard {
 super::atlas::editor_control!(ClassCard, "EditorClassCard");
 
 /// `text` cut into lines no wider than `width`, at spaces.
-fn wrap_to(text: &str, width: f32, measure: impl Fn(&str) -> f32) -> Vec<String> {
+pub(super) fn wrap_to(text: &str, width: f32, mut measure: impl FnMut(&str) -> f32) -> Vec<String> {
     let mut lines = Vec::new();
     let mut line = String::new();
     for word in text.split_whitespace() {

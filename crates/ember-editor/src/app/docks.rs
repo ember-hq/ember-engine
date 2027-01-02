@@ -970,6 +970,45 @@ impl super::EditorApp {
         }
     }
 
+    /// The bottom dock's tab in front shows whole in its strip, whenever
+    /// another is picked or the strip's width changes.
+    fn show_chip(&mut self, tree: &mut NodeTree, p: super::Panels) {
+        use super::*;
+        let d = self.layout.docks;
+        let now = (d.bottom_tab, self.layout.bottom_dock().w);
+        if !d.bottom_shown || now.0 == BottomTab::Shell || self.chip_shown == Some(now) {
+            return;
+        }
+        let chip = match d.bottom_tab {
+            BottomTab::Output => panel_of::<OutputPanel>(tree, p.output).map(|o| o.tabs.output),
+            BottomTab::Console => panel_of::<ConsolePanel>(tree, p.console).map(|o| o.tabs.console),
+            BottomTab::Profiler => {
+                panel_of::<ProfilerPanel>(tree, p.profiler).map(|o| o.tabs.profiler)
+            }
+            BottomTab::Timeline => {
+                panel_of::<TimelinePanel>(tree, p.timeline).map(|o| o.tabs.timeline)
+            }
+            BottomTab::Sound => panel_of::<SoundPanel>(tree, p.sound).map(|o| o.tabs.sound),
+            BottomTab::Shell => None,
+        };
+        let Some(chip) = chip else { return };
+        let Some(r) = tree.get_as::<Button>(chip).map(|b| b.rect()) else {
+            return;
+        };
+        let row = tree.parent(chip).and_then(|r| tree.parent(r));
+        let Some(clip) = row.and_then(|b| tree.get_as_mut::<shell_view::ClipBox>(b)) else {
+            return;
+        };
+        // Once it is laid out, and at this width.
+        if r.w <= 0.0 || (clip.cut || clip.scroll() > 0.0) && clip.rect().w <= 0.0 {
+            return;
+        }
+        clip.show_span(r.x, r.x + r.w);
+        if r.x >= clip.rect().x && r.x + r.w <= clip.rect().x + clip.rect().w {
+            self.chip_shown = Some(now);
+        }
+    }
+
     /// Each frame: follow the tabs the docks' own strips picked, show
     /// and hide the docks' panels, light the toolbar's dock buttons and
     /// the rails, and save the arrangement once it settles.
@@ -983,21 +1022,24 @@ impl super::EditorApp {
         if let Some(page) = node_mut::<Inspector>(tree, p.inspector).map(|i| i.page) {
             self.layout.docks.right_tab = page.into();
         }
+        let tiling = self.tile_view && self.tiles.is_some() && !self.game_here();
+        self.layout.needs_w = if tiling { TilePanel::min_width() } else { 0.0 };
         self.place_all(tree, p);
         let d = self.layout.docks;
+        let right = self.layout.inspector_w() > 0.0;
         let live = self.live.is_on();
         if let Some(o) = node_mut::<Outline>(tree, p.outline).map(|o| o.panel) {
             set_visible(tree, o, d.left_shown && self.frame.tool.is_none());
         }
         if let Some(i) = node_mut::<Inspector>(tree, p.inspector).map(|i| i.panel) {
-            set_visible(tree, i, d.right_shown && !live);
+            set_visible(tree, i, right && !live);
         }
         if let Some(l) = self
             .live
             .panel
             .and_then(|id| node_mut::<LiveInspector>(tree, id).map(|l| l.panel))
         {
-            set_visible(tree, l, d.right_shown && live);
+            set_visible(tree, l, right && live);
         }
         if let Some(t) = node_mut::<Toolbar>(tree, p.toolbar).cloned() {
             t.sync_docks(tree, &d);
@@ -1008,6 +1050,14 @@ impl super::EditorApp {
                 docks.sync(tree, &d, self.unseen_errors_after(d));
                 docks.dragging(tree)
             });
+        // Nothing to drag where the state machines cover the dock.
+        if let Some(docks) = node_mut::<Docks>(tree, p.docks).cloned() {
+            let grip = d.bottom_shown && !self.states_over();
+            if let Some(s) = node_mut::<Splitter>(tree, docks.bottom_split) {
+                s.base_mut().visible = grip && s.base().min_size.y > 0.0;
+            }
+        }
+        self.show_chip(tree, p);
         self.save_layout(dragging);
         self.sync_frame(ctx.tree());
         self.place_side_panels(ctx.tree());

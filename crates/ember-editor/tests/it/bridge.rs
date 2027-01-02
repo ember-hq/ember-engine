@@ -1205,6 +1205,106 @@ fn an_unsaved_change_is_rejected_on_screen_and_the_users_own_unsaved_work_stays(
     assert!(app(&e).doc.is_dirty(), "still not saved");
 }
 
+/// The user's own node, added by hand while a task runs.
+fn by_hand(e: &mut Editor) {
+    let root = app(e).doc.root();
+    app_mut(e).select(Some(root));
+    app_mut(e).request(EditorCommand::Add("Shape2D"));
+    settle(e);
+    assert!(app(e).doc.find("Shape2D").is_some(), "{}", app(e).status);
+}
+
+#[test]
+fn reject_all_leaves_the_users_unsaved_work_in_the_scene() {
+    let sessions = temp("mixed-sessions");
+    let mut e = editor(&sessions);
+    bridge_on(&mut e);
+    let dir = app(&e).doc.path().unwrap().parent().unwrap().to_path_buf();
+    tool(
+        &mut e,
+        &sessions,
+        "start_task",
+        json!({ "reason": "a file" }),
+    );
+    std::fs::write(dir.join("theirs.txt"), "1").unwrap();
+    by_hand(&mut e);
+    let r = text(&tool(&mut e, &sessions, "review_changes", json!({})));
+    assert!(r.to_string().contains("\"you_saved\":true"), "{r}");
+    click(&mut e, "AI · 2 changes");
+    click(&mut e, "Reject all");
+    assert!(!dir.join("theirs.txt").exists());
+    assert!(app(&e).doc.find("Shape2D").is_some());
+    assert!(app(&e).doc.can_undo());
+}
+
+#[test]
+fn restore_keeps_what_the_user_did_since_the_reject() {
+    let sessions = temp("since-sessions");
+    let mut e = editor(&sessions);
+    bridge_on(&mut e);
+    let dir = a_task(&mut e, &sessions);
+    tool(&mut e, &sessions, "review_changes", json!({}));
+    click(&mut e, "AI · 3 changes");
+    click(&mut e, "Reject all");
+    by_hand(&mut e);
+    app_mut(&mut e).request(EditorCommand::Save);
+    settle(&mut e);
+    std::fs::write(dir.join("scripts/main.luau"), "-- mine\n").unwrap();
+    click(&mut e, "Restore");
+    assert!(app(&e).doc.find("Shape2D").is_some());
+    assert!(app(&e).doc.find("Extra").is_none());
+    let luau = std::fs::read_to_string(dir.join("scripts/main.luau")).unwrap();
+    assert_eq!(luau, "-- mine\n");
+    assert!(dir.join("moves.eanim").is_file(), "the rest is restored");
+    assert!(app(&e).status.contains("main.escene"), "{}", app(&e).status);
+}
+
+#[test]
+fn two_rejects_are_both_restored() {
+    let sessions = temp("two-sessions");
+    let mut e = editor(&sessions);
+    bridge_on(&mut e);
+    let dir = a_task(&mut e, &sessions);
+    tool(&mut e, &sessions, "review_changes", json!({}));
+    click(&mut e, "AI · 3 changes");
+    // The one looked at, then the next.
+    for _ in 0..3 {
+        click(&mut e, "Reject");
+    }
+    assert!(!dir.join("moves.eanim").exists());
+    assert!(app(&e).doc.find("Extra").is_none());
+    click(&mut e, "Restore");
+    assert!(dir.join("moves.eanim").is_file());
+    let luau = std::fs::read_to_string(dir.join("scripts/main.luau")).unwrap();
+    assert_eq!(luau, "export = { lives = 4 }\n");
+    assert!(app(&e).doc.find("Extra").is_some());
+}
+
+#[test]
+fn a_scene_opened_during_a_task_is_reviewed_and_put_back_in_place() {
+    let sessions = temp("other-sessions");
+    let mut e = editor(&sessions);
+    bridge_on(&mut e);
+    let dir = app(&e).doc.path().unwrap().parent().unwrap().to_path_buf();
+    let other = "(format: 1, uid: \"uid://other\", nodes: [(name: \"Other\", class: \"Node2D\")])";
+    std::fs::write(dir.join("other.escene"), other).unwrap();
+    let code = r#"scene("other.escene") editor.add("Node2D", { name = "New" })"#;
+    let r = text(&tool(
+        &mut e,
+        &sessions,
+        "run_luau",
+        json!({ "code": code }),
+    ));
+    assert_eq!(r["error"], Value::Null, "{r}");
+    settle(&mut e);
+    let r = text(&tool(&mut e, &sessions, "review_changes", json!({})));
+    assert!(r.to_string().contains("other.escene"), "{r}");
+    click(&mut e, "AI · 1 change");
+    click(&mut e, "Reject all");
+    assert!(app(&e).doc.path().unwrap().ends_with("other.escene"));
+    assert!(app(&e).doc.find("New").is_none());
+}
+
 #[test]
 fn a_held_game_is_rewound_replayed_saved_and_opened_again() {
     let sessions = temp("replay-sessions");
@@ -1358,6 +1458,30 @@ fn a_client_stops_the_game_and_reads_what_is_wrong() {
     assert_eq!(next["stack"][0]["line"], 7, "{next}");
     let ended = answer(&mut e, &sessions, "debug_step", json!({ "action": "stop" }));
     assert_eq!(ended["playing"], false, "{ended}");
+
+    // Fast frames end at a breakpoint and say so.
+    tool(
+        &mut e,
+        &sessions,
+        "set_breakpoints",
+        json!({
+            "path": "scripts/main.luau",
+            "breakpoints": [{ "line": 6, "condition": "(function() self.n = (self.n or 0) + 1 return self.n > 12 end)()" }]
+        }),
+    );
+    tool(&mut e, &sessions, "play_game", json!({}));
+    let fast = answer(
+        &mut e,
+        &sessions,
+        "play_frames",
+        json!({ "frames": 40, "fast": true }),
+    );
+    assert!(fast["ran"].as_u64().unwrap() < 40, "{fast}");
+    assert!(
+        fast["interrupted"].to_string().contains("breakpoint"),
+        "{fast}"
+    );
+    answer(&mut e, &sessions, "debug_step", json!({ "action": "stop" }));
 
     // An editor script sets them too.
     app_mut(&mut e).run_console(

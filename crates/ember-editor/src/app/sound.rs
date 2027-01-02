@@ -9,7 +9,7 @@ use super::{BottomTab, EditorApp};
 use crate::listening::Listening;
 use crate::sounds;
 use ember_scene::sound_mix::{MixDucking, MixEffect, MixFile, MixGroup};
-use ember_servers::{AudioServer, PlayOptions};
+use ember_servers::{AudioServer, Mix, PlayOptions, SoundGroup};
 use std::collections::BTreeSet;
 use std::path::Path;
 use std::sync::Mutex;
@@ -23,6 +23,10 @@ pub struct Sound {
     /// The file's text as last read; `None` while there is no file.
     seen: Option<String>,
     read: bool,
+    /// The file is there and does not read: nothing is written over it.
+    broken: bool,
+    /// The last press was in the tab: undo is the mix's.
+    pub(super) focused: bool,
     pub undo: Vec<Option<String>>,
     pub redo: Vec<Option<String>>,
     /// The group whose detail is shown.
@@ -65,7 +69,9 @@ impl Sound {
     }
 
     fn take(&mut self, text: Option<String>) {
-        match text.as_deref().map(MixFile::from_ron) {
+        let read = text.as_deref().map(MixFile::from_ron);
+        self.broken = matches!(read, Some(Err(_)));
+        match read {
             Some(Ok(data)) => {
                 self.data = data;
                 self.note.clear();
@@ -77,7 +83,7 @@ impl Sound {
         self.changed = true;
         match self.data.to_mix() {
             Ok(mix) => {
-                self.names = mix.groups().iter().map(|g| g.name.clone()).collect();
+                self.names = in_order(&mix).iter().map(|g| g.name.clone()).collect();
                 self.listed = interned(&self.names);
             }
             Err(e) => self.note = e,
@@ -90,6 +96,10 @@ impl Sound {
     /// Change the file and write it. A wrong mix is not written.
     fn change(&mut self, root: &Path, with: impl FnOnce(&mut MixFile)) {
         self.look(root);
+        if self.broken {
+            self.note = "sound.emix: mend the file first, it cannot be read".into();
+            return;
+        }
         let mut data = self.data.clone();
         with(&mut data);
         if data == self.data {
@@ -157,6 +167,15 @@ fn interned(names: &[String]) -> &'static [&'static str] {
     list
 }
 
+/// The groups as they are shown: the built-in ones first, whether the
+/// file names them yet or not, so that none moves at its first change.
+fn in_order(mix: &Mix) -> Vec<&SoundGroup> {
+    let mut groups: Vec<&SoundGroup> = mix.groups().iter().collect();
+    let built_in = ["music", "effects", "voice"];
+    groups.sort_by_key(|g| built_in.iter().position(|b| *b == g.name).unwrap_or(3));
+    groups
+}
+
 /// `group` of the file, made if the file does not name it yet.
 fn group<'a>(file: &'a mut MixFile, name: &str) -> &'a mut MixGroup {
     file.groups.entry(name.to_string()).or_default()
@@ -218,7 +237,19 @@ fn toggle(file: &mut MixFile, name: &str, kind: EffectKind) {
 /// nothing, then each other group.
 fn duck_under(file: &mut MixFile, names: &[String], name: &str, step: i32) {
     let mut choices = vec![""];
-    choices.extend(names.iter().map(String::as_str).filter(|n| *n != name));
+    // Not itself, nor a group that plays through it.
+    let within = |n: &str| {
+        let mut at = Some(n);
+        for _ in 0..=file.groups.len() {
+            match at {
+                Some(n) if n == name => return true,
+                Some(n) => at = file.groups.get(n).map(|g| g.parent.as_str()),
+                None => break,
+            }
+        }
+        false
+    };
+    choices.extend(names.iter().map(String::as_str).filter(|n| !within(n)));
     let at = file.ducking.iter().position(|r| r.lower == name);
     let now = at.map_or("", |i| file.ducking[i].under.as_str());
     let i = choices.iter().position(|c| *c == now).unwrap_or(0) as i32;
@@ -380,9 +411,8 @@ impl EditorApp {
             .collect();
         let s = &self.sound;
         let mix = s.data.to_mix().unwrap_or_default();
-        let strips = mix
-            .groups()
-            .iter()
+        let strips = in_order(&mix)
+            .into_iter()
             .zip(tries)
             .map(|(g, tries)| {
                 let mut depth = 0;
