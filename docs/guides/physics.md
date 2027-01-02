@@ -279,8 +279,10 @@ something meets it at once: `distance` 0, `point` where it started, `normal`
 back along the way. What it only touches at the start, such as the floor under
 it, stops it only when it goes into it.
 
-They see the shapes that areas and `move_and_slide` use: an upright box round
-a turned shape, a capsule or a polygon. Matter answers by its pixels.
+They see the shapes that areas and `move_and_slide` use: a
+turned rectangle as if it was not turned, a capsule or a polygon as the
+upright box round it. Only under a `RigidBody2D` the rotation counts: there it
+is the upright box round the turned shape. Matter answers by its pixels.
 
 In Rust they are `NodeContext::at_point`, `in_circle`, `in_rect`,
 `cast_circle` and `cast_rect`, with a `QueryOptions`.
@@ -337,8 +339,9 @@ numbers on your machine.
 While a game plays, **Shapes** over the Game tab (or View > Collision Shapes)
 draws what the physics works with: bodies, areas, disabled shapes, the tiles
 that collide and the joints. A shape that touches another is drawn thicker, in
-orange. Physics puts an upright box around a turned shape, except under a
-`RigidBody2D`, and the box is what you see.
+orange. Except under a `RigidBody2D`, physics leaves out the rotation of a
+shape (a turned rectangle counts as if it was not turned), and that is what you
+see.
 
 **Free camera** (or View > Free Camera) looks around without moving the game's
 camera: drag with the right button, scroll to zoom, click a node to pick it

@@ -1,7 +1,7 @@
 # ADR-165: Asking what is there, and finding a way
 
 Status: accepted 2027-01-02. Round 1 of 0.6.5 ("what every game builds for
-itself").
+itself"). Built; what was settled while building is under "As built".
 
 ## Context
 
@@ -41,13 +41,18 @@ ends both kinds. Body signals stay exactly as they are.
 **`NavMap2D`**, a node: a rectangle of the world that knows where one can walk.
 
 - `mode` **grid**: square cells of `cell_size`. A cell is blocked when a
-  shape on `mask` comes within `agent_radius` of its centre. `diagonals` is
+  shape on `collision_mask` comes within `agent_radius` of its centre. `diagonals` is
   never, always, or only when both sides are free (the default).
-- `mode` **mesh**: an outline polygon, minus the shapes on `mask` grown by
+- `mode` **mesh**: an outline polygon, minus the shapes on
+  `collision_mask` grown by
   `agent_radius`, cut into convex pieces. For large open places and slopes
   no grid fits.
 - It reads the scene when it is ready, and again where told:
-  `nav:refresh(center?, size?)`. Only what moved is worked out again.
+  `nav:refresh(center?, size?)`. In the grid only what moved is worked out
+  again; a mesh is built anew as a whole.
+- Static and rigid bodies, tile maps, surface layers and matter block. Areas
+  do not, and **kinematic bodies do not** either: they are the walkers. A door
+  that blocks is a `StaticBody2D`.
 - **Cost**: `nav:set_cost(center, size, cost)` makes mud slow and roads fast;
   a cost of 0 blocks. Grid only. Tile costs wait for tile data (0.6.6).
 
@@ -79,6 +84,33 @@ with `moves_parent` on (the default) the agent moves its parent: a
 - For the AI: `find_path` (from, to) answers with the points, or with what
   blocks the way. Editor scripts have `editor.find_path`.
 - A guide, `docs/guides/finding-a-way.md`, with an example game.
+
+## As built
+
+- **An agent's map** is the one it stands on; of several the one with the
+  smallest `agent_radius` it fits in by its `radius`; on none, the nearest. So
+  two maps for two sizes need nothing set. `map`, a path, names one.
+- **Searches**: at most 8 a step over all agents, and no new one once about
+  10,000 cells were looked at in the step. Those with no way left to walk come
+  first, then who waited longest; the others keep their old way. A way that
+  the change did not touch is kept without a search. What an agent follows is
+  looked after four times a second.
+- **Avoidance** is ORCA with the ten nearest, and a slight lean to the right so
+  that two head on do not mirror each other. What comes out is cut off at the
+  map's edge, so nobody is pushed through a wall. Three rules end what ORCA
+  alone leaves standing: who finds its place taken by others has arrived; who
+  has not got on for half a second looks for a way with more room; after a
+  second it walks through the others for a second.
+- **`blocked`** is not an end: the agent goes on when the map has a way again.
+  `stop()` ends it.
+- **Signal names**: a script may still declare signals of its own called
+  `arrived` or `blocked`; games have them already.
+- **Tools look at copies.** The Scene tab, Shapes and `find_path` read a copy
+  of the map, so that looking never changes a game or its replay. `find_path`
+  on a running game says `out_of_date` when something moved without `refresh`.
+- **What closes a way**: the nodes that would each open it if they were gone,
+  the smallest first (a door before the wall it is in); if it takes several,
+  all of them; and the widest gap there is, for a creature that is too wide.
 
 ## Not in this round
 

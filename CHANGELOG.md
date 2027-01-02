@@ -26,9 +26,21 @@ the starter kit.
   `refresh` when something moved, and `set_cost` for mud and roads. Static and
   rigid bodies, tile maps and matter block; areas and kinematic bodies do not.
   See `docs/guides/finding-a-way.md`.
+- **Nodes that walk** (ADR-165): a `NavAgent2D` under a node takes it round the
+  walls to a place (`go_to`) or after another node (`follow`), clear of the
+  other agents, and finds a new way when the map changes. Signals `arrived`
+  and `blocked`; `moves_parent` off gives only the `velocity`.
+- **Maps in the editor**: a selected `NavMap2D` shows where one can walk and
+  has corners to drag; Shapes, over the Game tab, draws maps, agents and their
+  ways.
+- **Why is there no way?** `find_path`, for an AI over MCP, and
+  `editor.find_path`, for editor scripts, give the way between two places or
+  nodes, or name the nodes that close it.
 
 ### Fixed
 
+- The guide on physics said that a turned rectangle counts as the box round
+  it. It counts as if it was not turned, except under a `RigidBody2D`.
 - A `CollisionShape2D` whose size is not a number no longer stops the game
   when its corners are needed, as to draw the collision shapes.
 

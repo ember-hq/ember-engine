@@ -1,10 +1,11 @@
 # Finding a way: a map to walk on
 
 A `NavMap2D` is a rectangle of the world that knows where one can walk. It
-reads the walls by itself, and a script asks it for the way from here to
-there. The decision behind it is ADR-165.
+reads the walls by itself. A `NavAgent2D` walks over it: round the walls, and
+clear of the others. Or a script asks the map for the way from here to there,
+and walks it itself. The decision behind both is ADR-165.
 
-## A first map
+## Somebody who walks
 
 ```text
 Level (Node2D)
@@ -12,10 +13,80 @@ Level (Node2D)
 │   └── Shape (CollisionShape2D)    size 16, 140
 ├── Nav (NavMap2D)                  size 320, 180
 └── Guard (KinematicBody2D)         position 40, 40, with this script
+    ├── Shape (CollisionShape2D)    a circle, radius 8
+    └── Agent (NavAgent2D)
 ```
 
 ```lua
 -- scripts/guard.luau
+function ready(self)
+  local agent = self:get_node("Agent")
+  self:connect(agent, "arrived", "on_arrived")
+  agent:go_to(vec2(280, 40))
+end
+
+function on_arrived(self)
+  print("here I am")
+end
+```
+
+The agent moves its parent: a `KinematicBody2D` by `move_and_slide`, any other
+node by its position. Put it where the feet are.
+
+| | |
+|---|---|
+| `go_to(point)` | walks to a place of the world |
+| `follow(node)` | walks after a node until `stop`, and waits beside it while it stands |
+| `stop()` | stands, and forgets where it was going |
+| `is_walking()`, `is_blocked()` | how it gets on |
+| `way()` | the points still before it |
+| `problem()` | why it is blocked, in words |
+| `speed` | pixels a second |
+| `radius` | half its width: how far it keeps from the other agents |
+| `stop_distance` | how near is near enough |
+| `moves_parent` | off: it only sets `velocity`, and the script moves the node |
+| `avoids` | off: the others walk through it, and it through them |
+| `map` | the path to its `NavMap2D`; empty: it finds one |
+
+**`arrived`** comes once for each place it gets to; of one that follows, each
+time it has come up to what it follows. In a crowd sent to one place, those
+who find it taken have arrived beside it.
+
+**`blocked`** comes when there is no way, or not any more. The agent stands.
+It goes on by itself as soon as the map has a way again, so a guard before a
+shut door needs no code.
+
+**Its map** is the one it stands on. Of several, it takes the one with the
+smallest `agent_radius` that it fits in, by its own `radius`: one map for the
+mice and one for the ogres is all there is to do. On none, it takes the
+nearest. With `map` you say which.
+
+**A new way** is looked for when the map changed under it, or when what it
+follows moved. A few agents do so in a step and the others keep their old way
+until it is their turn, so a crowd does not stop a frame.
+
+**Keeping clear** works between the agents on one map, those that stand too.
+Two that meet each make half the turn. An agent is never pushed through a
+wall; two that meet where only one fits walk through each other after a
+second. If agents move `KinematicBody2D`s, take the layer of those bodies out of
+their `collision_mask`, or the bodies stop each other first. Somebody who is
+steered by the player can have an agent too, with `moves_parent` off: the
+others then go round them.
+
+To walk with your own hand, turn `moves_parent` off and read `velocity` in
+`physics_process`. It has been worked out for this step already:
+
+```lua
+function physics_process(self, dt)
+  local agent = self:get_node("Agent")
+  self.position += agent.velocity * dt * (self.in_mud and 0.5 or 1)
+end
+```
+
+## A way without an agent
+
+```lua
+-- scripts/guard.luau, on a Guard without an Agent
 function ready(self)
   self.way = self:get_node("../Nav"):path(self.position, vec2(280, 40)) or {}
   self.next = 2
@@ -100,7 +171,8 @@ wall moves from one place to another, name both, in two calls.
 Call `nav:refresh()` after a change of the map's own properties or place, too.
 What is asked next has the change already, in the same function.
 
-A way found earlier does not change by itself: ask for a new one.
+A way from `path` does not change by itself: ask for a new one. A `NavAgent2D`
+does so on its own.
 
 ## Mud and roads
 
@@ -139,7 +211,30 @@ A body that leans on a wall is a little nearer to it than `agent_radius`. Its
 way then first leads out. Deep in a wall, `path` is `nil` and `path_near`
 still leads out.
 
+## Seeing it
+
+Select a `NavMap2D`: the Scene tab tints where one can walk, and shows its
+cells or pieces. Drag a corner to change its size. While a game plays,
+**Shapes** over the Game tab draws the maps, each agent as a ring and the way
+before it; a blocked one is red.
+
 ## When nothing is found
+
+An editor script, or an AI through the editor's bridge (`find_path`), can ask
+why. Ends are places or nodes:
+
+```lua
+local found = editor.find_path("Guard", "Exit")
+print(found.found, found.why)
+-- false  Door closes the way at (164, 92). One gets as near as (152, 90).
+print(found.blocked_by[1].path)
+-- Door
+```
+
+`blocked_by` names what is in the way, a door before the wall it is in. When a
+gap is there but too narrow, `widest_gap` says where, and for which
+`agent_radius`. While a game plays, the AI's tool looks at the game, and says so
+when something moved that the map was not told of.
 
 If a property makes no map (a `cell_size` of 0, too many cells), the log says
 so once, with what to change, and there is no way anywhere. In Rust,
@@ -150,6 +245,10 @@ so once, with what to change, and there is no way anywhere. In Rust,
 `ctx.nav_map(id)` gives the map, up to date: `path`, `path_near`, `can_walk`,
 `nearest`, `set_cost`, `refresh` and `refresh_at(center, size)`. `revision`
 moves whenever the map changed, so one knows when to ask for a new way.
+
+`NavAgent2D` has the same functions as in a script; its signals are
+`AgentArrived` and `AgentBlocked`. For a tool, `NodeTree::nav_map` gives a copy
+of a map that is up to date, and `NodeTree::why_no_way` what closes a way.
 
 ## Speed
 
@@ -166,5 +265,108 @@ The first way after a change takes longer on a large grid: 4 ms on the
 512 × 512 one. So ask for ways when something changes, not every frame for
 everybody.
 
+A hundred agents that cross a map with 200 walls past each other, while a wall
+moves twice a second, take with all the rest of the physics step (the long
+steps are those in which the map changes):
+
+| | A step on average | 99 of 100 steps are under |
+|---|---|---|
+| Grid 128 × 128 | 0.45 ms | 2.3 ms |
+| Grid 128 × 128, each a `KinematicBody2D` | 0.67 ms | 2.5 ms |
+| Grid 512 × 512 | 1.5 ms | 9.2 ms |
+
 The same map and the same question give the same way, bit for bit, on every
-machine. A game without a `NavMap2D` pays nothing.
+machine, and the same agents walk the same steps, in a replay too. A game
+without a map and an agent pays nothing.
+
+## A small game: Closing Time
+
+Three guards are after you. Click to walk, and press Space to shut the door
+for three seconds. Stay away from them until morning.
+
+```text
+Museum (Node2D)                     scripts/museum.luau
+├── Floor (Shape2D)                 position 160, 90   size 320, 180
+├── Nav (NavMap2D)                  size 320, 180   cell_size 8   agent_radius 7
+├── Upper (StaticBody2D)            position 160, 35
+│   ├── Shape (CollisionShape2D)    size 12, 70
+│   └── Look (Shape2D)              size 12, 70
+├── Lower (StaticBody2D)            position 160, 145, and the same two
+├── Case (StaticBody2D)             position 80, 90, and the same two: size 40, 30
+├── Door (StaticBody2D)             position 160, 90
+│   ├── Shape (CollisionShape2D)    size 8, 40   disabled
+│   └── Look (Shape2D)              size 8, 40   not visible
+├── Player (Node2D)                 position 290, 90
+│   ├── Look (Shape2D)              a circle, radius 6
+│   └── Agent (NavAgent2D)          speed 90   radius 6   avoids off
+└── Text (Label2D)                  position 8, 6   font_size 12
+```
+
+And `guard.escene`:
+
+```text
+Guard (Node2D)
+├── Look (Shape2D)                  a circle, radius 6
+└── Agent (NavAgent2D)              speed 55   radius 7   stop_distance 13
+```
+
+```lua
+-- Keep away from the guards until morning. Click: walk. Space: shut the door.
+export = { morning = 30, door_time = 3 }
+
+function ready(self)
+  self.time, self.over = 0, false
+  self.shut = -2 * self.door_time   -- seconds until it opens; below 0, since then
+  local player = self:get_node("Player")
+  for i = 1, 3 do
+    local guard = tree.spawn("guard.escene", self)
+    guard.position = vec2(20, 30 + 30 * i)
+    local agent = guard:get_node("Agent")
+    agent:follow(player)
+    self:connect(agent, "arrived", "on_caught")
+    self:connect(agent, "blocked", "on_blocked")
+  end
+end
+
+function set_door(self, shut)
+  local door = self:get_node("Door")
+  door:get_node("Shape").disabled = not shut
+  door:get_node("Look").visible = shut
+  self:get_node("Nav"):refresh(door.position, vec2(8, 40))
+end
+
+function process(self, dt)
+  if self.over then return end
+  self.time += dt
+  if input.mouse_pressed() then
+    self:get_node("Player/Agent"):go_to(input.pointer_world())
+  end
+  if input.key_pressed("Space") and self.shut <= -2 * self.door_time then
+    self.shut = self.door_time
+    set_door(self, true)
+  end
+  local was = self.shut
+  self.shut -= dt
+  if was > 0 and self.shut <= 0 then set_door(self, false) end
+  self:get_node("Text").text = `{math.ceil(self.morning - self.time)}`
+  if self.time >= self.morning then finish(self, "Morning!") end
+end
+
+function on_blocked(self)
+  print("A guard waits at the door")
+end
+
+function on_caught(self)
+  finish(self, "Caught!")
+end
+
+function finish(self, text)
+  self.over = true
+  self:get_node("Text").text = text
+  self:get_node("Player/Agent"):stop()
+end
+```
+
+The guards go round the case and through the door one after the other. Shut it:
+each stands and says so, and when it opens they come on, without a line for
+it. Play it with **Shapes** on to see what they think.
