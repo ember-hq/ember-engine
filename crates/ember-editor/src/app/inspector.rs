@@ -2072,6 +2072,9 @@ impl Inspector {
     pub fn takes_escape(tree: &NodeTree, id: NodeId) -> bool {
         tree.get_as::<Inspector>(id).is_some_and(|i| {
             i.ui.busy(tree)
+                || i.all_rows()
+                    .into_iter()
+                    .any(|r| i.ui.typed(std::slice::from_ref(r)))
                 || tree
                     .get_as::<UiRoot>(i.ui_root)
                     .and_then(|r| r.focused())

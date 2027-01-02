@@ -558,7 +558,9 @@ impl Strips {
             return Some(Spot::Hear);
         }
         let (card, r) = self.placed().into_iter().find(|(_, r)| r.contains(pos))?;
-        if Self::switch_box(r).contains(pos) {
+        // Its title too: easier to hit than the switch alone.
+        let switch = Self::switch_box(r);
+        if pos.y <= switch.y + switch.h {
             return Some(card.switch);
         }
         card.rows.into_iter().enumerate().find_map(|(i, (_, row))| {

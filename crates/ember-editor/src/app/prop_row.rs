@@ -1408,6 +1408,10 @@ pub struct RowsUi {
     pub scrub: Option<Scrub>,
     /// The row under the pointer: its reset button shows.
     pub hovered: Option<(Group, String)>,
+    /// The value field with the keys, what is typed in it, and whether
+    /// Escape just put its value back.
+    typing: Option<(NodeId, String)>,
+    put_back: bool,
 }
 
 impl RowsUi {
@@ -1418,6 +1422,8 @@ impl RowsUi {
             color_row: None,
             scrub: None,
             hovered: None,
+            typing: None,
+            put_back: false,
         }
     }
 
@@ -1431,6 +1437,56 @@ impl RowsUi {
         self.list(tree).is_some()
             || self.color.is_open()
             || self.scrub.as_ref().is_some_and(|s| s.active)
+    }
+
+    /// A value being typed is not taken yet, or was just put back: Escape
+    /// is the field's.
+    pub fn typed(&self, rows: &[PropRow]) -> bool {
+        let waits = |(field, text): &(NodeId, String)| {
+            rows.iter()
+                .any(|r| matches!(r.submit(*field, text), Some(Some(_))))
+        };
+        self.put_back || self.typing.as_ref().is_some_and(waits)
+    }
+
+    /// Leaving a field keeps what was typed, as Enter does; Escape puts
+    /// the value back.
+    fn follow_typing(
+        &mut self,
+        tree: &mut NodeTree,
+        rows: &[&PropRow],
+        escape: bool,
+    ) -> Option<RowAct> {
+        self.put_back = false;
+        let focused = tree
+            .get_as::<UiRoot>(self.ui_root)
+            .and_then(|r| r.focused());
+        let now = focused
+            .filter(|f| rows.iter().any(|r| r.fields().contains(f)))
+            .and_then(|f| Some((f, tree.get_as::<TextInput>(f)?.text().to_string())));
+        let before = std::mem::replace(&mut self.typing, now);
+        if escape {
+            let (field, text) = self.typing.clone().or(before)?;
+            let row = rows.iter().find(|r| r.fields().contains(&field))?;
+            row.submit(field, &text)??;
+            let at = row.fields().iter().position(|&f| f == field)?;
+            let shown = row.shown.get(at)?.clone();
+            set_field(tree, field, shown.clone());
+            self.typing = Some((field, shown));
+            self.put_back = true;
+            return None;
+        }
+        let (field, text) = before?;
+        if self.typing.as_ref().is_some_and(|(f, _)| *f == field) {
+            return None;
+        }
+        rows.iter().find_map(|row| {
+            Some(RowAct::Edit {
+                group: row.group,
+                key: row.key.clone(),
+                edit: row.submit(field, &text)??,
+            })
+        })
     }
 
     /// A popup covers `pos`.
@@ -1545,6 +1601,7 @@ impl RowsUi {
             self.color.close(ctx.tree());
             self.color_row = None;
         }
+        out.extend(self.follow_typing(ctx.tree(), rows, escape));
         let over_popup = self.covers(ctx.tree(), pos);
         if let Some((c, done)) = self.color.frame(ctx.tree(), &input)
             && let Some((group, key)) = self.color_row.clone()

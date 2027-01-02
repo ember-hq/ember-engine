@@ -81,6 +81,34 @@ pub const BUILT_IN: &[BuiltIn] = &[
         sample_game: true,
         length: "1 min",
     },
+    BuiltIn {
+        id: "states",
+        title: "Demo: Timeline and States",
+        script: include_str!("../../../../demos/states.luau"),
+        sample_game: true,
+        length: "1 min",
+    },
+    BuiltIn {
+        id: "aseprite",
+        title: "Demo: From Aseprite to the Game",
+        script: include_str!("../../../../demos/aseprite.luau"),
+        sample_game: true,
+        length: "1 min",
+    },
+    BuiltIn {
+        id: "mixer",
+        title: "Demo: The Sound Mixer",
+        script: include_str!("../../../../demos/mixer.luau"),
+        sample_game: true,
+        length: "1 min",
+    },
+    BuiltIn {
+        id: "look-inside",
+        title: "Demo: Look Inside a Running Game",
+        script: include_str!("../../../../demos/look-inside.luau"),
+        sample_game: true,
+        length: "1 min",
+    },
 ];
 
 macro_rules! sample {
@@ -98,6 +126,7 @@ pub const SAMPLE_GAME: &[(&str, &[u8])] = sample![
     "art/fox_parts.png",
     "art/fox_paw.png",
     "art/fox_tail.png",
+    "art/spark.aseprite",
     "art/spark.png",
     "art/tiles.png",
     "fox_paw.emesh",
@@ -107,6 +136,8 @@ pub const SAMPLE_GAME: &[(&str, &[u8])] = sample![
     "scenes/main.escene",
     "scripts/coin.luau",
     "scripts/flame.luau",
+    "sounds/coin.wav",
+    "sounds/night.wav",
     "sprites/spark.esprites",
     "tiles/ember.etileset",
     "uid_registry.ron",
