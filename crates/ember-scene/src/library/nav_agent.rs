@@ -7,6 +7,7 @@
 //! them out of its walls. So `velocity` is there for the scripts of the
 //! same step, and the order of the nodes changes nothing but who is first.
 
+use crate::nav::grid::Way;
 use crate::nav::steer::{self, Body};
 use crate::{KinematicBody2D, NavMap2D, Node, NodeContext, NodeId, NodeName, NodeTree, Servers};
 use ember_core::math::Transform2D;
@@ -29,10 +30,12 @@ pub struct AgentBlocked {
     pub agent: NodeId,
 }
 
-/// The most searches in a step, and the cells they may look at before the
-/// others wait for the next one.
+/// The most searches in a step, and the cells they may look at. One that
+/// needs more goes on in the next step.
 const SEARCHES: usize = 8;
-const WORK: usize = 10_000;
+const WORK: usize = 8_000;
+/// How often a search begins again before it is done at once.
+const PATIENCE: u32 = 4;
 /// Seconds between two looks for a way to something that moves.
 const AGAIN: f32 = 0.25;
 /// Every so many seconds it asks itself whether it gets on.
@@ -73,6 +76,10 @@ struct Walk {
     /// cannot do without come first.
     waits: Option<u32>,
     urgent: bool,
+    /// The ends of its search, while that goes on.
+    begun: Option<(Vec2, Vec2)>,
+    /// How often something came between, so that it began again.
+    again: u32,
     /// Seconds until it may look again.
     rest: f32,
     /// Where it and the goal were when it arrived.
@@ -231,6 +238,7 @@ impl NavAgent2D {
             w.map = None;
         }
         if !same {
+            w.begun = None;
             w.wide = false;
             w.stuck = 0.0;
             w.rest = 0.0;
@@ -343,7 +351,7 @@ impl Walker {
     fn block(&mut self, problem: String) {
         let w = &mut self.walk;
         w.way.clear();
-        w.waits = None;
+        (w.waits, w.begun, w.again) = (None, None, 0);
         w.problem = problem;
         if w.now != Now::Blocked {
             w.now = Now::Blocked;
@@ -356,28 +364,57 @@ impl Walker {
         w.now = Now::Arrived;
         w.stopped = (self.at, self.goal);
         w.way.clear();
-        (w.stuck, w.through, w.wide, w.waits) = (0.0, 0.0, false, None);
+        (w.stuck, w.through, w.wide) = (0.0, 0.0, false);
+        (w.waits, w.begun) = (None, None);
         self.wanted = Vec2::ZERO;
         self.signal = Some(Now::Arrived);
     }
 
-    fn take(&mut self, way: Vec<Vec2>, revision: u64) {
+    /// Takes the `way` found to `goal`.
+    fn take(&mut self, way: Vec<Vec2>, goal: Vec2, revision: u64) {
         let w = &mut self.walk;
         (w.way, w.next) = (way, 1);
-        (w.goal_was, w.revision) = (self.goal, revision);
-        (w.waits, w.urgent) = (None, false);
+        (w.goal_was, w.revision) = (goal, revision);
+        (w.waits, w.urgent, w.begun, w.again) = (None, false, None, 0);
         (w.rest, w.since) = (AGAIN, 0.0);
         w.now = Now::Walks;
         w.problem.clear();
     }
 
-    /// Looks for a way; how many cells that took.
-    fn search(&mut self, map: &mut NavMap2D) -> usize {
-        let (at, goal) = (self.at, self.goal);
-        let (way, work) = map.way(at, goal, !self.walk.wide);
-        if let Some(way) = way {
-            self.take(way, map.revision());
-            return work;
+    /// Looks for a way, at `most` cells for now; how many cells that took.
+    fn search(&mut self, map: &mut NavMap2D, most: usize) -> usize {
+        // The search goes on from where it began. One that something always
+        // comes between is done at once in the end, or it might never be.
+        let (ends, most) = match self.walk.begun {
+            Some(ends) if map.is_halfway() => (ends, most),
+            Some(_) => {
+                self.walk.again += 1;
+                let most = if self.walk.again > PATIENCE {
+                    usize::MAX
+                } else {
+                    most
+                };
+                ((self.at, self.goal), most)
+            }
+            None => ((self.at, self.goal), most),
+        };
+        let (at, goal) = ends;
+        let (way, work) = map.way(at, goal, !self.walk.wide, most);
+        match way {
+            Way::NotYet => {
+                self.walk.begun = Some(ends);
+                return work;
+            }
+            Way::Found(way) => {
+                self.take(way, goal, map.revision());
+                // It walked on meanwhile.
+                let w = &mut self.walk;
+                if self.at != at && !map.sees(self.at, w.way[1], false) {
+                    w.next = 0;
+                }
+                return work;
+            }
+            Way::Nowhere => {}
         }
         let w = &mut self.walk;
         (w.goal_was, w.revision, w.rest) = (goal, map.revision(), AGAIN);
@@ -684,6 +721,9 @@ impl NodeTree {
             }
         };
         let other = w.walk.map.replace(id) != Some(id);
+        if other {
+            w.walk.begun = None;
+        }
         let Some(map) = self.get_as_mut::<NavMap2D>(id) else {
             return;
         };
@@ -726,7 +766,7 @@ impl NodeTree {
         if !w.walk.wide && map.sees(at, goal, true) {
             // Nothing to look for.
             let revision = map.revision();
-            w.take(vec![at, goal], revision);
+            w.take(vec![at, goal], goal, revision);
             return;
         }
         w.walk.waits = Some(w.walk.waits.map_or(0, |n| n + 1));
@@ -747,22 +787,25 @@ impl NodeTree {
     /// Finds ways for those that wait, the longest first, until the step
     /// has done enough.
     fn search_ways(&mut self, all: &mut [Walker]) {
-        let mut queue: Vec<(bool, u32, usize)> = (all.iter().enumerate())
+        let mut queue: Vec<(bool, bool, u32, usize)> = (all.iter().enumerate())
             .filter_map(|(i, w)| {
                 let waited = w.walk.waits.filter(|_| w.runs)?;
                 let urgent = w.walk.urgent || w.walk.now != Now::Walks;
-                Some((urgent, waited, i))
+                Some((w.walk.begun.is_some(), urgent, waited, i))
             })
             .collect();
-        queue.sort_unstable_by_key(|&(urgent, waited, i)| (!urgent, Reverse(waited), i));
+        // One that has begun first: a map keeps one search.
+        queue.sort_unstable_by_key(|&(begun, urgent, waited, i)| {
+            (!begun, !urgent, Reverse(waited), i)
+        });
         let mut work = 0;
         for (.., i) in queue.into_iter().take(SEARCHES) {
+            if work >= WORK {
+                break;
+            }
             let map = all[i].walk.map;
             if let Some(map) = map.and_then(|m| self.get_as_mut::<NavMap2D>(m)) {
-                work += all[i].search(map);
-            }
-            if work > WORK {
-                break;
+                work += all[i].search(map, WORK - work);
             }
         }
     }

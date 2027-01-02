@@ -1,0 +1,61 @@
+-- With an AI: it changes the game, you keep what you like. A script plays the
+-- AI's part (demo.ai), so the demo needs none.
+--
+--   make demo DEMO=demos/with-an-ai.luau            (a window)
+--   ember-editor demo demos/with-an-ai.luau crates/ember-player/demo --check
+--
+-- Plays on scenes/main.escene of the player's demo game, on a copy.
+-- How to write a demo: docs/guides/demos.md.
+
+demo.say("An AI can work on your game with you. Here a script plays its part.")
+demo.click({ tab = "Project" })
+demo.double_click({ text = "flame.luau", within = "left dock" })
+demo.wait(1)
+
+demo.say("You ask: a higher jump, please, and a bigger moon.")
+demo.ai("start_task", { reason = "Higher jump, bigger moon" })
+demo.wait(1.5)
+demo.say("It changes the script, right where you see it.")
+demo.ai("replace_in_project", { find = "jump = 250", replace = "jump = 340", apply = true })
+demo.wait(1.5)
+demo.click({ text = "main.escene", within = "scene view" })
+demo.say("And the scene.")
+demo.ai("run_luau", { code = 'editor.set("Moon", "radius", 34)' })
+demo.wait(2)
+
+demo.say("Nothing is final: its changes wait here for you.")
+demo.click({ text = "AI ·", within = "top bar" })
+demo.wait_for({ text = "Keep all" })
+demo.wait(0.8)
+demo.say("The script: one line, before and after. Good.")
+demo.click({ text = "scripts/flame.luau", within = "left dock" })
+demo.wait(2)
+demo.say("The scene: that moon is far too big. Reject it.")
+demo.click({ text = "scenes/main.escene", within = "left dock" })
+demo.wait(1.5)
+demo.click({ text = "Reject", within = "scene view", exact = true })
+demo.wait_gone({ text = "scenes/main.escene", within = "left dock" })
+demo.wait(1)
+demo.say("Changed your mind? Restore brings it back.")
+demo.hover({ text = "Restore", within = "left dock" }, 2)
+demo.say("Keep the rest.")
+demo.click({ text = "Keep all", within = "left dock" })
+demo.wait_gone({ text = "Keep all" })
+demo.wait(0.5)
+
+demo.say("The moon is as it was, and the flame jumps higher.")
+demo.key("f5")
+demo.wait_for({ text = "Stop", within = "top bar" })
+demo.wait(0.5)
+demo.key("space", 0.2)
+demo.wait(1.2)
+demo.key("space", 0.2)
+demo.wait(1.5)
+demo.key("f5")
+demo.say("To connect a real one: Run, then Editor Bridge.")
+demo.click({ text = "Run", within = "top bar" })
+demo.hover({ text = "Editor Bridge" }, 2.5)
+demo.key("escape")
+demo.say("The AI works, you decide.")
+demo.wait(2)
+demo.say()

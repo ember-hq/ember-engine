@@ -1228,6 +1228,7 @@ impl Outline {
     fn row_area(&self, tree: &NodeTree, pos: Vec2) -> bool {
         tree.get(self.scene_page).is_some_and(|n| n.visible())
             && rect_of(tree, self.scroll).is_some_and(|r| r.contains(pos))
+            && super::prop_row::reaches(tree, self.scroll, pos)
     }
 
     /// The shown row under `pos` (its background's rect).
@@ -1555,6 +1556,7 @@ impl Outline {
             self.drag = self
                 .tree_rows
                 .iter()
+                .filter(|_| self.keys)
                 .find(|r| {
                     self.shown_rect(ctx.tree(), r, r.button)
                         .is_some_and(|b| b.contains(pos))

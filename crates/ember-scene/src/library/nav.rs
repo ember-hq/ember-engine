@@ -1,7 +1,7 @@
 //! `NavMap2D`: where one can walk, and the way from here to there
 //! (ADR-165).
 
-use crate::nav::grid::{Grid, MAX_CELLS, PLAIN};
+use crate::nav::grid::{Grid, MAX_CELLS, PLAIN, Way};
 use crate::nav::mesh::{MAX_FAR, Mesh};
 use crate::nav::{self, Blocker, Look};
 use crate::{Node, NodeTree};
@@ -353,33 +353,48 @@ impl NavMap2D {
 
     /// As [`path`](Self::path), or with more room round the corners; and
     /// what it cost to find, in cells. To what leans on a wall it goes beside
-    /// it, on the side one can get to.
-    pub(crate) fn way(&mut self, from: Vec2, to: Vec2, tight: bool) -> (Option<Vec<Vec2>>, usize) {
+    /// it, on the side one can get to. Over a grid it stops after `most`
+    /// cells; asked the same again, it goes on.
+    pub(crate) fn way(&mut self, from: Vec2, to: Vec2, tight: bool, most: usize) -> (Way, usize) {
         let slack = self.slack();
         let beside = |map: &Self, p: Vec2| {
             map.can_walk(p) || map.nearest(p).is_some_and(|n| n.distance(p) <= slack)
         };
         let near = !self.can_walk(to);
         if near && !(beside(self, from) && beside(self, to)) {
-            return (None, 0);
+            return (Way::Nowhere, 0);
         }
         let (way, work) = match &mut self.made {
-            Made::Nothing => (None, 0),
+            Made::Nothing => (Way::Nowhere, 0),
             Made::Grid(grid) => {
-                let way = grid.way(from, to, slack, near, tight);
+                let way = grid.way(from, to, slack, near, tight, most);
                 (way, grid.take_work())
             }
-            Made::Mesh(mesh) => (mesh.path(from, to, slack, near), mesh.work()),
+            Made::Mesh(mesh) => {
+                let way = mesh.path(from, to, slack, near);
+                (way.map_or(Way::Nowhere, Way::Found), mesh.work())
+            }
         };
         let reaches = |way: &Vec<Vec2>| way.last().is_some_and(|p| p.distance(to) <= slack);
-        (way.filter(|way| !near || reaches(way)), work)
+        match way {
+            Way::Found(way) if near && !reaches(&way) => (Way::Nowhere, work),
+            way => (way, work),
+        }
+    }
+
+    /// Whether the last [`way`](Self::way) goes on when asked the same again.
+    pub(crate) fn is_halfway(&self) -> bool {
+        matches!(&self.made, Made::Grid(grid) if grid.is_halfway())
     }
 
     /// The way a `NavAgent2D` takes from `from` to `to`: as
     /// [`path`](Self::path), and to something that leans on a wall, or is
     /// one, to the nearest place beside it, if that is a step away at most.
     pub fn path_beside(&mut self, from: Vec2, to: Vec2) -> Option<Vec<Vec2>> {
-        self.way(from, to, true).0
+        match self.way(from, to, true, usize::MAX).0 {
+            Way::Found(way) => Some(way),
+            _ => None,
+        }
     }
 
     /// Whether the straight line between two places is free; with `best`,

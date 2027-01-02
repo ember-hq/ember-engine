@@ -18,6 +18,7 @@
 //! plain string, so the editor can list them all and ask first.
 
 use crate::ScriptError;
+use ember_core::Variant;
 use mlua::thread::ThreadStatus;
 use mlua::{Lua, LuaOptions, MultiValue, StdLib, Table, Thread, Value};
 use std::cell::{Cell, RefCell};
@@ -112,6 +113,11 @@ pub const ENTRIES: &[(&str, &str, &str)] = &[
         "Waits until `target` no longer shows (default 5 s): a dialog closed, a list emptied.",
     ),
     (
+        "ai",
+        "demo.ai(tool, args?)",
+        "Plays the part of a connected AI: the editor gets the request as it would over the bridge, from \"Demo AI\". `tool` is `\"start_task\"`, `\"run_luau\"`, `\"replace_in_project\"` or `\"check_scripts\"`, and `args` what that tool takes. Stops the demo if the editor refuses it.",
+    ),
+    (
         "dump",
         "demo.dump(within?)",
         "Prints every target on screen, or inside `within`: its text or tooltip, its kind and where it is. For writing a demo.",
@@ -122,6 +128,15 @@ pub const ENTRIES: &[(&str, &str, &str)] = &[
 pub const TARGET_KEYS: &[&str] = &[
     "text", "tooltip", "tab", "row", "node", "field", "within", "in", "index", "exact", "dx", "dy",
     "fx", "fy",
+];
+
+/// The tools [`DemoScript::take_ai`] may ask for: what shows an AI at work
+/// on the demo's copy of a game, and no more.
+pub const AI_TOOLS: &[&str] = &[
+    "start_task",
+    "run_luau",
+    "replace_in_project",
+    "check_scripts",
 ];
 
 /// What names the control a target points at.
@@ -355,6 +370,7 @@ pub struct DemoScript {
     /// The first resume runs the script from its top.
     started: bool,
     shell: Vec<String>,
+    ai: Option<(String, Variant)>,
 }
 
 impl DemoScript {
@@ -425,6 +441,7 @@ impl DemoScript {
             deadline,
             started: false,
             shell,
+            ai: None,
         })
     }
 
@@ -432,6 +449,12 @@ impl DemoScript {
     /// ([`shell_commands`]).
     pub fn shell_commands(&self) -> &[String] {
         &self.shell
+    }
+
+    /// The tool and arguments of the `demo.ai` the last step came from:
+    /// that step is a [`DemoCall::Wait`], the time to see it work.
+    pub fn take_ai(&mut self) -> Option<(String, Variant)> {
+        self.ai.take()
     }
 
     /// Lines `print` wrote since the last call.
@@ -476,7 +499,15 @@ impl DemoScript {
             }
         };
         let args: Vec<Value> = values.collect();
-        match parse_call(&name, &args) {
+        let call = if name == "ai" {
+            ai_call(&args).map(|ai| {
+                self.ai = Some(ai);
+                DemoCall::Wait(AI_PAUSE)
+            })
+        } else {
+            parse_call(&name, &args)
+        };
+        match call {
             Ok(call) => Ok(Step::Call(call)),
             // A bad argument is raised at the call's line.
             Err(message) => self.resume(Reply::Error(format!("demo.{name}: {message}"))),
@@ -540,6 +571,25 @@ fn type_name(v: &Value) -> &'static str {
         Value::Function(_) => "a function",
         _ => "another kind of value",
     }
+}
+
+/// How long the editor shows what a `demo.ai` did, in seconds.
+const AI_PAUSE: f64 = 1.1;
+
+fn ai_call(args: &[Value]) -> Result<(String, Variant), String> {
+    let tool = string(arg(args, 0), "the tool")?;
+    if !AI_TOOLS.contains(&tool.as_str()) {
+        return Err(format!(
+            "no tool `{tool}` for a demo; there are {}",
+            AI_TOOLS.join(", ")
+        ));
+    }
+    let args = match arg(args, 1) {
+        Value::Nil => Variant::Map(Default::default()),
+        value @ Value::Table(_) => crate::bridge::from_lua(value)?,
+        other => return Err(format!("args must be a table, not {}", type_name(other))),
+    };
+    Ok((tool, args))
 }
 
 fn parse_call(name: &str, args: &[Value]) -> Result<DemoCall, String> {

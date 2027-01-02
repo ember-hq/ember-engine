@@ -37,6 +37,9 @@ const AROUND: [(i32, i32); 8] = [
     (1, -1),
 ];
 
+/// No cell: a map has fewer.
+const NO_STEP: u32 = u32::MAX;
+
 /// What a search knows of a cell.
 #[derive(Debug, Clone, Copy, Default)]
 struct Seen {
@@ -70,6 +73,19 @@ pub(crate) struct Grid {
     heap: BinaryHeap<Reverse<(u64, u64, u32)>>,
     /// Cells looked at since this was last taken.
     work: usize,
+    /// The ends of a search that stopped on the way, and is in `seen` and
+    /// `heap`.
+    halfway: Option<(usize, usize)>,
+}
+
+/// What a search that may stop on the way came to.
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) enum Way {
+    Found(Vec<Vec2>),
+    Nowhere,
+    /// It looked at as many cells as it may: asked the same again, it goes
+    /// on.
+    NotYet,
 }
 
 impl Grid {
@@ -92,7 +108,13 @@ impl Grid {
             search: 0,
             heap: BinaryHeap::new(),
             work: 0,
+            halfway: None,
         }
+    }
+
+    /// Whether the last search stopped on the way, and the map is as it was.
+    pub fn is_halfway(&self) -> bool {
+        self.halfway.is_some() && !self.changed
     }
 
     /// How many cells were looked at since it was last asked.
@@ -306,6 +328,40 @@ impl Grid {
         free.then_some(to)
     }
 
+    /// Every [`step`](Self::step) from `i`, or [`NO_STEP`]: each neighbour
+    /// is looked at once.
+    fn steps(&self, i: usize) -> [u32; 8] {
+        let columns = self.columns;
+        let (x, y) = (i % columns, i / columns);
+        let (right, down) = (x + 1 < columns, y + 1 < self.rows);
+        let to = |there: bool, j: usize| {
+            if there && self.is_open(j) {
+                j as u32
+            } else {
+                NO_STEP
+            }
+        };
+        let up = i.wrapping_sub(columns);
+        let mut out = [NO_STEP; 8];
+        out[0] = to(right, i + 1);
+        out[1] = to(down, i + columns);
+        out[2] = to(x > 0, i.wrapping_sub(1));
+        out[3] = to(y > 0, up);
+        if self.diagonals == Diagonals::Never {
+            return out;
+        }
+        let always = self.diagonals == Diagonals::Always;
+        let free = |a: usize, b: usize| always || (out[a] != NO_STEP && out[b] != NO_STEP);
+        let slanted = [
+            to(right && down && free(0, 1), i + columns + 1),
+            to(x > 0 && down && free(2, 1), (i + columns).wrapping_sub(1)),
+            to(x > 0 && y > 0 && free(2, 3), up.wrapping_sub(1)),
+            to(right && y > 0 && free(0, 3), up.wrapping_add(1)),
+        ];
+        out[4..].copy_from_slice(&slanted);
+        out
+    }
+
     fn ways(&self) -> std::ops::Range<usize> {
         0..if self.diagonals == Diagonals::Never {
             4
@@ -319,6 +375,7 @@ impl Grid {
         if !std::mem::take(&mut self.changed) {
             return;
         }
+        self.halfway = None;
         // One here costs a tenth of one in a search.
         self.work += self.state.len() / 10;
         let (mut least, mut most) = (u32::MAX, 0);
@@ -383,13 +440,16 @@ impl Grid {
         self.even = least >= most;
     }
 
-    /// The cheapest way between two cells of one part, both included.
-    fn cells(&mut self, from: usize, to: usize) -> Vec<usize> {
+    /// The cheapest way between two cells of one part, both included;
+    /// `None` when it stopped after `most` cells. Called again with the same
+    /// two, on the same map, it goes on.
+    fn cells(&mut self, from: usize, to: usize, most: usize) -> Option<Vec<usize>> {
+        let goes_on = self.halfway.take() == Some((from, to));
         if self.seen.is_empty() || self.search == u32::MAX {
             self.seen = vec![Seen::default(); self.state.len()];
             self.search = 0;
         }
-        self.search += 1;
+        self.search += u32::from(!goes_on);
         let search = self.search;
         let columns = self.columns;
         let (tx, ty) = (to % columns, to / columns);
@@ -404,15 +464,27 @@ impl Grid {
             (slanted * SLANTED + straight * STRAIGHT) * least
         };
         let mut heap = std::mem::take(&mut self.heap);
-        heap.clear();
-        self.seen[from] = Seen {
-            search,
-            way: 8,
-            cost: 0,
-        };
-        // The nearest to the end first among equals, then by number.
-        heap.push(Reverse((left(from), left(from), from as u32)));
-        while let Some(Reverse((whole, rest, i))) = heap.pop() {
+        if !goes_on {
+            heap.clear();
+            self.seen[from] = Seen {
+                search,
+                way: 8,
+                cost: 0,
+            };
+            // The nearest to the end first among equals, then by number.
+            heap.push(Reverse((left(from), left(from), from as u32)));
+        }
+        let mut looked = 0;
+        loop {
+            if looked >= most {
+                self.heap = heap;
+                self.halfway = Some((from, to));
+                return None;
+            }
+            let Some(Reverse((whole, rest, i))) = heap.pop() else {
+                break;
+            };
+            looked += 1;
             self.work += 1;
             let i = i as usize;
             if i == to {
@@ -423,12 +495,14 @@ impl Grid {
                 // It was reached for less since.
                 continue;
             }
-            for way in self.ways() {
-                let Some(next) = self.step(i, way) else {
+            let here = u64::from(self.cost[i]);
+            for (way, next) in self.steps(i).into_iter().enumerate() {
+                if next == NO_STEP {
                     continue;
-                };
+                }
+                let next = next as usize;
                 let long = if way < 4 { STRAIGHT } else { SLANTED };
-                let cost = cost + long * (u64::from(self.cost[i]) + u64::from(self.cost[next]));
+                let cost = cost + long * (here + u64::from(self.cost[next]));
                 let seen = &mut self.seen[next];
                 if seen.search == search && seen.cost <= cost {
                     continue;
@@ -451,7 +525,7 @@ impl Grid {
             out.push(at);
         }
         out.reverse();
-        out
+        Some(out)
     }
 
     /// What the straight line costs, its length in cells times their cost;
@@ -639,11 +713,15 @@ impl Grid {
     /// `slack` pixels. To a closed cell, or one it cannot get to, there is
     /// none, or with `near` the way to the nearest place.
     pub fn path(&mut self, from: Vec2, to: Vec2, slack: f32, near: bool) -> Option<Vec<Vec2>> {
-        self.way(from, to, slack, near, true)
+        match self.way(from, to, slack, near, true, usize::MAX) {
+            Way::Found(way) => Some(way),
+            _ => None,
+        }
     }
 
     /// As [`path`](Self::path), or not pulled `tight`: it then keeps to the
-    /// middles of the cells, where the whole body has room.
+    /// middles of the cells, where the whole body has room. It looks at
+    /// `most` cells, then the rest is for another time.
     pub fn way(
         &mut self,
         from: Vec2,
@@ -651,7 +729,21 @@ impl Grid {
         slack: f32,
         near: bool,
         tight: bool,
-    ) -> Option<Vec<Vec2>> {
+        most: usize,
+    ) -> Way {
+        self.try_way(from, to, slack, near, tight, most)
+            .unwrap_or(Way::Nowhere)
+    }
+
+    fn try_way(
+        &mut self,
+        from: Vec2,
+        to: Vec2,
+        slack: f32,
+        near: bool,
+        tight: bool,
+        most: usize,
+    ) -> Option<Way> {
         let (start, goal) = (self.to_cells(from)?, self.to_cells(to)?);
         self.catch_up();
         let (begin, first) = match self.open_under(start) {
@@ -674,7 +766,9 @@ impl Grid {
             }
             None => return None,
         };
-        let cells = self.cells(first, last);
+        let Some(cells) = self.cells(first, last, most) else {
+            return Some(Way::NotYet);
+        };
         let way = if tight {
             self.pull(begin, &cells, end)
         } else {
@@ -693,7 +787,7 @@ impl Grid {
         {
             *last = to;
         }
-        Some(out)
+        Some(Way::Found(out))
     }
 
     /// Whether the straight line between two places is free, and with
@@ -871,6 +965,10 @@ mod tests {
                     assert!(!g.can_walk(g.middle(from).as_vec2()));
                     continue;
                 }
+                for (way, to) in g.steps(from).into_iter().enumerate() {
+                    let one = g.step(from, way).filter(|_| g.ways().contains(&way));
+                    assert_eq!(one.map_or(NO_STEP, |i| i as u32), to);
+                }
                 let best = brute(&g, from);
                 // Not in the middle of the cells.
                 let mut off = |i: usize| {
@@ -887,7 +985,13 @@ mod tests {
                 };
                 found += 1;
                 assert_eq!((way[0], way[way.len() - 1]), (a, b));
-                let cells = g.cells(from, to);
+                // At once, or bit by bit.
+                let most = [usize::MAX, 1, 7, 50][from % 4];
+                let cells = loop {
+                    if let Some(cells) = g.cells(from, to, most) {
+                        break cells;
+                    }
+                };
                 let cost: u64 = (cells.windows(2))
                     .map(|w| {
                         let d = g.middle(w[0]).distance(g.middle(w[1]));

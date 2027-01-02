@@ -642,3 +642,48 @@ fn put_somewhere_else_it_finds_its_way_from_there() {
     w.until(600, |w| !w.agent(agent).is_walking());
     assert!(w.at(body).distance(v(200.0, 40.0)) <= 4.0);
 }
+
+/// A search too long for one step goes on in the next ones, also when
+/// others ask the map meanwhile or it changes every step.
+#[test]
+fn a_long_search_takes_several_steps() {
+    for disturbed in [0, 1, 2] {
+        let (mut w, map) = World::new(v(2400.0, 2400.0), NavMode::Grid);
+        // Nearly all of the map is before the wall.
+        w.wall(v(2200.0, 1150.0), v(16.0, 2300.0));
+        let crumb = w.wall(v(2300.0, 1200.0), v(8.0, 8.0));
+        let some: Vec<_> = (0..6)
+            .map(|i| w.walker(v(1500.0 + 20.0 * i as f32, 40.0)))
+            .collect();
+        for (_, agent) in &some {
+            w.agent(*agent).speed = 800.0;
+            w.agent(*agent).go_to(v(2300.0, 40.0));
+        }
+        let mut steps = 0;
+        let waited = w.until(2000, |w| {
+            steps += 1;
+            if disturbed == 1 {
+                let map = w.tree.get_as_mut::<NavMap2D>(map).unwrap();
+                let _ = map.path(v(40.0, 40.0), v(900.0, 600.0));
+            } else if disturbed == 2 {
+                let up = (steps % 2) as f32 * 40.0;
+                w.tree
+                    .get_as_mut::<StaticBody2D>(crumb)
+                    .unwrap()
+                    .transform
+                    .position = v(2300.0, 1200.0 + up);
+                w.tree.get_as_mut::<NavMap2D>(map).unwrap().refresh();
+            }
+            some.iter().all(|(_, a)| !w.agent(*a).way().is_empty())
+        });
+        assert!(waited > 6, "{disturbed}: {waited}");
+        w.until(1500, |w| {
+            some.iter().all(|(_, a)| !w.agent(*a).is_walking())
+        });
+        let said = w.said();
+        assert!(
+            said.iter().all(|s| s.0 == "arrived"),
+            "{disturbed}: {said:?}"
+        );
+    }
+}

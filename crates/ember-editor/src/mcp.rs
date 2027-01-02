@@ -106,6 +106,11 @@ fn no_args() -> Value {
     json!({ "type": "object", "properties": {}, "additionalProperties": false })
 }
 
+/// The bridge's op behind a tool.
+pub(crate) fn op_of(tool: &str) -> Option<&'static str> {
+    tools().iter().find(|t| t.name == tool).map(|t| t.op)
+}
+
 fn tools() -> Vec<Tool> {
     let mut editor_api = String::new();
     for (_, signature, doc) in ember_script::editor::ENTRIES {

@@ -36,6 +36,9 @@ the starter kit.
 - **Why is there no way?** `find_path`, for an AI over MCP, and
   `editor.find_path`, for editor scripts, give the way between two places or
   nodes, or name the nodes that close it.
+- Three more demos on the start screen and in the Help menu: Work with an
+  AI, Find a Bug, Write Code Faster. `demo.ai(tool, args?)` lets a demo
+  script play the part of a connected AI.
 
 ### Fixed
 
@@ -43,6 +46,11 @@ the starter kit.
   it. It counts as if it was not turned, except under a `RigidBody2D`.
 - A `CollisionShape2D` whose size is not a number no longer stops the game
   when its corners are needed, as to draw the collision shapes.
+- A click in the Debug or AI changes panel also clicked the Scene tree or
+  the file list hidden behind it.
+- Rejecting an AI's change to a scene could leave the scene marked as not
+  saved.
+- The line a script is stopped at is lit when the text cursor is on it too.
 
 ## [0.6.41] — 2027-01-02
 

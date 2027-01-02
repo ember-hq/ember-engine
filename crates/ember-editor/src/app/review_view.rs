@@ -113,6 +113,19 @@ struct Before {
     /// It was on screen when the task began, so `text` may hold work the
     /// user had not saved.
     first: bool,
+    /// Nothing was: `text` is the file as the editor shows it.
+    saved: bool,
+}
+
+impl Before {
+    /// A scene opened after the task began.
+    fn later(text: String) -> Self {
+        Self {
+            text,
+            first: false,
+            saved: true,
+        }
+    }
 }
 
 #[derive(Default)]
@@ -166,7 +179,7 @@ impl ReviewState {
     }
 }
 
-pub(super) fn json_of(value: &Variant) -> Value {
+pub(crate) fn json_of(value: &Variant) -> Value {
     match value {
         Variant::Nil => Value::Null,
         Variant::Bool(b) => json!(b),
@@ -213,13 +226,17 @@ impl EditorApp {
         ));
         let snapshot = Snapshot::take(&game, &copy)?;
         let scene = self.scene_text();
+        let saved = !self.doc.is_dirty();
         self.review.task = Some(Task {
             by: by.into(),
             reason: reason.into(),
             snapshot,
             scenes: scene
                 .into_iter()
-                .map(|(path, text)| (path, Before { text, first: true }))
+                .map(|(path, text)| {
+                    let first = true;
+                    (path, Before { text, first, saved })
+                })
                 .collect(),
             texts: BTreeMap::new(),
             yours: BTreeSet::new(),
@@ -294,7 +311,7 @@ impl EditorApp {
             && let Some((path, text)) = self.scene_text()
             && let Some(task) = &mut self.review.task
         {
-            task.scenes.insert(path, Before { text, first: false });
+            task.scenes.insert(path, Before::later(text));
         }
         self.note_client_work();
     }
@@ -316,7 +333,7 @@ impl EditorApp {
             })
             .and_then(|doc| Some(doc.to_scene().ok()?.to_ron()));
         if let (Some(text), Some(task)) = (text, &mut self.review.task) {
-            task.scenes.insert(path, Before { text, first: false });
+            task.scenes.insert(path, Before::later(text));
         }
     }
 
@@ -624,7 +641,17 @@ impl EditorApp {
             // the client made has no file left to show.
             let first = task.scenes.iter().find(|(_, b)| b.first);
             let back = match task.scenes.get(&path) {
-                Some(b) if b.first => Some((path.clone(), Some(b.text.clone()))),
+                Some(b) if b.first => {
+                    // Saved then, and the same file now: opened again, it
+                    // is saved still.
+                    let rel = crate::scene_rel_path(&game, &path);
+                    let same = |rel: &String| {
+                        let then = task.snapshot.old(rel);
+                        then.is_some() && then == task.snapshot.now(rel)
+                    };
+                    let file = b.saved && rel.as_ref().is_some_and(same);
+                    Some((path.clone(), (!file).then(|| b.text.clone())))
+                }
                 _ if path.is_file() => Some((path.clone(), None)),
                 _ => first
                     .filter(|(p, _)| p.is_file())
