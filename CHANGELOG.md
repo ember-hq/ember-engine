@@ -7,6 +7,20 @@ the starter kit.
 
 ## [Unreleased]
 
+### Added
+
+- Three more demos on the start screen and in the Help menu: Work with an
+  AI, Find a Bug, Write Code Faster. `demo.ai(tool, args?)` lets a demo
+  script play the part of a connected AI.
+
+### Fixed
+
+- A click in the Debug or AI changes panel also clicked the Scene tree or
+  the file list hidden behind it.
+- Rejecting an AI's change to a scene could leave the scene marked as not
+  saved.
+- The line a script is stopped at is lit when the text cursor is on it too.
+
 ## [0.6.41] — 2027-01-02
 
 What was planned for 0.6.4 and was missing from it: find and replace in the

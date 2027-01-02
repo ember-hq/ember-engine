@@ -74,6 +74,7 @@ pub mod project_tab;
 pub mod prop_row;
 mod replay_view;
 mod review_view;
+pub(crate) use review_view::json_of as variant_json;
 pub(crate) mod running_view;
 mod script_assist;
 pub mod script_view;
@@ -936,6 +937,8 @@ pub struct EditorApp {
     live: live_view::LiveView,
     /// The editor bridge (D6, ADR-103): off unless the user turns it on.
     pub bridge: crate::bridge::BridgeSlot,
+    /// Calls of a demo that plays an AI, answered with the bridge's.
+    demo_calls: Vec<crate::bridge::Call>,
     /// A drag that pans the edit view, and each scene's view (D7.4).
     pub view_state: zoom::ViewState,
     script_infos: std::collections::HashMap<
@@ -1057,6 +1060,7 @@ impl EditorApp {
             dev_picture_zoom: None,
             live: live_view::LiveView::default(),
             bridge: crate::bridge::BridgeSlot::default(),
+            demo_calls: Vec::new(),
             view_state: zoom::ViewState::default(),
             script_infos: std::collections::HashMap::new(),
             name: "Editor".into(),
@@ -7627,6 +7631,18 @@ pub fn build_app_tree(app: EditorApp) -> NodeTree {
     let root = attach_editor(&mut tree, app);
     tree.set_root(root);
     tree
+}
+
+/// Gives the editor open in `tree` a demo's call; dropped, and so
+/// refused, when none is.
+pub(crate) fn hand_call(tree: &mut NodeTree, call: crate::bridge::Call) {
+    let app = tree
+        .iter()
+        .find(|(_, node)| node.as_any().is::<EditorApp>())
+        .map(|(id, _)| id);
+    if let Some(app) = app.and_then(|id| tree.get_as_mut::<EditorApp>(id)) {
+        app.demo_calls.push(call);
+    }
 }
 
 /// Build the editor for `app` as a floating subtree of `tree` (the
