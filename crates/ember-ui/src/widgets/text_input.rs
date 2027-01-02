@@ -721,7 +721,9 @@ impl Control for TextInput {
         };
         let inner = self.inner(suffix_w);
         let font = theme.font(self.font);
-        let full = ui.render().measure_line(font, shown, size);
+        // An empty text has no height: the caret stands in a line's.
+        let line = if shown.is_empty() { "0" } else { shown };
+        let full = ui.render().measure_line(font, line, size);
         // Each character boundary's x from the text's start.
         let mut xs = Vec::with_capacity(self.len() + 1);
         xs.push(0.0);

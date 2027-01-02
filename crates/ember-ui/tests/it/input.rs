@@ -6,6 +6,7 @@ use ember_core::math::Rect;
 use ember_core::{Color, Object};
 use ember_input::{GamepadButton, Input, Key, MouseButton, wheel_points};
 use ember_scene::NodeName;
+use ember_servers::RecordedCall;
 use ember_ui::prelude::*;
 use ember_ui::widgets;
 use glam::Vec2;
@@ -565,4 +566,40 @@ fn the_trees_focus_request_reaches_the_ui_root() {
     ui.tree.request_ui_focus(None);
     ui.frame(Input::default());
     assert_eq!(ui.focused(), None);
+}
+
+/// The caret stands in the middle of its field, as tall, with or
+/// without a text.
+#[test]
+fn an_empty_field_has_its_caret_where_a_full_one_does() {
+    let caret = |text: &str| {
+        let mut ui = Ui::new();
+        let field = TextInput::new().with_min_size(Vec2::new(150.0, 26.0));
+        let id = ui.add(field.with_text(text));
+        ui.frame(Input::default());
+        ui.tree
+            .get_as_mut::<UiRoot>(ui.root)
+            .unwrap()
+            .request_focus(Some(id));
+        ui.frame(Input::default());
+        // Nothing selected: the caret shows.
+        ui.keys(&[Key::End]);
+        let wanted = ui.get::<UiRoot>(ui.root).theme().caret;
+        let r = ui.get::<TextInput>(id).rect();
+        ui.render.clear_calls();
+        ui.tree
+            .draw(&mut ember_scene::DrawContext::new(&mut ui.render));
+        let caret = ui.render.calls().iter().find_map(|c| match c {
+            RecordedCall::DrawRect { rect, color, .. } if *color == wanted && rect.w < 4.0 => {
+                Some(*rect)
+            }
+            _ => None,
+        });
+        (caret.expect("a caret"), r)
+    };
+    let ((empty, field), (full, _)) = (caret(""), caret("art/tiles.png"));
+    assert_eq!((empty.y, empty.h), (full.y, full.h));
+    let above = empty.y - field.y;
+    let below = field.y + field.h - (empty.y + empty.h);
+    assert!((above - below).abs() <= 1.0, "{empty:?} in {field:?}");
 }
