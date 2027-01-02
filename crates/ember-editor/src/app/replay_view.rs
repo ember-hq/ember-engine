@@ -14,7 +14,7 @@ use glam::Vec2;
 use serde_json::{Value, json};
 
 use super::style::{self, space};
-use super::{EditorApp, MenuBar, add, node_mut, place, set_visible};
+use super::{EditorApp, MenuBar, add, molecules, node_mut, place, set_visible};
 use crate::bridge::Reply;
 use crate::play::OutputLine;
 use crate::{Document, PlaySession};
@@ -50,6 +50,7 @@ pub(super) struct ReplayView {
 #[derive(Clone, Copy)]
 struct Bar {
     panel: NodeId,
+    now: NodeId,
     progress: NodeId,
     words: NodeId,
     take: NodeId,
@@ -72,6 +73,12 @@ impl ReplayView {
     }
 }
 
+/// Seconds as a clock shows them: `0:12.4`.
+fn clock(seconds: f32) -> String {
+    let tenths = (seconds.max(0.0) * 10.0).round() as u32;
+    format!("{}:{:02}.{}", tenths / 600, tenths / 10 % 60, tenths % 10)
+}
+
 fn seconds(recording: &Recording, frames: usize) -> f32 {
     recording.frames.iter().take(frames).map(|f| f.dt).sum()
 }
@@ -89,28 +96,41 @@ impl EditorApp {
                 .with_padding(Margins::all(space::SM))
                 .with_anchors(Anchors::FULL_RECT),
         );
-        let progress = add(tree, row, ProgressBar::new(0.0, 1.0).expanding());
+        let now = add(
+            tree,
+            row,
+            Label::new("")
+                .with_font(FontRole::Mono)
+                .with_color(style::palette().text_strong)
+                .with_min_size(Vec2::new(48.0, 0.0)),
+        );
+        let progress = add(tree, row, molecules::TimeTrack::new().expanding());
         // A fixed width: the bar must not move under the pointer.
         let words = add(
             tree,
             row,
-            Label::new("").with_min_size(Vec2::new(130.0, 0.0)),
+            Label::new("")
+                .with_font(FontRole::Mono)
+                .with_color(style::palette().text_muted)
+                .with_min_size(Vec2::new(48.0, 0.0)),
         );
         let take = add(
             tree,
             row,
-            Button::new("Play From Here")
+            Button::new("Play from here")
+                .with_style(ButtonStyle::Accent)
                 .with_tooltip("Leave the replay: the game goes on with your own keys."),
         );
         let save = add(
             tree,
             row,
-            Button::new("Save").with_tooltip("Save this run in the game's replays folder."),
+            Button::new("Save replay").with_tooltip("Save this run in the game's replays folder."),
         );
         self.replay.actions.push((take, ReplayAction::PlayFromHere));
         self.replay.actions.push((save, ReplayAction::Save));
         self.replay.bar = Some(Bar {
             panel,
+            now,
             progress,
             words,
             take,
@@ -401,11 +421,10 @@ impl EditorApp {
         let Some((now, total)) = self.replay_at() else {
             return;
         };
-        if let Some(progress) = node_mut::<ProgressBar>(tree, bar.progress) {
-            progress.max = total.max(1) as f32;
-            progress.set_value(self.replay.target.unwrap_or(now) as f32);
+        if let Some(track) = node_mut::<molecules::TimeTrack>(tree, bar.progress) {
+            track.along = self.replay.target.unwrap_or(now) as f32 / total.max(1) as f32;
         }
-        let text = self.play.as_ref().map_or_else(String::new, |play| {
+        let (at_now, all) = self.play.as_ref().map_or((0.0, 0.0), |play| {
             let all = match &self.replay.timeline {
                 Some(all) => all.seconds(),
                 None => play.seconds(),
@@ -414,10 +433,12 @@ impl EditorApp {
                 Some(recording) => seconds(recording, now),
                 None => all,
             };
-            format!("{now:.1} / {all:.1} s")
+            (now, all)
         });
-        if let Some(words) = node_mut::<Label>(tree, bar.words) {
-            words.text = text;
+        for (label, seconds) in [(bar.now, at_now), (bar.words, all)] {
+            if let Some(words) = node_mut::<Label>(tree, label) {
+                words.text = clock(seconds);
+            }
         }
         let replaying = self
             .play
@@ -429,7 +450,8 @@ impl EditorApp {
             take.set_disabled(!replaying);
         }
         let Some(input) = input else { return };
-        let Some(rect) = node_mut::<ProgressBar>(tree, bar.progress).map(|p| p.rect()) else {
+        let Some(rect) = node_mut::<molecules::TimeTrack>(tree, bar.progress).map(|t| t.rect())
+        else {
             return;
         };
         // A taller strip than the bar drawn, to be easy to grab.

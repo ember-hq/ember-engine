@@ -10,8 +10,8 @@ use ember_assets::AssetServer;
 use ember_core::math::Rect;
 use ember_core::{ClassDB, MainLoop};
 use ember_editor::app::{
-    Alert, DockTab, EditorApp, EditorLayout, Outline, Toolbar, UnsavedAlert, build_tree, panel,
-    preview_camera,
+    Alert, DockTab, EditorApp, EditorCommand, EditorLayout, Outline, UnsavedAlert, build_tree,
+    panel, preview_camera,
 };
 use ember_editor::{Document, default_scene_root, list_scenes};
 use ember_input::{Input, InputSink, Key};
@@ -91,10 +91,6 @@ fn outline(e: &Editor) -> Outline {
     panel::<Outline>(&e.tree).unwrap().clone()
 }
 
-fn toolbar(e: &Editor) -> Toolbar {
-    panel::<Toolbar>(&e.tree).unwrap().clone()
-}
-
 fn press(e: &mut Editor, keys: &[Key]) -> bool {
     let running = step(
         e,
@@ -133,11 +129,19 @@ fn click_button(e: &mut Editor, id: NodeId) {
     idle(e);
 }
 
+/// Ask for `command` as a menu or a key does.
+fn command(e: &mut Editor, command: EditorCommand) {
+    let root = e.tree.root().unwrap();
+    let app = e.tree.get_as_mut::<EditorApp>(root).unwrap();
+    app.request(command);
+    idle(e);
+    idle(e);
+}
+
 /// Select `scene` in the Project tab, then click its card's Open (or
 /// Place in scene).
 fn pick(e: &mut Editor, scene: &str, place: bool) {
-    let open = toolbar(e).open;
-    click_button(e, open);
+    command(e, EditorCommand::ShowScenes);
     assert_eq!(outline(e).tab, DockTab::Project);
     let row = row(e, scene);
     let r = e.tree.get_as::<Panel>(row).unwrap().rect();

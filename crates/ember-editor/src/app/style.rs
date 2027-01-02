@@ -1177,6 +1177,24 @@ pub fn popup() -> Panel {
         .floating()
 }
 
+/// The bar a view's tools float in: its corners, its padding and the
+/// gap between its buttons.
+pub const FLOAT_RADIUS: f32 = 9.0;
+pub const FLOAT_PAD: f32 = 3.0;
+pub const FLOAT_GAP: f32 = 1.0;
+
+/// Light a floating bar's icon button: its fill, and its icon in the
+/// accent.
+pub(super) fn light_icon(b: &mut Button, on: bool) {
+    b.set_selected(on);
+    let tint = on.then(|| palette().accent_fg);
+    if let Some(icon) = b.icon
+        && icon.tint != tint
+    {
+        b.set_icon(Some(ButtonIcon { tint, ..icon }));
+    }
+}
+
 /// A 1 px line in a box (vertical in an `HBox`, horizontal in a `VBox`).
 pub fn separator(tree: &mut NodeTree, parent: NodeId, vertical: bool) -> NodeId {
     let size = if vertical {

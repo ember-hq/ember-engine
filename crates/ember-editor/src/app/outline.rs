@@ -51,6 +51,7 @@ use ember_core::Color;
 use ember_core::math::Rect;
 use ember_input::Key;
 use ember_macros::Node;
+use ember_scene::NodeName;
 use ember_scene::{NodeContext, NodeId, NodeTree};
 use ember_ui::prelude::*;
 use glam::Vec2;
@@ -62,16 +63,22 @@ use std::sync::Arc;
 /// [`PANEL_PAD`](space::PANEL_PAD) under the tabs, as the inspector's
 /// name field, and a small gap over the rows.
 pub const FILTER_H: f32 = space::PANEL_PAD + CONTROL_H + space::XS;
-/// Indent per tree level: the fold arrow's width, so a child's arrow
-/// sits under its parent's icon.
-pub const INDENT: f32 = space::LG;
-/// A row's class icon: the grid size, so the 1× sheet draws pixel for pixel.
-const ROW_ICON: f32 = 20.0;
+/// Indent per tree level.
+pub const INDENT: f32 = 14.0;
+/// A row's class icon.
+const ROW_ICON: f32 = space::ICON;
 /// The room above and below a row with an icon.
 const ROW_ICON_PAD: f32 = space::XXS;
+/// The mark of a node with a script.
+const MARK_ICON: f32 = 13.0;
+/// The names of the controls [`Outline`] finds again by name: a row's
+/// script mark, and the strip's node count and Add button.
+const MARK: &str = "ScriptMark";
+const COUNT: &str = "NodeCount";
+const ADD: &str = "AddNode";
 /// The fold arrow's column, and the eye's (or the pause's) and the lock's.
 const FOLD_W: f32 = space::ICON;
-const TOGGLE_W: f32 = space::XL;
+const TOGGLE_W: f32 = 20.0;
 /// Small icons: the fold arrow, the eye and the lock.
 const SMALL_ICON: f32 = space::ICON;
 /// A dock at least this wide shows every row's class.
@@ -333,10 +340,24 @@ impl Outline {
         let tab = |text: &str| {
             Button::new(text)
                 .with_style(ButtonStyle::Tab)
-                .with_min_size(Vec2::new(84.0, 0.0))
+                .with_min_size(Vec2::new(66.0, 0.0))
         };
         let scene_tab = add(tree, tabs, tab("Scene").with_selected(true));
         let project_tab = add(tree, tabs, tab("Project"));
+        let mut count = Label::new("")
+            .with_role(TextRole::Caption)
+            .with_align(Alignment::Right)
+            .with_ellipsis()
+            .expanding();
+        count.set_name(COUNT.into());
+        add(tree, tabs, count);
+        let mut plus = Button::new("+")
+            .flat()
+            .with_padding(Vec2::ZERO)
+            .with_min_size(Vec2::new(TAB_H - space::XS, 0.0))
+            .with_tooltip(format!("Add a node ({})", style::command_key("A")));
+        plus.set_name(ADD.into());
+        add(tree, tabs, plus);
 
         // Scene page: the filter, the rows, the drop line over them.
         let scene_page = add(tree, panel, Panel::transparent());
@@ -465,6 +486,12 @@ impl Outline {
         if let Some(f) = node_mut::<TextInput>(tree, self.filter_field) {
             f.icon = Some(sheet.image(Icon::Search));
         }
+        if let Some(b) = named(tree, self.strip, ADD)
+            && let Some(b) = node_mut::<Button>(tree, b)
+        {
+            let tint = style::palette().text_secondary;
+            set_small_icon(b, self.icons, Icon::Plus, tint, "+");
+        }
         self.project.set_icons(tree, sheet);
     }
 
@@ -489,6 +516,11 @@ impl Outline {
     /// Show the Scene or the Project tab.
     pub fn show_tab(&mut self, tree: &mut NodeTree, tab: DockTab) {
         self.tab = tab;
+        for name in [COUNT, ADD] {
+            if let Some(id) = named(tree, self.strip, name) {
+                set_visible(tree, id, tab == DockTab::Scene);
+            }
+        }
         set_visible(tree, self.scene_page, tab == DockTab::Scene);
         set_visible(tree, self.project.page, tab == DockTab::Project);
         for (b, on) in [
@@ -524,6 +556,13 @@ impl Outline {
             .map(|p| p.display().to_string())
             .unwrap_or_default();
         self.entries = Arc::new(entries(doc));
+        let text = match self.entries.len() {
+            1 => "1 node".into(),
+            n => format!("{n} nodes"),
+        };
+        if let Some(id) = named(ctx.tree(), self.strip, COUNT) {
+            super::set_label(ctx.tree(), id, text);
+        }
         self.respawn(ctx);
     }
 
@@ -824,6 +863,7 @@ impl Outline {
             self.list,
             Panel::new()
                 .with_border(0.0, None)
+                .with_corner_radius(p.radius_tab)
                 .clipping()
                 .with_min_size(Vec2::new(0.0, ROW_H)),
         );
@@ -892,22 +932,16 @@ impl Outline {
         );
         let b = if e.in_instance { b.disabled() } else { b };
         let button = ctx.spawn_child(hbox, b);
-        let eye = (e.visible.is_some() && !e.in_instance).then(|| {
-            let mut b = Button::new("Visible")
-                .flat()
-                .with_padding(Vec2::ZERO)
-                .with_min_size(Vec2::new(TOGGLE_W, ROW_H));
-            paint_eye(&mut b, self.icons, e.visible == Some(true), false);
-            ctx.spawn_child(hbox, b)
-        });
-        let pause = e.paused.filter(|_| !e.in_instance).map(|paused| {
-            let mut b = Button::new("Pause")
-                .flat()
-                .with_padding(Vec2::ZERO)
-                .with_min_size(Vec2::new(TOGGLE_W, ROW_H));
-            paint_pause(&mut b, self.icons, e.class, paused, false);
-            ctx.spawn_child(hbox, b)
-        });
+        if let Some(sheet) = self.icons {
+            let mut mark = ember_ui::Icon::new(sheet.image(Icon::Script))
+                .with_size(MARK_ICON)
+                .with_tint(p.text_muted)
+                .with_min_size(Vec2::new(MARK_ICON + space::XS, 0.0));
+            mark.set_name(MARK.into());
+            mark.base_mut().visible = false;
+            ctx.spawn_child(hbox, mark);
+        }
+        // The lock before the eye: the eye is at the row's end.
         let lock = (e.parent.is_some() || e.visible.is_some()).then(|| {
             let mut b = Button::new("Lock")
                 .flat()
@@ -915,6 +949,22 @@ impl Outline {
                 .with_min_size(Vec2::new(TOGGLE_W, ROW_H))
                 .with_tooltip("Lock: the scene view cannot pick or drag the node");
             paint_lock(&mut b, self.icons, self.locked.contains(&e.node), false);
+            ctx.spawn_child(hbox, b)
+        });
+        let eye = (e.visible.is_some() && !e.in_instance).then(|| {
+            let mut b = Button::new("Visible")
+                .flat()
+                .with_padding(Vec2::ZERO)
+                .with_min_size(Vec2::new(TOGGLE_W, ROW_H));
+            paint_eye(&mut b, self.icons, e.visible == Some(true), selected, false);
+            ctx.spawn_child(hbox, b)
+        });
+        let pause = e.paused.filter(|_| !e.in_instance).map(|paused| {
+            let mut b = Button::new("Pause")
+                .flat()
+                .with_padding(Vec2::ZERO)
+                .with_min_size(Vec2::new(TOGGLE_W, ROW_H));
+            paint_pause(&mut b, self.icons, e.class, paused, selected, false);
             ctx.spawn_child(hbox, b)
         });
         TreeRow {
@@ -997,17 +1047,37 @@ impl Outline {
             if let Some(eye) = row.eye
                 && let Some(b) = node_mut::<Button>(tree, eye)
             {
-                paint_eye(b, self.icons, visible != Some(false), is_hovered);
+                paint_eye(
+                    b,
+                    self.icons,
+                    visible != Some(false),
+                    is_selected,
+                    is_hovered,
+                );
             }
             if let Some(pause) = row.pause
                 && let Some(b) = node_mut::<Button>(tree, pause)
             {
-                paint_pause(b, self.icons, class, paused == Some(true), is_hovered);
+                paint_pause(
+                    b,
+                    self.icons,
+                    class,
+                    paused == Some(true),
+                    is_selected,
+                    is_hovered,
+                );
             }
             if let Some(lock) = row.lock
                 && let Some(b) = node_mut::<Button>(tree, lock)
             {
                 paint_lock(b, self.icons, self.locked.contains(&row.node), is_hovered);
+            }
+            // A script came or went (an edit: every row is looked at).
+            if all
+                && let Some(mark) = named(tree, row.panel, MARK)
+                && let Some(mark) = node_mut::<ember_ui::Icon>(tree, mark)
+            {
+                mark.base_mut().visible = doc.tree().script(row.node).is_some();
             }
             let target = self
                 .drag
@@ -1410,6 +1480,7 @@ impl Outline {
                 continue;
             };
             let on = self.hovered == Some(row.node);
+            let selected = self.selected == Some(row.node);
             if let Some(b) = node_mut::<Button>(tree, row.button) {
                 let hint = if on || wide {
                     match &e.instance {
@@ -1426,19 +1497,18 @@ impl Outline {
             if let Some(eye) = row.eye
                 && let Some(b) = node_mut::<Button>(tree, eye)
             {
-                paint_eye(b, self.icons, e.visible != Some(false), on);
+                paint_eye(b, self.icons, e.visible != Some(false), selected, on);
             }
             if let Some(pause) = row.pause
                 && let Some(b) = node_mut::<Button>(tree, pause)
             {
-                paint_pause(b, self.icons, e.class, e.paused == Some(true), on);
+                paint_pause(b, self.icons, e.class, e.paused == Some(true), selected, on);
             }
             if let Some(lock) = row.lock
                 && let Some(b) = node_mut::<Button>(tree, lock)
             {
                 paint_lock(b, self.icons, self.locked.contains(&row.node), on);
             }
-            let selected = self.selected == Some(row.node);
             if let Some(pn) = node_mut::<Panel>(tree, row.panel) {
                 paint_panel(pn, selected, on, false);
             }
@@ -1517,16 +1587,48 @@ pub(super) fn paint_panel(p: &mut Panel, selected: bool, hovered: bool, target: 
     }
 }
 
-/// The eye: open and dim while visible (bright when hovered), closed
-/// and clear while hidden.
-fn paint_eye(b: &mut Button, icons: Option<IconSheet>, visible: bool, hovered: bool) {
+/// A control under `parent` by its name: one level down, or two.
+fn named(tree: &NodeTree, parent: NodeId, name: &str) -> Option<NodeId> {
+    let is = |id: &NodeId| tree.get(*id).is_some_and(|n| n.name() == name);
+    let inside = tree.children(parent);
+    inside.iter().copied().find(is).or_else(|| {
+        inside
+            .iter()
+            .find_map(|&c| tree.children(c).iter().copied().find(is))
+    })
+}
+
+/// A toggle at its normal value shows on the selected row, and bright on
+/// the one under the pointer; elsewhere it leaves the names alone.
+fn rest_tint(selected: bool, hovered: bool) -> Color {
+    let p = style::palette();
+    match (hovered, selected) {
+        (true, _) => p.text,
+        (false, true) => p.text_muted,
+        (false, false) => Color::new(0.0, 0.0, 0.0, 0.0),
+    }
+}
+
+/// The eye: open on the selected and the hovered row, closed on every
+/// hidden one.
+fn paint_eye(
+    b: &mut Button,
+    icons: Option<IconSheet>,
+    visible: bool,
+    selected: bool,
+    hovered: bool,
+) {
     let p = style::palette();
     let (icon, tint, text, tip) = if visible {
-        // Dim at rest, but always there to see.
-        let tint = if hovered { p.text } else { p.text_muted };
+        let tint = rest_tint(selected, hovered);
         (Icon::Eye, tint, "o", "Visible: click to hide it")
     } else {
-        (Icon::EyeClosed, p.text, "-", "Hidden: click to show it")
+        (
+            Icon::EyeClosed,
+            p.text_muted,
+            "-",
+            "Hidden: click to show it",
+        )
     };
     set_small_icon(b, icons, icon, tint, text);
     if b.base().tooltip != tip {
@@ -1543,13 +1645,19 @@ fn paused_of(tree: &NodeTree, id: NodeId, visible: Option<bool>) -> Option<bool>
 }
 
 /// The pause toggle of a node that draws nothing (`class`): a pause
-/// sign, dim while it runs (bright when hovered), lit in the accent
-/// while paused (a play sign on hover: a click runs it again).
-fn paint_pause(b: &mut Button, icons: Option<IconSheet>, class: &str, paused: bool, hovered: bool) {
+/// sign, shown as the eye is while it runs, lit in the accent while
+/// paused (a play sign on hover: a click runs it again).
+fn paint_pause(
+    b: &mut Button,
+    icons: Option<IconSheet>,
+    class: &str,
+    paused: bool,
+    selected: bool,
+    hovered: bool,
+) {
     let p = style::palette();
     let (icon, tint, text) = match (paused, hovered) {
-        (false, false) => (Icon::Pause, p.text_muted, "="),
-        (false, true) => (Icon::Pause, p.text, "="),
+        (false, _) => (Icon::Pause, rest_tint(selected, hovered), "="),
         (true, false) => (Icon::Pause, p.accent_fg, "="),
         (true, true) => (Icon::Play, p.accent_fg, ">"),
     };
@@ -1799,6 +1907,8 @@ impl ember_scene::Node for Outline {
             let mut send = None;
             if let Some((_, tab)) = tab {
                 outline.show_tab(ctx.tree(), tab);
+            } else if ctx.tree().get(ev.button).is_some_and(|n| n.name() == ADD) {
+                send = Some(EditorCommand::OpenAddNode);
             } else if ev.button == outline.running {
                 send = Some(EditorCommand::ToggleRunningTree);
             } else if let Some(i) = outline.menu.picked(ev.button) {

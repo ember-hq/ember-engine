@@ -156,6 +156,8 @@ impl LoadedProject {
         let scene = PackedScene::from_ron(&main_scene)
             .map_err(|e| ProjectError::Scene(with_path(&scene_path, e)))?;
         let mut tree = NodeTree::new();
+        let file = source.read_text(ember_assets::project::PROJECT_FILE)?;
+        tree.set_picture_scale(ember_assets::project::Project::picture_scale(&file)?);
         let root = match assets {
             Some(assets) => scene.instantiate_with(&classes, assets, &mut tree),
             None => scene.instantiate(&classes, &mut tree),
@@ -738,6 +740,20 @@ mod tests {
                 "actions.ron",
                 r#"(actions: [(name: "jump", keys: [Space])])"#,
             )
+    }
+
+    #[test]
+    fn a_project_draws_its_picture_at_its_scale() {
+        let scale = |window: &str| {
+            let file = format!(
+                r#"(name: "A", slug: "a", main_scene: "scenes/main.escene", window: ({window}))"#
+            );
+            let p = LoadedProject::load(&source(&file), None, |_| {}).unwrap();
+            let game = p.scene_loop(MockRenderer::new(), MockAudio::new());
+            game.tree.picture_scale()
+        };
+        assert_eq!(scale("width: 640"), 1);
+        assert_eq!(scale("width: 640, sharp_pixels: true, picture_scale: 2"), 2);
     }
 
     #[test]

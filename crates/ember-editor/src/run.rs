@@ -286,6 +286,9 @@ pub fn launch(classes: ClassDB) {
         }
         return;
     }
+    if args.first().is_some_and(|a| a == "types") {
+        std::process::exit(crate::cli::types(&args[1..], classes));
+    }
     let mut classes = run_command(&args, classes);
     let launch = Launch::parse(args).unwrap_or_else(|e| {
         eprintln!("ember-editor: {e}");
@@ -356,9 +359,13 @@ pub fn launch(classes: ClassDB) {
                     .into_iter()
                     .find(|t| t.name() == name)
             {
-                app.request(crate::app::EditorCommand::OpenDock(
-                    crate::app::DockPlace::Bottom(tab),
-                ));
+                let place = crate::app::DockPlace::Bottom(tab);
+                if std::env::var_os("EMBER_EDITOR_PLAY").is_some() {
+                    // Play drops what else was asked in its frame.
+                    app.layout.docks.open(place);
+                } else {
+                    app.request(crate::app::EditorCommand::OpenDock(place));
+                }
             }
             // Dev aid, with `EMBER_SCREENSHOT`: the Timeline tab on its
             // state machines.
@@ -433,6 +440,21 @@ pub fn launch(classes: ClassDB) {
             // path is picked, for a picture of the live inspector.
             app.dev_pick = std::env::var("EMBER_EDITOR_PICK").ok();
             app.dev_play_menu = std::env::var_os("EMBER_EDITOR_PLAY_MENU").is_some();
+            // Dev aids: a breakpoint (`scripts/a.luau:12`), and a tool in
+            // the left dock: `debug`, `review` or `held`.
+            if let Ok(at) = std::env::var("EMBER_EDITOR_BREAKPOINT")
+                && let Some((path, line)) = at.rsplit_once(':')
+                && let Ok(line) = line.parse()
+            {
+                let point = ember_script::debug::Breakpoint {
+                    line,
+                    condition: None,
+                };
+                app.set_breakpoints(path, vec![point]);
+            }
+            if let Ok(tool) = std::env::var("EMBER_EDITOR_TOOL") {
+                app.dev_tool(&tool);
+            }
             // Dev aid, with `EMBER_EDITOR_SELECT`: the inspector's list of
             // this property opens (`process_mode`).
             app.dev_option_list = std::env::var("EMBER_EDITOR_OPTION_LIST")

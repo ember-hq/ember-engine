@@ -40,7 +40,8 @@ pub use splitter::{
 };
 pub use switch::{SWITCH_SIZE, Switch, Toggled};
 pub use text_edit::{
-    CompletionItem, INDENT, TEXT_EDIT_PADDING, TextEdit, TextMark, Token, next_indent, tokens,
+    CodeLook, CompletionItem, INDENT, TEXT_EDIT_PADDING, TextEdit, TextMark, Token, next_indent,
+    tokens,
 };
 pub use text_input::{
     PREFIX_W, TEXT_INPUT_PADDING, TEXT_INPUT_PADDING_H, TEXT_INPUT_WIDTH, TextInput,

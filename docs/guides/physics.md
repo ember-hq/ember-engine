@@ -247,3 +247,22 @@ numbers on your machine.
 * `KinematicBody2D.move_and_slide` does not push rigid bodies (a kinematic
   body moved by setting its position does).
 * No springs, ropes or slider joints yet; no debug drawing of contacts.
+
+## See the shapes
+
+While a game plays, **Shapes** over the Game tab (or View > Collision Shapes)
+draws what the physics works with: bodies, areas, disabled shapes, the tiles
+that collide and the joints. A shape that touches another is drawn thicker, in
+orange. Physics puts an upright box around a turned shape, except under a
+`RigidBody2D`, and the box is what you see.
+
+**Free camera** (or View > Free Camera) looks around without moving the game's
+camera: drag with the right button, scroll to zoom, click a node to pick it
+and drag it to move it. An orange frame shows what the game's own camera sees.
+The game gets no mouse until you turn it off. Its screen passes and sharp-pixel
+picture are left out of this view. Moving a node by hand ends the run's
+recording there, as any change by hand does: a replay stays true up to it.
+
+A game played in its own window shows neither. An editor script can call
+`editor.show_shapes(true)` before Play, and an AI can pass `shapes` and
+`camera` to `viewport_picture`.

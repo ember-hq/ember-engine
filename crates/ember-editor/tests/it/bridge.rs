@@ -699,10 +699,22 @@ fn play_the_console_and_stop_through_the_bridge() {
             .contains("running game")
     );
 
+    // One picture from elsewhere, with the shapes: then as it was.
+    let look = json!({ "shapes": true, "camera": { "x": 500, "y": 40, "zoom": 2 } });
+    let picture = tool(&mut e, &sessions, "viewport_picture", look.clone());
+    assert_eq!(picture["content"][0]["type"], "image", "{picture}");
+    for _ in 0..2 {
+        e.process(1.0 / 60.0);
+        e.draw();
+    }
+    assert!(app(&e).free_camera().is_none() && !app(&e).shows_shapes());
+
     let status = text(&tool(&mut e, &sessions, "stop_game", json!({})));
     assert_eq!(status["playing"], false);
     assert!(!app(&e).is_playing());
     assert!(matches!(app(&e).output.last(), Some(OutputLine::Info(t)) if t.contains("Stop")));
+    let no = tool(&mut e, &sessions, "viewport_picture", look);
+    assert_eq!(no["isError"], true, "nothing plays");
 }
 
 #[test]
@@ -1016,7 +1028,7 @@ fn button(e: &Editor, text: &str) -> Option<ember_scene::NodeId> {
         all.extend(e.tree.children(id));
         if node
             .downcast_ref::<ember_ui::Button>()
-            .is_some_and(|b| b.text == text)
+            .is_some_and(|b| b.base().visible && b.text == text)
         {
             return Some(id);
         }
@@ -1103,8 +1115,8 @@ fn reject_all_puts_back_what_an_ai_changed_and_restore_brings_it_again() {
     ));
     assert!(luau["printed"].to_string().contains('3'), "{luau}");
 
-    click(&mut e, "test-client: 3 changes");
-    click(&mut e, "Reject All");
+    click(&mut e, "AI · 3 changes");
+    click(&mut e, "Reject all");
     let now = [
         read("main.escene"),
         read("scripts/main.luau"),
@@ -1132,8 +1144,8 @@ fn keep_leaves_the_changes_and_the_ai_is_told() {
     bridge_on(&mut e);
     let dir = a_task(&mut e, &sessions);
     tool(&mut e, &sessions, "review_changes", json!({}));
-    click(&mut e, "test-client: 3 changes");
-    click(&mut e, "Keep");
+    click(&mut e, "AI · 3 changes");
+    click(&mut e, "Keep all");
     assert!(app(&e).doc.find("Extra").is_some());
     assert!(dir.join("moves.eanim").is_file());
     let r = text(&tool(&mut e, &sessions, "review_changes", json!({})));
@@ -1165,8 +1177,8 @@ fn a_file_the_user_saved_too_survives_reject_all_and_a_read_leaves_no_task() {
     let r = text(&tool(&mut e, &sessions, "review_changes", json!({})));
     assert!(r.to_string().contains("\"you_saved\":true"), "{r}");
     let saved = std::fs::read_to_string(dir.join("main.escene")).unwrap();
-    click(&mut e, "test-client: 3 changes");
-    click(&mut e, "Reject All");
+    click(&mut e, "AI · 3 changes");
+    click(&mut e, "Reject all");
     assert_eq!(
         std::fs::read_to_string(dir.join("main.escene")).unwrap(),
         saved
@@ -1183,11 +1195,11 @@ fn an_unsaved_change_is_rejected_on_screen_and_the_users_own_unsaved_work_stays(
     let add =
         |name: &str| json!({ "code": format!("editor.add(\"Node2D\", {{ name = \"{name}\" }})") });
     tool(&mut e, &sessions, "run_luau", add("Mine"));
-    click(&mut e, "test-client: 1 change");
-    click(&mut e, "Keep");
+    click(&mut e, "AI · 1 change");
+    click(&mut e, "Keep all");
     tool(&mut e, &sessions, "run_luau", add("Theirs"));
-    click(&mut e, "test-client: 1 change");
-    click(&mut e, "Reject All");
+    click(&mut e, "AI · 1 change");
+    click(&mut e, "Reject all");
     assert!(app(&e).doc.find("Theirs").is_none());
     assert!(app(&e).doc.find("Mine").is_some());
     assert!(app(&e).doc.is_dirty(), "still not saved");
@@ -1210,7 +1222,7 @@ fn a_held_game_is_rewound_replayed_saved_and_opened_again() {
     let run = app(&e).play_session().unwrap().recorded_frames();
     let end = player(&e);
     // Save, then drag the bar back to its start and to its end.
-    click(&mut e, "Save");
+    click(&mut e, "Save replay");
     assert!(
         app(&e).status.starts_with("Saved replays/replay-1"),
         "{}",
@@ -1245,7 +1257,7 @@ fn a_held_game_is_rewound_replayed_saved_and_opened_again() {
     let there = answer(&mut e, &sessions, "seek", json!({ "step": 100000 }));
     assert_eq!(there["frame"], run, "{there}");
     assert_eq!(player(&e), end);
-    click(&mut e, "Play From Here");
+    click(&mut e, "Play from here");
     let play = app(&e).play_session().unwrap();
     assert_eq!(play.replay_position(), None);
     assert!(!app(&e).paused);
@@ -1256,9 +1268,9 @@ fn time_bar(e: &Editor) -> Rect {
     while let Some(id) = all.pop() {
         all.extend(e.tree.children(id));
         let node = e.tree.get(id).unwrap().as_any();
-        if let Some(bar) = node.downcast_ref::<ember_ui::ProgressBar>() {
+        if let Some(bar) = node.downcast_ref::<ember_editor::app::molecules::TimeTrack>() {
             use ember_ui::prelude::Control as _;
-            if bar.rect().w > 100.0 {
+            if bar.rect().w > 60.0 {
                 return bar.rect();
             }
         }

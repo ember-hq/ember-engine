@@ -174,12 +174,10 @@ fn rail_button(e: &Editor, place: DockPlace) -> NodeId {
         .unwrap()
 }
 
-/// Nothing of the window's chrome overlaps: rails or docks, the scene
+/// Nothing of the window's chrome overlaps: rail and docks, the scene
 /// view and the bottom area side by side.
 fn check_no_overlap(l: &EditorLayout) {
-    let left = l.outline().x
-        + l.outline_w()
-            .max(if l.docks.left_shown { 0.0 } else { RAIL_W });
+    let left = l.left_rail().w + l.outline_w();
     let preview = l.preview();
     assert!(left <= preview.x + 0.01, "left {left} over {preview:?}");
     let right = if l.docks.right_shown {
@@ -196,27 +194,26 @@ fn check_no_overlap(l: &EditorLayout) {
 }
 
 #[test]
-fn the_docks_open_as_at_first_with_the_bottom_one_a_strip() {
+fn the_docks_open_as_at_first_with_the_bottom_one_hidden() {
     let e = editor();
     let d = docks_of(&e);
     assert!(d.left_shown && d.right_shown && !d.bottom_shown);
     let l = layout(&e);
     assert!((l.outline_w() - LEFT_W).abs() < 0.01);
     let nodes = dock_nodes(&e);
-    assert!(shown(&e, nodes.bottom_strip), "the bottom strip shows");
-    assert!(!shown(&e, nodes.left_rail) && !shown(&e, nodes.right_rail));
-    let strip = rect_of::<Panel>(&e, nodes.bottom_strip);
-    assert!((strip.h - docks::STRIP_H).abs() < 0.5, "{strip:?}");
+    assert!(shown(&e, nodes.left_rail), "the rail always shows");
+    assert!(!shown(&e, nodes.bottom_strip) && !shown(&e, nodes.right_rail));
     let preview = l.preview();
-    assert!(
-        strip.y >= preview.y + preview.h - 0.5,
-        "the strip is under the view"
+    assert_eq!(
+        preview.y + preview.h,
+        l.status().y,
+        "the view takes the room"
     );
     check_no_overlap(&l);
 }
 
 #[test]
-fn cmd_b_hides_the_left_dock_behind_a_rail_and_back() {
+fn cmd_b_hides_the_left_dock_beside_the_rail_and_back() {
     let mut e = editor();
     let wide = layout(&e).preview().w;
     let outline = app(&e).panels().unwrap().outline;
@@ -238,7 +235,7 @@ fn cmd_b_hides_the_left_dock_behind_a_rail_and_back() {
     keys(&mut e, &[CMD], Key::B);
     assert!(docks_of(&e).left_shown);
     assert!(shown(&e, o.panel));
-    assert!(!shown(&e, nodes.left_rail));
+    assert!(shown(&e, nodes.left_rail));
     assert!((layout(&e).preview().w - wide).abs() < 0.5);
 }
 
@@ -248,7 +245,7 @@ fn ctrl_works_as_cmd_and_opt_cmd_b_is_the_right_dock() {
     keys(&mut e, &[Key::LeftControl, Key::LeftAlt], Key::B);
     let d = docks_of(&e);
     assert!(!d.right_shown && d.left_shown, "{d:?}");
-    assert!(shown(&e, dock_nodes(&e).right_rail));
+    assert_eq!(layout(&e).inspector_w(), 0.0);
     keys(&mut e, &[Key::RightControl, Key::RightAlt], Key::B);
     assert!(docks_of(&e).right_shown);
 }
@@ -318,10 +315,15 @@ fn a_rail_icon_shows_its_dock_on_that_tab() {
 }
 
 #[test]
-fn the_bottom_strip_opens_the_dock_on_the_tab_clicked() {
+fn the_bottom_docks_tabs_switch_and_its_close_button_hides_it() {
     let mut e = editor();
-    let console = rail_button(&e, DockPlace::Bottom(BottomTab::Console));
-    click_button(&mut e, console);
+    let root = e.tree.root().unwrap();
+    let editor = e.tree.get_as_mut::<EditorApp>(root).unwrap();
+    editor.request(ember_editor::app::EditorCommand::OpenDock(
+        DockPlace::Bottom(BottomTab::Console),
+    ));
+    idle(&mut e);
+    idle(&mut e);
     let d = docks_of(&e);
     assert!(d.bottom_shown && d.bottom_tab == BottomTab::Console);
     assert!(app(&e).console_shown());

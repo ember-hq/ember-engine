@@ -242,7 +242,23 @@ pub fn write_project(original: &str, before: &Project, after: &Project) -> Strin
     let edited = edit_project(original, before, after);
     match edited {
         Some(text) if Project::from_ron(&text).ok().as_ref() == Some(after) => text,
-        _ => format!("{}{}\n", header(original), after.to_ron().trim_end()),
+        _ => {
+            let text = format!("{}{}\n", header(original), after.to_ron().trim_end());
+            keep_picture_scale(original, text)
+        }
+    }
+}
+
+/// `text`, written from a [`Project`], with the `picture_scale` of
+/// `original`: a project does not hold it.
+fn keep_picture_scale(original: &str, text: String) -> String {
+    match Project::picture_scale(original) {
+        Ok(scale) if scale > 1 => text.replacen(
+            "sharp_pixels: true,",
+            &format!("sharp_pixels: true,\n        picture_scale: {scale},"),
+            1,
+        ),
+        _ => text,
     }
 }
 
@@ -776,5 +792,19 @@ mod tests {
         ] {
             assert!(text.contains(line), "{line:?} in\n{text}");
         }
+    }
+    #[test]
+    fn saving_settings_keeps_the_picture_scale() {
+        let original = r#"(format: 1, name: "A", slug: "a", main_scene: "main.escene",
+    window: (virtual_resolution: Some((640, 360)), sharp_pixels: true, picture_scale: 2, fit: Wider),
+)"#;
+        let before = Project::from_ron(original).unwrap();
+        let mut after = before.clone();
+        after.window.width = 1280;
+        after.physics.gravity = 1.5;
+        after.export.leave_out = vec!["notes".into()];
+        let text = write_project(original, &before, &after);
+        assert_eq!(Project::from_ron(&text).unwrap(), after);
+        assert_eq!(Project::picture_scale(&text).unwrap(), 2, "{text}");
     }
 }

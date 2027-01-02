@@ -146,12 +146,9 @@ impl EditorApp {
         let chip = self.bridge.bridge.as_ref().map(|b| {
             let clients = b.clients();
             match clients.as_slice() {
-                [] => (format!("●  Bridge on · {}", b.token), false),
-                [one] => (format!("●  {one} connected · {}", b.token), true),
-                many => (
-                    format!("●  {} clients connected · {}", many.len(), b.token),
-                    true,
-                ),
+                [] => (format!("●  Bridge · {}", b.token), false),
+                [one] => (format!("●  {one}"), true),
+                many => (format!("●  {} clients", many.len()), true),
             }
         });
         let text = chip.as_ref().map(|(t, _)| t.clone());
@@ -167,6 +164,13 @@ impl EditorApp {
         if let Some((text, connected)) = &chip {
             set_button(tree, menu.bridge, text);
             if let Some(b) = node_mut::<Button>(tree, menu.bridge) {
+                let token = self.bridge.bridge.as_ref().map_or("", |b| &b.token);
+                let how = if *connected {
+                    "Connected"
+                } else {
+                    "Waiting for an AI"
+                };
+                b.base_mut().tooltip = format!("{how} · {token}. Click to turn the bridge off.");
                 b.tint = Some(if *connected {
                     CONNECTED
                 } else {
@@ -315,6 +319,21 @@ impl EditorApp {
                 return None;
             }
             "picture" => {
+                let shapes = args["shapes"].as_bool().unwrap_or(false);
+                let look = args["camera"].as_object().map(|c| {
+                    let number = |k: &str| c.get(k).and_then(Value::as_f64).map(|v| v as f32);
+                    let center =
+                        glam::Vec2::new(number("x").unwrap_or(0.0), number("y").unwrap_or(0.0));
+                    (center, number("zoom").unwrap_or(1.0))
+                });
+                if self.play.is_some() && (shapes || look.is_some()) {
+                    self.picture_once(shapes, look);
+                } else if shapes || look.is_some() {
+                    return Some(Err(
+                        "`shapes` and `camera` need a game running in the editor: play_game first"
+                            .into(),
+                    ));
+                }
                 let max_side = args["max_side"].as_u64().unwrap_or(1024).clamp(64, 4096) as u32;
                 let ask = PictureAsk {
                     reply: call.reply.clone(),

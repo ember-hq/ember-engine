@@ -13,8 +13,8 @@ use ember_editor::app::setting_row::{
 };
 use ember_editor::app::settings_panel::Typed;
 use ember_editor::app::{
-    EditorApp, MenuBar, SettingsPage, SettingsPanel, UnsavedAlert, build_app_tree, panel,
-    read_settings, save_settings,
+    EditorApp, EditorCommand, EditorSettingsPanel, MenuBar, PluginsDialog, SettingsPage,
+    SettingsPanel, UnsavedAlert, build_app_tree, panel, read_settings, save_settings,
 };
 use ember_input::{ActionMap, GamepadButton, Input, InputSink, Key};
 use ember_scene::{NodeId, SceneLoop};
@@ -425,23 +425,6 @@ fn the_search_filters_rows_and_moves_to_the_page_that_has_them() {
     assert!(shown(&e, "name"));
 }
 
-#[test]
-fn the_title_icon_sits_in_the_middle_of_its_tile() {
-    let (mut e, _dir) = editor();
-    open_settings(&mut e);
-    settle(&mut e);
-    let icon = settings(&e).shell.title_icon;
-    let tile = e.tree.parent(icon).unwrap();
-    let tile = e
-        .tree
-        .get_as::<ember_ui::prelude::Panel>(tile)
-        .unwrap()
-        .rect();
-    let b = e.tree.get_as::<Button>(icon).unwrap();
-    assert_eq!(b.rect(), tile);
-    assert_eq!(b.align, ember_ui::prelude::Alignment::Center);
-}
-
 // --- The dialog's layout (v0.4 dialogs round) ---------------------------
 
 fn panel_rect(e: &Editor, id: NodeId) -> Rect {
@@ -815,4 +798,82 @@ fn a_new_action_map_leaves_a_file_already_there_alone() {
     );
     let again = read_settings(&dir).unwrap();
     assert!(again.actions.unwrap().get("jump").is_some());
+}
+
+// --- One nav for the three settings windows (0.6.4) ---------------------
+
+fn request(e: &mut Editor, c: EditorCommand) {
+    let root = e.tree.root().unwrap();
+    e.tree.get_as_mut::<EditorApp>(root).unwrap().request(c);
+}
+
+/// The nav's row reading `text`, of the settings window open.
+fn nav_row(e: &Editor, shell: &Shell, text: &str) -> NodeId {
+    let nav = e.tree.parent(shell.nav[0]).unwrap();
+    let is = |id: &NodeId| {
+        let b = e.tree.get_as::<Button>(*id);
+        b.is_some_and(|b| b.text == text && shell.link(*id).is_some())
+    };
+    e.tree.children(nav).iter().copied().find(is).unwrap()
+}
+
+#[test]
+fn the_nav_opens_the_pages_of_the_other_settings() {
+    let (mut e, _dir) = editor();
+    open_settings(&mut e);
+    settle(&mut e);
+    let s = settings(&e);
+    let at = panel_rect(&e, s.shell.card);
+
+    // Nothing changed: straight to the editor's page, in the same place.
+    let row = nav_row(&e, &s.shell, "Appearance");
+    click(&mut e, row);
+    settle(&mut e);
+    assert!(!settings(&e).is_open(&e.tree));
+    let prefs = panel::<EditorSettingsPanel>(&e.tree).unwrap().clone();
+    assert!(prefs.is_open(&e.tree));
+    assert_eq!(prefs.shell.page, 1);
+    assert_eq!(panel_rect(&e, prefs.shell.card), at);
+
+    // And back, to the page asked.
+    let row = nav_row(&e, &prefs.shell, "Input map");
+    click(&mut e, row);
+    settle(&mut e);
+    assert!(!prefs.is_open(&e.tree));
+    let s = settings(&e);
+    assert!(s.is_open(&e.tree));
+    assert_eq!(s.shell.page, 1);
+}
+
+#[test]
+fn leaving_a_changed_game_page_asks_then_goes_on() {
+    let (mut e, _dir) = editor();
+    open_settings(&mut e);
+    settle(&mut e);
+    let s = settings(&e);
+    set(&mut e, s.fields.name, "Other");
+    let row = nav_row(&e, &s.shell, "Plugins");
+    click(&mut e, row);
+    settle(&mut e);
+    assert!(settings(&e).is_open(&e.tree), "asks first");
+
+    // Kept editing: nothing opens later.
+    request(&mut e, EditorCommand::CancelQuit);
+    settle(&mut e);
+    assert!(settings(&e).is_open(&e.tree));
+    request(&mut e, EditorCommand::CloseSettings);
+    settle(&mut e);
+    assert!(!panel::<PluginsDialog>(&e.tree).unwrap().is_open(&e.tree));
+
+    // Saved: on to the page clicked.
+    open_settings(&mut e);
+    settle(&mut e);
+    set(&mut e, s.fields.name, "Other");
+    click(&mut e, row);
+    settle(&mut e);
+    request(&mut e, EditorCommand::SaveSettings);
+    settle(&mut e);
+    assert!(!settings(&e).is_open(&e.tree));
+    assert!(panel::<PluginsDialog>(&e.tree).unwrap().is_open(&e.tree));
+    assert_eq!(app(&e).project.as_ref().unwrap().1, "Other");
 }

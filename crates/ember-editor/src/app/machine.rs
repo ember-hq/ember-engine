@@ -2,7 +2,7 @@
 //! `.eanim` file at once, as the timeline's do.
 
 use super::EditorApp;
-use super::machine_view::{Arrow, GraphCommand, GraphShow, Picked, StateBox};
+use super::machine_view::{Arrow, GraphCommand, GraphShow, Picked, StateBox, StatesMore};
 use super::timeline::Timeline;
 use crate::animations;
 use ember_core::Variant;
@@ -157,6 +157,18 @@ impl Timeline {
                     self.picked = None;
                 }
             }
+            C::Pick(name) => {
+                if self.data.machines.contains_key(&name) {
+                    self.machine = name;
+                    self.picked = None;
+                }
+            }
+            C::Plays(name) => self.change_machine(root, |m, _| {
+                let s = m.states.get_mut(&state).ok_or("Select a state first")?;
+                s.animation = name;
+                Ok(())
+            }),
+            C::Fill => self.small = !self.small,
             C::New(name) => {
                 let name = name.trim().to_string();
                 if name.is_empty() {
@@ -369,23 +381,85 @@ impl Timeline {
 }
 
 impl EditorApp {
+    /// A running game's player of this file.
+    fn live_player(&self) -> Option<&AnimationPlayer> {
+        let play = self.play.as_ref().or(self.backstage.as_ref())?;
+        let tree = self.doc.tree();
+        let path = super::timeline::path_from(tree, tree.root()?, self.timeline.player?)?;
+        let running = play.tree();
+        running.get_as(running.find(running.root()?, &path)?)
+    }
+
     /// The state a running game's player of this file is in.
     fn live_state(&self) -> String {
-        let (Some(play), Some(player)) = (
-            self.play.as_ref().or(self.backstage.as_ref()),
-            self.timeline.player,
-        ) else {
-            return String::new();
-        };
-        let tree = self.doc.tree();
-        let path = tree
-            .root()
-            .and_then(|root| super::timeline::path_from(tree, root, player));
-        let running = play.tree();
-        path.and_then(|path| running.find(running.root()?, &path))
-            .and_then(|id| running.get_as::<AnimationPlayer>(id))
+        self.live_player()
             .map(|p| p.state().to_string())
             .unwrap_or_default()
+    }
+
+    /// The state machines are over the centre: nothing there is the
+    /// scene view's.
+    pub(super) fn states_over(&self) -> bool {
+        self.timeline_shown() && self.timeline.states && !self.timeline.small
+    }
+
+    /// `pos` is in the Timeline tab, or in the state view.
+    pub(super) fn in_timeline(&self, pos: glam::Vec2) -> bool {
+        let t = &self.timeline;
+        let (view, side) = super::machine_view::states_rects(&self.layout, t.small);
+        self.timeline_shown()
+            && (super::timeline_rect(&self.layout).contains(pos)
+                || t.states && (view.contains(pos) || side.contains(pos)))
+    }
+
+    /// What the state view shows beside the machine.
+    pub(super) fn states_more(&self) -> StatesMore {
+        let t = &self.timeline;
+        let player = self.live_player();
+        let mut parameters: Vec<(String, String)> = Vec::new();
+        let when = t
+            .shown_machine()
+            .into_iter()
+            .flat_map(|(_, m)| &m.transitions)
+            .flat_map(|t| &t.when);
+        for c in when {
+            let (name, kind) = match c {
+                Condition::Trigger(p) => (p, "trigger"),
+                Condition::Is(p, v) | Condition::Not(p, v) => (
+                    p,
+                    match v {
+                        Variant::Bool(_) => "yes or no",
+                        Variant::Int(_) | Variant::Float(_) => "number",
+                        _ => "text",
+                    },
+                ),
+                Condition::Above(p, _) | Condition::Below(p, _) => (p, "number"),
+            };
+            if parameters.iter().any(|(n, _)| n == name) {
+                continue;
+            }
+            let held = player.and_then(|p| p.param(name)).map(|v| match v {
+                Variant::Float(f) => format!("{f:.2}"),
+                Variant::Bool(b) => b.to_string(),
+                Variant::Int(i) => i.to_string(),
+                Variant::String(s) => s.clone(),
+                other => format!("{other:?}"),
+            });
+            parameters.push((name.clone(), held.unwrap_or_else(|| kind.into())));
+        }
+        let progress = player.and_then(|p| {
+            let length = t.data.animations.get(p.current())?.length;
+            (length > 0.0 && !p.state().is_empty()).then(|| p.time() / length)
+        });
+        StatesMore {
+            machines: t.data.machines.keys().cloned().collect(),
+            animations: t.data.animations.keys().cloned().collect(),
+            parameters,
+            live: player.is_some(),
+            progress,
+            small: t.small,
+            note: t.note.clone(),
+        }
     }
 
     pub(super) fn graph_show(&self) -> Option<GraphShow> {
@@ -397,7 +471,7 @@ impl EditorApp {
             (None, ..) => "Add an AnimationPlayer node to the scene to animate it",
             (_, true, _) => "Set the player's File, for example anims/door.eanim",
             (_, _, true) => "Make an animation in Keys first",
-            _ => "Name a new machine above",
+            _ => "Name a new machine above, to play one animation or another as the game goes",
         };
         let Some((name, machine)) = t.shown_machine() else {
             return Some(GraphShow {

@@ -227,7 +227,17 @@ fn tools() -> Vec<Tool> {
                 .into(),
             schema: json!({
                 "type": "object",
-                "properties": { "max_side": { "type": "integer", "minimum": 64, "maximum": 4096, "description": "Longest side in pixels. Default 1024." } },
+                "properties": {
+                    "max_side": { "type": "integer", "minimum": 64, "maximum": 4096, "description": "Longest side in pixels. Default 1024." },
+                    "shapes": { "type": "boolean", "description": "While the game plays: draw its collision shapes over it." },
+                    "camera": {
+                        "type": "object",
+                        "description": "While the game plays: look from here instead of the game's camera, for this picture only.",
+                        "properties": { "x": { "type": "number" }, "y": { "type": "number" }, "zoom": { "type": "number", "exclusiveMinimum": 0 } },
+                        "required": ["x", "y"],
+                        "additionalProperties": false
+                    }
+                },
                 "additionalProperties": false
             }),
         },

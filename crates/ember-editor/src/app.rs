@@ -49,6 +49,7 @@ pub mod dialog;
 pub mod docks;
 pub mod editor_settings;
 pub mod flame;
+mod frame;
 pub mod gizmo;
 pub mod help_view;
 pub mod image_view;
@@ -58,6 +59,7 @@ pub mod live_view;
 mod machine;
 pub mod machine_view;
 pub mod menu;
+pub mod molecules;
 pub mod outline;
 pub mod output;
 pub mod pace;
@@ -72,6 +74,7 @@ pub mod project_tab;
 pub mod prop_row;
 mod replay_view;
 mod review_view;
+pub(crate) mod running_view;
 mod script_assist;
 pub mod script_view;
 pub mod setting_row;
@@ -487,6 +490,7 @@ enum Request {
     /// A button of the AI review.
     Replay(replay_view::ReplayAction),
     Debug(debug_view::DebugAction),
+    Look(running_view::LookAction),
     Review(review_view::ReviewAction),
     Select(NodeId),
     Edit {
@@ -786,6 +790,8 @@ pub struct EditorApp {
     /// The Script tab is shown while playing (U2): the game holds, the
     /// keys are the editor's, and saving reloads the script into it.
     play_script: bool,
+    /// Shapes and the free camera over the running game (ADR-164).
+    running_view: running_view::RunningView,
     /// The shown script's first compile error, and the text it was
     /// found in.
     pub script_error: String,
@@ -807,6 +813,8 @@ pub struct EditorApp {
     scripts_warned: Vec<(String, String)>,
     /// Project Settings, while open.
     pub settings: Option<SettingsDraft>,
+    /// The settings window to open once it is closed.
+    settings_next: Option<EditorCommand>,
     /// What the game printed and its errors, since the last Play (E7).
     pub output: Vec<OutputLine>,
     /// Errors of the Output panel seen on screen (the rest are counted
@@ -864,6 +872,7 @@ pub struct EditorApp {
     step_once: bool,
     control: play_control::PlayControl,
     review: review_view::ReviewState,
+    frame: frame::FrameState,
     debug: debug_view::DebugView,
     replay: replay_view::ReplayView,
     /// A frame of the game ran since the last of the editor's.
@@ -933,6 +942,7 @@ impl EditorApp {
             pending_leave: None,
             project: None,
             storage: None,
+            settings_next: None,
             prefs: editor_settings::PrefsState::default(),
             plugins: plugins_view::PluginsState::default(),
             plugins_ui: plugin_rows::PluginsUi::default(),
@@ -959,6 +969,7 @@ impl EditorApp {
             script_current: 0,
             script_view: false,
             play_script: false,
+            running_view: Default::default(),
             script_error: String::new(),
             note_anchor: None,
             script_checked: None,
@@ -999,6 +1010,7 @@ impl EditorApp {
             step_once: false,
             control: Default::default(),
             review: Default::default(),
+            frame: Default::default(),
             debug: Default::default(),
             replay: Default::default(),
             scene_paused: false,
@@ -1317,6 +1329,7 @@ impl EditorApp {
             self.play = Some(play);
         }
         self.debug.end();
+        self.running_view.end();
         self.control.reset();
         self.replay.reset();
         self.play_script = false;
@@ -3364,7 +3377,7 @@ impl EditorApp {
                         let project = draft.project.clone();
                         self.settings = Some(draft);
                         with_panel::<SettingsPanel>(ctx, p.settings, |sp, ctx| {
-                            sp.open(ctx.tree(), &project)
+                            sp.open(ctx.tree(), &project);
                         });
                     }
                     Err(e) => self.status = format!("Cannot read the settings: {e}"),
@@ -4651,7 +4664,7 @@ impl EditorApp {
         // What the user's own command saves during an AI's task is
         // theirs too (ADR-160).
         let before = match request {
-            Request::Play(_) | Request::Review(_) | Request::Debug(_) => None,
+            Request::Play(_) | Request::Review(_) | Request::Debug(_) | Request::Look(_) => None,
             _ => self.before_user_command(),
         };
         let more = self.apply_request(request, ctx, panels);
@@ -4678,6 +4691,7 @@ impl EditorApp {
             Request::Play(entry) => self.play_entry(entry, ctx.tree()),
             Request::Review(action) => self.review_act(action, ctx),
             Request::Debug(action) => self.debug_action(action, ctx),
+            Request::Look(action) => self.look_action(action, ctx.tree()),
             Request::Replay(action) => {
                 let (tree, render) = ctx.tree_and_render();
                 self.replay_act(action, tree, render);
@@ -4688,6 +4702,7 @@ impl EditorApp {
                 EditorCommand::Save => {
                     self.save();
                 }
+                _ if self.leave_settings(&command, ctx, panels) => {}
                 EditorCommand::Undo if self.paint_undo(false) => {}
                 EditorCommand::Undo => self.undo(),
                 EditorCommand::Redo if self.paint_undo(true) => {}
@@ -4888,7 +4903,11 @@ impl EditorApp {
                 | EditorCommand::ListenAction(..)
                 | EditorCommand::ClearAction(_)
                 | EditorCommand::RemoveAction(_)
-                | EditorCommand::AddAction(_) => self.settings_command(command, ctx),
+                | EditorCommand::AddAction(_) => {
+                    let saving = command == EditorCommand::SaveSettings;
+                    self.settings_command(command, ctx);
+                    self.settings_left(saving);
+                }
                 EditorCommand::OpenEditorSettings { page } => {
                     self.open_editor_settings(page, ctx.tree(), panels);
                 }
@@ -4934,6 +4953,7 @@ impl EditorApp {
                     self.quit_armed = false;
                     self.pending_open = None;
                     self.pending_leave = None;
+                    self.settings_next = None;
                     hide_alert(ctx.tree(), panels);
                     self.status = "Kept editing".into();
                 }
@@ -5244,6 +5264,7 @@ impl EditorApp {
             m.sync(tree, state, &file);
         }
         let scene_front = !self.game_here()
+            && !self.reviewing()
             && self.settings.is_none()
             && !text.script_view
             && !text.sprite_view
@@ -5255,6 +5276,7 @@ impl EditorApp {
         );
         if let Some(z) = node_mut::<ZoomBar>(tree, p.zoom).cloned() {
             z.sync(tree, scene_front, area, zoom, fitted);
+            z.show_grid(tree, self.show_grid);
         }
         // The gizmo's tools; a tile brush tool hides them, leaving the
         // whole view to paint in.
@@ -5420,7 +5442,18 @@ impl EditorApp {
             self.profile_history.paused = true;
         }
         let show = self.timeline_shown().then(|| self.timeline_show());
-        with_panel::<TimelinePanel>(ctx, p.timeline, |panel, ctx| panel.sync(ctx, show.as_ref()));
+        let (states, keys) = if show.is_some() {
+            (self.states_more(), self.keys_more())
+        } else {
+            Default::default()
+        };
+        let layout = self.layout;
+        with_panel::<TimelinePanel>(ctx, p.timeline, |panel, ctx| {
+            let graph = show.as_ref().and_then(|s| s.graph.as_ref());
+            panel.show_more(ctx, graph, &states, keys);
+            panel.sync(ctx, show.as_ref());
+            panel.place(ctx.tree(), &layout);
+        });
         if let Some(d) = self.settings.clone() {
             with_panel::<SettingsPanel>(ctx, p.settings, |sp, ctx| sp.sync(ctx, &d));
         }
@@ -6133,6 +6166,7 @@ impl Node for EditorApp {
         });
         self.add_play_entries(ctx.tree());
         self.add_review_buttons(ctx.tree());
+        self.add_frame_buttons(ctx.tree());
         self.add_replay_controls(ctx.tree());
         ctx.connect::<ember_ui::TextSubmitted>(me, |ctx, ev| {
             let me = ctx.current_id();
@@ -6142,12 +6176,23 @@ impl Node for EditorApp {
                 app.add_watch(&ev.text);
             }
         });
+        ctx.connect::<ember_ui::Toggled>(me, |ctx, ev| {
+            let me = ctx.current_id();
+            if node_mut::<EditorApp>(ctx.tree(), me).is_some_and(|a| a.debug_switch(ev.switch)) {
+                queue(ctx, Request::Debug(debug_view::DebugAction::StopOnErrors));
+            }
+        });
         ctx.connect::<ember_ui::ButtonClicked>(me, |ctx, ev| {
             let me = ctx.current_id();
             let entry =
                 node_mut::<EditorApp>(ctx.tree(), me).and_then(|app| app.control.entry(ev.button));
             if let Some(entry) = entry {
                 queue(ctx, Request::Play(entry));
+            }
+            let request =
+                node_mut::<EditorApp>(ctx.tree(), me).and_then(|app| app.frame_request(ev.button));
+            if let Some(request) = request {
+                queue(ctx, request);
             }
             let action =
                 node_mut::<EditorApp>(ctx.tree(), me).and_then(|app| app.review.action(ev.button));
@@ -6158,6 +6203,11 @@ impl Node for EditorApp {
                 node_mut::<EditorApp>(ctx.tree(), me).and_then(|app| app.debug.action(ev.button));
             if let Some(action) = action {
                 queue(ctx, Request::Debug(action));
+            }
+            let action = node_mut::<EditorApp>(ctx.tree(), me)
+                .and_then(|app| app.running_view.action(ev.button));
+            if let Some(action) = action {
+                queue(ctx, running_view::request(action));
             }
             let action =
                 node_mut::<EditorApp>(ctx.tree(), me).and_then(|app| app.replay.action(ev.button));
@@ -6204,6 +6254,7 @@ impl Node for EditorApp {
         self.poll_play_control(ctx.tree());
         self.poll_review(ctx.tree());
         self.poll_debug(ctx);
+        self.poll_running(ctx);
         self.poll_window();
         self.write_dev_parts(ctx.tree());
         let input = ctx.input().clone();
@@ -6428,6 +6479,7 @@ impl Node for EditorApp {
                             | Request::Review(_)
                             | Request::Replay(_)
                             | Request::Debug(_)
+                            | Request::Look(_)
                     ),
                 })
                 .collect();
@@ -6445,7 +6497,11 @@ impl Node for EditorApp {
                 } else {
                     input.clone()
                 };
-                if self.pick_frame(&input, ctx.render()) {
+                // The free camera takes the mouse whole.
+                if self.look_frame(&input, ctx.render()) {
+                    input = without_buttons(&input);
+                    input.mouse_wheel = Vec2::ZERO;
+                } else if self.pick_frame(&input, ctx.render()) {
                     input = without_buttons(&input);
                 }
                 // Held (F7): no frame, unless steps were asked; a step is
@@ -6464,7 +6520,7 @@ impl Node for EditorApp {
                         .is_some_and(|(at, total)| at >= total)
                     {
                         self.paused = true;
-                        self.status = "The replay ends here: Play From Here goes on".into();
+                        self.status = "The replay ends here: Play from here goes on".into();
                     }
                 } else {
                     let once = u32::from(std::mem::take(&mut self.step_once));
@@ -6601,8 +6657,7 @@ impl Node for EditorApp {
             focused.is_some_and(|f| tree.get(f).is_some_and(|n| n.as_any().is::<TextEdit>()));
         // The timeline has the keys from a click in it to one elsewhere.
         if input.is_mouse_pressed(ember_input::MouseButton::Left) {
-            self.timeline.focused =
-                self.timeline_shown() && timeline_rect(&self.layout).contains(input.mouse_pos);
+            self.timeline.focused = self.in_timeline(input.mouse_pos);
         }
         let in_field =
             focused.is_some_and(|f| tree.get(f).is_some_and(|n| n.as_any().is::<TextInput>()));
@@ -6824,7 +6879,7 @@ impl Node for EditorApp {
             typing,
         };
         self.gizmo_hover = None;
-        if scripting || modal || spriting || tiling || self.timeline.focused {
+        if scripting || modal || spriting || tiling || self.timeline.focused || self.states_over() {
             // The script or sprite view covers the preview; a dialog
             // takes it.
         } else if self.scene_view_input(&input, keys, tree, panels) {
@@ -6916,7 +6971,10 @@ impl Node for EditorApp {
                 play,
                 self.viewport,
                 // Kept in a picture when it may be stopped mid-frame.
-                if self.sharp_pixels {
+                if self.running_view.free() {
+                    // The free view is not the game's picture.
+                    None
+                } else if self.sharp_pixels {
                     Some(1)
                 } else {
                     self.debug.armed().then_some(0)
@@ -6924,6 +6982,7 @@ impl Node for EditorApp {
                 self.phone_preview(),
                 &self.layout,
             );
+            self.draw_running(ctx, play.tree());
             if let Some(id) = self.live_selected() {
                 preview::draw_live_selection(ctx, play.tree(), id, self.viewport, &self.layout);
             }
@@ -7155,6 +7214,12 @@ pub(crate) fn set_visible(tree: &mut NodeTree, id: NodeId, visible: bool) {
         any.downcast_mut::<TextInput>().map(|c| c.base_mut())
     } else if any.is::<TextEdit>() {
         any.downcast_mut::<TextEdit>().map(|c| c.base_mut())
+    } else if any.is::<OptionButton>() {
+        any.downcast_mut::<OptionButton>().map(|c| c.base_mut())
+    } else if any.is::<Segmented>() {
+        any.downcast_mut::<Segmented>().map(|c| c.base_mut())
+    } else if any.is::<atoms::Chip>() {
+        any.downcast_mut::<atoms::Chip>().map(|c| c.base_mut())
     } else if any.is::<setting_row::SettingRow>() {
         any.downcast_mut::<setting_row::SettingRow>()
             .map(|c| c.base_mut())
@@ -7250,11 +7315,20 @@ pub fn attach_editor(tree: &mut NodeTree, app: EditorApp) -> NodeId {
             .register::<atoms::Chip>()
             .register::<atoms::LevelMeter>()
             .register::<atoms::FileTab>()
+            .register::<molecules::ListRow>()
+            .register::<molecules::ChangeRow>()
+            .register::<molecules::TimeTrack>()
+            .register::<review_view::DiffLines>()
+            .register::<frame::Frame>()
+            .register::<prop_row::LayerBoxes>()
             .register::<flame::FlameMark>()
             .register::<TerminalView>()
             .register::<ConsoleInput>()
             .register::<console_view::ModeChip>()
             .register::<profiler_view::FrameGraph>()
+            .register::<output::LogRow>()
+            .register::<script_view::PathBar>()
+            .register::<script_view::ProblemRow>()
             .register::<Lanes>()
             .register::<Graph>()
             .register::<Strips>()
@@ -7294,12 +7368,14 @@ pub fn attach_editor(tree: &mut NodeTree, app: EditorApp) -> NodeId {
     let shell = ShellPanel::build(tree, ui_root, &layout);
     let console = ConsolePanel::build(tree, ui_root, &layout);
     let profiler = ProfilerPanel::build(tree, ui_root, &layout);
-    let timeline = TimelinePanel::build(tree, ui_root, &layout);
     let sound = SoundPanel::build(tree, ui_root, &layout);
     let live = LiveInspector::build(tree, ui_root, &layout);
-    let docks = Docks::build(tree, ui_root, &layout);
     let zoom = ZoomBar::build(tree, ui_root);
     let tools = ToolStrip::build(tree, ui_root);
+    // Its state machines open over the scene view and its bars.
+    let timeline = TimelinePanel::build(tree, ui_root, &layout);
+    let cover = add(tree, ui_root, frame::Frame::new(layout));
+    let docks = Docks::build(tree, ui_root, &layout);
     // Popups go last so they draw (and take the pointer) over the panels.
     menu.build_dropdowns(tree, ui_root, &layout);
     toolbar.build_play_menu(tree, ui_root);
@@ -7341,6 +7417,7 @@ pub fn attach_editor(tree: &mut NodeTree, app: EditorApp) -> NodeId {
     if let Some(app) = node_mut::<EditorApp>(tree, root) {
         app.panels = Some(panels);
         app.live.panel = Some(live);
+        app.frame.cover = Some(cover);
     }
     // The saved tabs in front.
     let d = layout.docks;

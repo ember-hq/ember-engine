@@ -1,14 +1,23 @@
 //! You keep or reject an AI's changes (ADR-160): the task under way, its
-//! chip in the top bar and the review window. Only the user ends a task:
+//! chip in the top bar, its changes in the left dock and the one looked
+//! at over the view. Only the user ends a task:
 //! no tool does.
 
-use super::style::{self, space};
-use super::{EditorApp, MenuBar, add, node_mut, place, set_visible};
+use super::debug_view::DebugAction;
+use super::frame::{self, SideTool};
+use super::molecules::{self, ChangeRow};
+use super::style::{self, Tone, space};
+use super::{
+    EditorApp, EditorCommand, MenuBar, Request, Toolbar, add, atoms, node_mut, pin_panel,
+    set_visible,
+};
 use crate::bridge::{Call, Reply, SessionAt};
+use crate::icons::{Icon, IconSheet, More};
 use crate::play::OutputLine;
-use crate::review::{self, Change, FileChange, Snapshot};
+use crate::review::{self, Change, FileChange, Side, Snapshot};
 use ember_assets::AssetServer;
 use ember_core::Variant;
+use ember_core::math::Rect;
 use ember_scene::{NodeContext, NodeId, NodeTree};
 use ember_ui::prelude::*;
 use glam::Vec2;
@@ -32,8 +41,6 @@ const CHANGING: [&str; 6] = [
 /// own tools.
 const LOOK_EVERY: Duration = Duration::from_secs(2);
 
-const WINDOW: Vec2 = Vec2::new(720.0, 520.0);
-
 /// What a button of the chip or the window does.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(super) enum ReviewAction {
@@ -43,6 +50,10 @@ pub(super) enum ReviewAction {
     RejectAll,
     Reject(String),
     Restore,
+    /// Show a change in the centre.
+    Look(String),
+    /// Open its file.
+    Edit(String),
 }
 
 #[derive(Default)]
@@ -53,7 +64,10 @@ pub(super) struct ReviewState {
     /// The outcome, to tell the client once.
     outcome: Option<&'static str>,
     chip: Option<NodeId>,
-    window: Option<NodeId>,
+    /// The list in the left dock, and the change looked at over the view.
+    list: Option<NodeId>,
+    page: Option<NodeId>,
+    look: Option<String>,
     actions: Vec<(NodeId, ReviewAction)>,
     changes: Vec<FileChange>,
     looked: Option<Instant>,
@@ -89,7 +103,7 @@ impl ReviewState {
     }
 
     fn open(&self) -> bool {
-        self.window.is_some()
+        self.list.is_some()
     }
 }
 
@@ -148,6 +162,21 @@ impl EditorApp {
         self.review.changes.clear();
         self.review.stale = true;
         Ok(())
+    }
+
+    /// A tool to picture (`EMBER_EDITOR_TOOL`).
+    pub(crate) fn dev_tool(&mut self, tool: &str) {
+        match tool {
+            "debug" => self.pending.push(Request::Debug(DebugAction::Show)),
+            // Once the game runs.
+            "held" => self.frame.hold_in = 8,
+            "review" => {
+                let _ = self.begin_task("Claude", "Make the title breathe");
+                self.request(EditorCommand::Rename("Title by Claude".into()));
+                self.pending.push(Request::Review(ReviewAction::Open));
+            }
+            _ => {}
+        }
     }
 
     /// The task's changes now: the files that differ, and the open scene
@@ -294,14 +323,7 @@ impl EditorApp {
     pub(super) fn review_act(&mut self, action: ReviewAction, ctx: &mut NodeContext) {
         match action {
             ReviewAction::Open => {
-                if let Some(panels) = self.panels
-                    && let Some(mut bar) = node_mut::<MenuBar>(ctx.tree(), panels.menu).cloned()
-                {
-                    bar.close(ctx.tree());
-                    if let Some(slot) = node_mut::<MenuBar>(ctx.tree(), panels.menu) {
-                        slot.open = bar.open;
-                    }
-                }
+                self.close_menus(ctx.tree());
                 self.refresh_changes();
                 self.show_review(ctx.tree());
             }
@@ -327,6 +349,14 @@ impl EditorApp {
                 self.reject(&paths, ctx);
             }
             ReviewAction::Restore => self.restore(ctx),
+            ReviewAction::Look(path) => {
+                self.review.look = Some(path);
+                self.review.stale = true;
+            }
+            ReviewAction::Edit(path) => {
+                self.leave_side(ctx.tree());
+                self.open_script(&path, ctx);
+            }
         }
     }
 
@@ -446,118 +476,332 @@ impl EditorApp {
         self.inspector_stale = true;
     }
 
-    fn close_review(&mut self, tree: &mut NodeTree) {
-        if let Some(window) = self.review.window.take() {
-            tree.remove(window);
-        }
-        self.review
-            .actions
-            .retain(|(_, a)| *a == ReviewAction::Open);
-    }
-
-    /// Build the window anew.
-    fn show_review(&mut self, tree: &mut NodeTree) {
-        self.close_review(tree);
-        let Some(panels) = self.panels else { return };
-        let p = style::palette();
-        let window = self.layout.window;
-        let size = WINDOW.min(window - Vec2::splat(space::XXL * 2.0));
-        let scrim = add(tree, panels.ui_root, Panel::scrim(p.overlay));
-        place::<Panel>(tree, scrim, Vec2::ZERO, window);
-        set_visible(tree, scrim, true);
-        let card = add(
-            tree,
-            scrim,
-            Panel::new()
-                .with_background(p.card)
-                .with_corner_radius(12.0)
-                .floating(),
-        );
-        place::<Panel>(tree, card, (window - size) * 0.5, size);
-        let column = add(
-            tree,
-            card,
-            VBox::new()
-                .with_spacing(space::SM)
-                .with_padding(space::xy(space::LG, space::LG))
-                .with_anchors(Anchors::FULL_RECT),
-        );
-        let head = match &self.review.task {
-            Some(task) => format!("{}: {}", task.by, task.reason),
-            None => "AI changes".into(),
-        };
-        add(tree, column, super::dialog::title_label(head));
-        let scroll = add(tree, column, ScrollContainer::new().expanding());
-        let list = add(tree, scroll, VBox::new().with_spacing(space::XXS));
-        if self.review.changes.is_empty() {
-            let words = if self.review.rejected.is_some() {
-                "Rejected. Restore brings it back until the next task starts."
-            } else {
-                "Nothing has changed."
-            };
-            add(tree, list, Label::new(words));
-        }
-        for change in self.review.changes.clone() {
-            self.add_change(tree, list, &change);
-        }
-        let foot = add(tree, column, HBox::new().with_spacing(space::SM));
-        let mut buttons = vec![("Close", ReviewAction::Close)];
-        if self.review.task.is_some() {
-            buttons.push(("Keep", ReviewAction::Keep));
-            buttons.push(("Reject All", ReviewAction::RejectAll));
-        }
-        if self.review.rejected.is_some() {
-            buttons.push(("Restore", ReviewAction::Restore));
-        }
-        for (text, action) in buttons {
-            let b = add(tree, foot, Button::new(text));
-            self.review.actions.push((b, action));
-        }
-        self.review.window = Some(scrim);
-        self.review.stale = false;
-    }
-
-    fn add_change(&mut self, tree: &mut NodeTree, list: NodeId, change: &FileChange) {
-        let row = add(tree, list, HBox::new().with_spacing(space::SM));
-        let mut text = format!("{}  {}", change.change.word(), change.path);
-        if change.unsaved {
-            text.push_str("  (not saved)");
-        }
-        if change.you_saved {
-            text.push_str("  · you saved this too");
-        }
-        add(tree, row, Label::new(text).with_ellipsis().expanding());
-        // A change on screen alone is what Undo is for, and Reject All.
-        let b = add(tree, row, Button::new("Reject").flat());
-        self.review
-            .actions
-            .push((b, ReviewAction::Reject(change.path.clone())));
-        let nodes = [
-            ("node added", &change.nodes.added),
-            ("node removed", &change.nodes.removed),
-            ("node changed", &change.nodes.changed),
-        ];
-        for (what, paths) in nodes {
-            for path in paths {
-                add(
-                    tree,
-                    list,
-                    Label::new(format!("    {what}: {path}")).with_role(TextRole::Secondary),
-                );
+    /// An entry of a menu was chosen.
+    pub(super) fn close_menus(&self, tree: &mut NodeTree) {
+        if let Some(panels) = self.panels
+            && let Some(mut bar) = node_mut::<MenuBar>(tree, panels.menu).cloned()
+        {
+            bar.close(tree);
+            if let Some(slot) = node_mut::<MenuBar>(tree, panels.menu) {
+                slot.open = bar.open;
             }
         }
-        // A scene's nodes say it better than its lines.
-        if change.nodes == review::NodeChanges::default() && change.change != Change::Removed {
-            for line in &change.lines {
+    }
+
+    fn close_review(&mut self, tree: &mut NodeTree) {
+        self.clear_review(tree);
+        if self.frame.tool == Some(SideTool::Review) {
+            self.show_side(None);
+        }
+    }
+
+    fn clear_review(&mut self, tree: &mut NodeTree) {
+        let panels = [self.review.list.take(), self.review.page.take()];
+        for panel in panels.into_iter().flatten() {
+            tree.remove(panel);
+        }
+        let chip = self.review.chip;
+        self.review
+            .actions
+            .retain(|(b, a)| *a == ReviewAction::Open || Some(*b) == chip);
+    }
+
+    /// The left dock goes back to its own tabs.
+    pub(super) fn leave_side(&mut self, tree: &mut NodeTree) {
+        self.clear_review(tree);
+        self.show_side(None);
+    }
+
+    /// The chip in the top bar.
+    pub(super) fn review_chip(&self) -> Option<NodeId> {
+        self.review.chip
+    }
+
+    /// How many files an AI changed and nobody judged yet.
+    pub(super) fn review_count(&self) -> usize {
+        self.review
+            .task
+            .as_ref()
+            .map_or(0, |_| self.review.changes.len())
+    }
+
+    /// Put the side panels where the docks are.
+    pub(super) fn place_side_panels(&mut self, tree: &mut NodeTree) {
+        if self.frame.tool != Some(SideTool::Review) && self.review.open() {
+            self.clear_review(tree);
+        }
+        let (left, view) = (self.layout.outline(), self.layout.viewport());
+        let window = self.layout.window;
+        let debug = self.frame.tool == Some(SideTool::Debug);
+        for (panel, rect, shown) in [
+            (self.debug.panel(), left, debug),
+            (self.review.list, left, true),
+            (self.review.page, view, true),
+        ] {
+            if let Some(panel) = panel {
+                pin_panel(tree, panel, rect, window);
+                set_visible(tree, panel, shown);
+            }
+        }
+    }
+
+    /// Build the list and the change looked at anew.
+    fn show_review(&mut self, tree: &mut NodeTree) {
+        self.clear_review(tree);
+        self.show_side(Some(SideTool::Review));
+        self.review.stale = false;
+        let p = style::palette();
+        let sheet = self.icon_sheet(tree);
+        let panel = || {
+            Panel::new()
+                .with_background(p.dock)
+                .with_border(0.0, None)
+                .blocking()
+        };
+        let Some(side) = self.under_frame(tree, panel()) else {
+            return;
+        };
+        self.review.list = Some(side);
+        let whole = || {
+            VBox::new()
+                .with_spacing(0.0)
+                .with_anchors(Anchors::FULL_RECT)
+        };
+        let column = add(tree, side, whole());
+        let head = molecules::panel_head(tree, column, "AI changes", "");
+        if self.review.task.is_some() {
+            add(tree, head.row, atoms::Chip::new("Task open", Tone::Ai));
+        }
+        let close = add(
+            tree,
+            head.row,
+            frame::icon_button("Close", "Back to the scene tree (Esc)"),
+        );
+        if let Some(sheet) = sheet {
+            frame::only_icon(tree, close, sheet.image(Icon::Close), space::ICON);
+        }
+        self.review.actions.push((close, ReviewAction::Close));
+        let changes = self.review.changes.clone();
+        if let Some(task) = &self.review.task {
+            let words = add(
+                tree,
+                column,
+                VBox::new()
+                    .with_spacing(space::XXS)
+                    .with_padding(space::xy(space::SM, space::SM)),
+            );
+            // The reason as given, a line for each.
+            for line in task.reason.lines() {
                 add(
                     tree,
-                    list,
-                    Label::new(format!("    {line}"))
-                        .with_role(TextRole::Caption)
+                    words,
+                    Label::new(line)
+                        .with_role(TextRole::Title)
+                        .with_size(style::theme().font_size + 2.0)
                         .with_ellipsis(),
                 );
             }
+            let n = changes.len();
+            let plural = if n == 1 { "change" } else { "changes" };
+            add(
+                tree,
+                words,
+                Label::new(format!("{} · {n} {plural}", task.by)).with_role(TextRole::Caption),
+            );
         }
+        style::separator(tree, column, false);
+        if changes.is_empty() {
+            let room = add(tree, column, Panel::transparent().expanding());
+            let (title, note) = if self.review.rejected.is_some() {
+                ("Rejected", "Restore works until the next task.")
+            } else {
+                ("No changes to review", "What an AI changes waits here.")
+            };
+            let empty = molecules::empty_state(tree, room, title, note);
+            if let Some(sheet) = sheet
+                && let Some(i) = node_mut::<ember_ui::Icon>(tree, empty.icon)
+            {
+                i.image = sheet.more(More::Ai);
+            }
+        } else {
+            let scroll = add(tree, column, ScrollContainer::new().expanding());
+            let list = add(
+                tree,
+                scroll,
+                VBox::new()
+                    .with_spacing(space::XXS)
+                    .with_padding(Margins::all(space::SM)),
+            );
+            let known = |path: &String| changes.iter().any(|c| c.path == *path);
+            if !self.review.look.as_ref().is_some_and(known) {
+                self.review.look = changes.first().map(|c| c.path.clone());
+            }
+            for change in &changes {
+                let (icon, tint) = file_icon(&change.path);
+                let (added, removed) = line_counts(change);
+                let row = ChangeRow::new(&change.path, summary(change))
+                    .with_lines(added, removed)
+                    .with_icon(sheet.map(|s| s.image(icon)), tint)
+                    .with_selected(self.review.look.as_ref() == Some(&change.path));
+                let id = add(tree, list, row);
+                let look = ReviewAction::Look(change.path.clone());
+                self.review.actions.push((id, look));
+            }
+        }
+        type Made = (&'static str, fn(&str) -> Button, ReviewAction);
+        let mut buttons: Vec<Made> = Vec::new();
+        if self.review.task.is_some() {
+            buttons.push(("Keep all", molecules::main_button, ReviewAction::Keep));
+            buttons.push((
+                "Reject all",
+                molecules::danger_button,
+                ReviewAction::RejectAll,
+            ));
+        }
+        if self.review.rejected.is_some() {
+            buttons.push(("Restore", molecules::plain_button, ReviewAction::Restore));
+        }
+        if !buttons.is_empty() {
+            style::separator(tree, column, false);
+            let foot = add(
+                tree,
+                column,
+                HBox::new()
+                    .with_spacing(space::SM)
+                    .with_padding(Margins::all(space::SM)),
+            );
+            for (text, make, action) in buttons {
+                let id = add(tree, foot, make(text));
+                self.review.actions.push((id, action));
+            }
+        }
+        let looked = self
+            .review
+            .look
+            .as_ref()
+            .and_then(|path| changes.iter().find(|c| c.path == *path));
+        if let Some(change) = looked
+            && let Some(page) = self.under_frame(tree, panel())
+        {
+            self.review.page = Some(page);
+            let column = add(tree, page, whole());
+            self.show_change(tree, column, change, sheet);
+        }
+        self.place_side_panels(tree);
+    }
+
+    /// The change looked at: its file's lines, old and new.
+    fn show_change(
+        &mut self,
+        tree: &mut NodeTree,
+        column: NodeId,
+        change: &FileChange,
+        sheet: Option<IconSheet>,
+    ) {
+        let (added, removed) = line_counts(change);
+        let name = change.path.rsplit('/').next().unwrap_or(&change.path);
+        let note = format!("+{added} −{removed}   {}", summary(change));
+        let head = molecules::panel_head(tree, column, name, &note);
+        let text = change.path.ends_with(".luau") || change.path.ends_with(".eshader");
+        let mut button = |tree: &mut NodeTree, button: Button, action| {
+            let id = add(
+                tree,
+                head.row,
+                button.with_min_size(Vec2::new(0.0, style::CONTROL_H)),
+            );
+            self.review.actions.push((id, action));
+        };
+        if text && change.change != Change::Removed {
+            button(
+                tree,
+                Button::new("Open file").flat(),
+                ReviewAction::Edit(change.path.clone()),
+            );
+        }
+        button(
+            tree,
+            molecules::danger_button("Reject").with_tooltip("Put this file back as it was"),
+            ReviewAction::Reject(change.path.clone()),
+        );
+        let lines = self.diff_lines(change);
+        let room = add(
+            tree,
+            column,
+            Panel::new()
+                .with_background(style::palette().scene_view)
+                .with_border(0.0, None)
+                .expanding(),
+        );
+        if lines.is_empty() {
+            let empty = molecules::empty_state(
+                tree,
+                room,
+                "No lines to show",
+                "This file is not text, or too much of it changed.",
+            );
+            if let Some(sheet) = sheet
+                && let Some(i) = node_mut::<ember_ui::Icon>(tree, empty.icon)
+            {
+                i.image = sheet.image(file_icon(&change.path).0);
+            }
+            return;
+        }
+        let scroll = add(
+            tree,
+            room,
+            ScrollContainer::new()
+                .horizontal()
+                .with_anchors(Anchors::FULL_RECT),
+        );
+        add(tree, scroll, DiffLines::new(lines));
+    }
+
+    /// The lines that differ in a changed file, with a few around them.
+    fn diff_lines(&self, change: &FileChange) -> Vec<DiffLine> {
+        let Some(task) = &self.review.task else {
+            return Vec::new();
+        };
+        let snapshot = &task.snapshot;
+        let text = |bytes: Option<Vec<u8>>| match bytes {
+            None => Some(String::new()),
+            Some(b) => String::from_utf8(b).ok().filter(|t| !t.contains('\0')),
+        };
+        let (old, now) = if change.unsaved {
+            (
+                task.scene.as_ref().map(|(_, t)| t.clone()),
+                self.scene_text().map(|(_, t)| t),
+            )
+        } else {
+            (
+                text(snapshot.old(&change.path)),
+                text(snapshot.now(&change.path)),
+            )
+        };
+        let (Some(old), Some(now)) = (old, now) else {
+            return Vec::new();
+        };
+        let Some(all) = review::compared(&old, &now) else {
+            return Vec::new();
+        };
+        let near = |i: usize| {
+            let from = i.saturating_sub(AROUND);
+            all[from..(i + AROUND + 1).min(all.len())]
+                .iter()
+                .any(|(side, ..)| *side != Side::Same)
+        };
+        let mut out = Vec::new();
+        let mut skipped = false;
+        for (i, &(side, number, text)) in all.iter().enumerate() {
+            if !near(i) {
+                skipped = true;
+                continue;
+            }
+            if std::mem::take(&mut skipped) {
+                out.push(DiffLine::Gap);
+            }
+            out.push(DiffLine::Text(side, number, text.replace('\t', "    ")));
+        }
+        out
     }
 
     /// The chip's words, and the window kept up to date.
@@ -576,10 +820,14 @@ impl EditorApp {
                 && let Some(b) = node_mut::<Button>(tree, chip)
             {
                 let plural = if count == 1 { "change" } else { "changes" };
-                let words = format!("{}: {count} {plural}", task.by);
+                let words = format!("AI · {count} {plural}");
                 if b.text != words {
                     b.set_text(&words);
+                    b.base_mut().tooltip = format!("Look at what {} changed", task.by);
                 }
+                let tone = style::palette().tone(Tone::Ai);
+                b.tint = Some(tone.tint);
+                b.text_color = Some(tone.ink);
             }
         }
         if self.review.open() && self.review.stale {
@@ -593,7 +841,17 @@ impl EditorApp {
         let Some(bar) = node_mut::<MenuBar>(tree, panels.menu).cloned() else {
             return;
         };
-        let chip = add(tree, bar.strip, Button::new("AI changes"));
+        let Some(slot) = node_mut::<Toolbar>(tree, panels.toolbar).map(|t| t.file_slot) else {
+            return;
+        };
+        let chip = add(
+            tree,
+            slot,
+            Button::new("AI changes")
+                .with_style(ButtonStyle::Accent)
+                .with_size(style::theme().font_size_small + 1.0)
+                .with_min_size(Vec2::new(0.0, atoms::CHIP_H + space::XXS)),
+        );
         set_visible(tree, chip, false);
         self.review.chip = Some(chip);
         self.review.actions.push((chip, ReviewAction::Open));
@@ -602,3 +860,144 @@ impl EditorApp {
         }
     }
 }
+
+/// Lines shown around each change.
+const AROUND: usize = 3;
+const LINE_H: f32 = 20.0;
+/// Before a line's words: its number, then its sign.
+const NUMBER_W: f32 = 44.0;
+const SIGN_W: f32 = 20.0;
+
+fn file_icon(path: &str) -> (Icon, ember_core::Color) {
+    let p = style::palette();
+    match path.rsplit('.').next().unwrap_or("") {
+        "luau" | "lua" => (Icon::Script, p.tone(Tone::Info).ink),
+        "escene" => (Icon::FileScene, p.accent_fg),
+        "png" | "jpg" | "aseprite" => (Icon::FileImage, p.kind_visual),
+        "ogg" | "wav" | "mp3" | "emix" => (Icon::FileAudio, p.kind_base),
+        "eshader" => (Icon::FileShader, p.kind_visual),
+        _ => (Icon::File, p.kind_base),
+    }
+}
+
+fn line_counts(change: &FileChange) -> (usize, usize) {
+    let count = |sign: char| change.lines.iter().filter(|l| l.starts_with(sign)).count();
+    (count('+'), count('-'))
+}
+
+/// A change in words: its nodes, or what became of the file.
+fn summary(change: &FileChange) -> String {
+    let mut parts = Vec::new();
+    for (word, nodes) in [
+        ("added", &change.nodes.added),
+        ("removed", &change.nodes.removed),
+        ("changed", &change.nodes.changed),
+    ] {
+        let name = |path: &String| path.rsplit('/').next().unwrap_or(path).to_string();
+        match nodes.as_slice() {
+            [] => {}
+            [one] => parts.push(format!("{} {word}", name(one))),
+            many => parts.push(format!("{} nodes {word}", many.len())),
+        }
+    }
+    if parts.is_empty() {
+        parts.push(format!("File {}", change.change.word()));
+    }
+    if change.unsaved {
+        parts.push("not saved".into());
+    }
+    if change.you_saved {
+        parts.push("you saved this too".into());
+    }
+    parts.join(" · ")
+}
+
+/// A row of a [`DiffLines`].
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(super) enum DiffLine {
+    /// Lines that are the same in both, left out.
+    Gap,
+    Text(Side, usize, String),
+}
+
+/// A file's changed lines: old ones on red, new ones on green.
+#[derive(Debug, Clone)]
+pub struct DiffLines {
+    name: String,
+    base: ControlBase,
+    lines: Vec<DiffLine>,
+}
+
+impl DiffLines {
+    fn new(lines: Vec<DiffLine>) -> Self {
+        Self {
+            name: "DiffLines".into(),
+            base: ControlBase::new(),
+            lines,
+        }
+    }
+}
+
+super::atlas::editor_control!(DiffLines, "EditorDiffLines");
+
+impl Control for DiffLines {
+    fn base(&self) -> &ControlBase {
+        &self.base
+    }
+    fn base_mut(&mut self) -> &mut ControlBase {
+        &mut self.base
+    }
+
+    fn wants_mouse(&self) -> bool {
+        false
+    }
+
+    fn measure(&self, available: Vec2, m: &Measure) -> Vec2 {
+        let size = m.theme().font_size - 1.0;
+        let font = m.theme().font(FontRole::Mono);
+        let widest = self
+            .lines
+            .iter()
+            .map(|l| match l {
+                DiffLine::Text(_, _, text) => m.text_in(text, size, font).x,
+                DiffLine::Gap => 0.0,
+            })
+            .fold(0.0, f32::max);
+        let w = NUMBER_W + SIGN_W + widest + space::LG;
+        Vec2::new(
+            w.max(available.x.min(4096.0)),
+            self.lines.len() as f32 * LINE_H + 2.0 * space::SM,
+        )
+    }
+
+    fn draw_control(&self, ui: &mut UiDrawContext) {
+        let p = style::palette();
+        let r = self.rect();
+        let size = ui.theme().font_size - 1.0;
+        for (i, line) in self.lines.iter().enumerate() {
+            let y = r.y + space::SM + i as f32 * LINE_H;
+            let mid = y + LINE_H / 2.0;
+            let put = |ui: &mut UiDrawContext, x: f32, text: &str, c| {
+                atoms::text_sized(ui, FontRole::Mono, text, Vec2::new(x, mid), size, c);
+            };
+            let DiffLine::Text(side, number, text) = line else {
+                put(ui, r.x + NUMBER_W, "…", p.text_muted);
+                continue;
+            };
+            let marked = match side {
+                Side::Same => None,
+                Side::Old => Some(("−", Tone::Error)),
+                Side::New => Some(("+", Tone::Live)),
+            };
+            if let Some((sign, tone)) = marked {
+                let tone = p.tone(tone);
+                ui.draw_background(Rect::new(r.x, y, r.w, LINE_H), tone.tint);
+                put(ui, r.x + NUMBER_W + 4.0, sign, tone.ink);
+            }
+            put(ui, r.x + space::SM, &format!("{number:>4}"), p.text_muted);
+            put(ui, r.x + NUMBER_W + SIGN_W, text, p.text);
+        }
+    }
+}
+
+ember_ui::control_node!(DiffLines);

@@ -292,6 +292,9 @@ impl EditorApp {
                 let names = s.names.clone();
                 s.change(&root, |f| duck_under(f, &names, &name, step));
             }
+            S::StopDucking(name) => {
+                s.change(&root, |f| f.ducking.retain(|r| r.lower != name));
+            }
             S::NewGroup(name) => {
                 let name = name.trim().to_string();
                 if !name.is_empty() {

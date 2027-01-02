@@ -197,10 +197,10 @@ fn play_is_quiet_and_escape_does_not_stop() {
     assert_eq!(e.tree.get_as::<Button>(t.play).unwrap().text, "Stop");
     assert!(e.tree.get(t.pill).unwrap().visible());
     let pill = e.tree.get_as::<Label>(t.pill_text).unwrap().text.clone();
-    // "Playing · 60 fps", or "60 fps" when the bar is short of room.
+    // "Live · 60 fps", or "60 fps" when the bar is short of room.
     assert!(pill.ends_with("60 fps"), "{pill}");
     let compact = toolbar(&e).pill_compact;
-    assert_eq!(pill.starts_with("Playing · "), !compact, "{pill}");
+    assert_eq!(pill.starts_with("Live · "), !compact, "{pill}");
     assert!(matches!(
         app(&e).chrome_text().run,
         RunState::InEditor { paused: false, fps } if fps > 50.0
@@ -313,7 +313,7 @@ fn pause_holds_and_step_runs_one_frame() {
     key(&mut e, Key::F8);
     assert_eq!(game_x(&e), x + 1.0);
     let t = toolbar(&e);
-    assert_eq!(e.tree.get_as::<Label>(t.pill_text).unwrap().text, "Paused");
+    assert_eq!(e.tree.get_as::<Label>(t.pill_text).unwrap().text, "Held");
     key(&mut e, Key::F7);
     frames(&mut e, 2);
     assert!(game_x(&e) > x + 1.0);
@@ -457,17 +457,17 @@ fn the_play_groups_parts_share_one_height_and_say_their_keys() {
         // Play, the crease and ▾ touch: one split button.
         assert_eq!(rects[0].x + rects[0].w, crease.x);
         assert_eq!(crease.x + crease.w, rects[1].x);
-        // The track is the toolbar buttons' height.
-        let save = e.tree.get_as::<Button>(t.save).unwrap().rect();
-        assert_eq!(track.h, save.h);
-        // A chip while playing, the track's height and level.
+        // As high as the bar's other buttons, give or take its edge.
+        let undo = e.tree.get_as::<Button>(t.undo).unwrap().rect();
+        assert_eq!(rects[0].h, undo.h);
+        // A chip while playing, level with the track.
         if let Some(chip) = e
             .tree
             .get_as::<Panel>(t.pill)
             .filter(|c| c.base().visible)
             .map(|c| c.rect())
         {
-            assert_eq!((chip.y, chip.h), (track.y, track.h));
+            assert_eq!(chip.y - track.y, track.y + track.h - (chip.y + chip.h));
             assert!(chip.x > track.x + track.w);
         }
     };

@@ -183,7 +183,7 @@ pub struct SettingsPanel {
 }
 
 /// The pages, as the board lists them.
-fn pages() -> [PageSpec; 4] {
+pub(super) fn pages() -> [PageSpec; 4] {
     [
         PageSpec {
             label: "General",
@@ -441,7 +441,7 @@ impl SettingsPanel {
     pub fn build(tree: &mut NodeTree, ui_root: NodeId, layout: &EditorLayout) -> Self {
         let p = style::palette();
         let specs = pages();
-        let mut shell = Shell::build(
+        let mut shell = Shell::build_in(
             tree,
             ui_root,
             ShellSpec {
@@ -452,6 +452,7 @@ impl SettingsPanel {
                 footnote: "Saved in game.eproject and actions.ron, with your comments kept.",
                 primary: "Save",
             },
+            Some(dialog::Window::Game),
         );
 
         // General: Game.
@@ -843,6 +844,13 @@ impl SettingsPanel {
         {
             r.request_focus(Some(id));
         }
+        let count = d.actions.as_ref().map_or(0, |m| m.actions.len());
+        if let Some(b) = node_mut::<Button>(tree, self.input_tab) {
+            let count = count.to_string();
+            if b.hint != count {
+                b.set_hint(count);
+            }
+        }
         let window: &ProjectWindow = &d.project.window;
         for (id, on) in [
             (self.fields.resizable, window.resizable),
@@ -1054,6 +1062,9 @@ impl SettingsPanel {
     /// The command a click on `button` asks for, if it is ours.
     pub fn on_click(&mut self, tree: &mut NodeTree, button: NodeId) -> Option<EditorCommand> {
         use EditorCommand as C;
+        if let Some(open) = self.shell.link(button) {
+            return Some(open);
+        }
         if let Some(action) = self.shell.click(button) {
             return match action {
                 dialog::ShellAction::Page(0) => {

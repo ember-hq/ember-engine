@@ -11,7 +11,7 @@
 //!  │ ◇ │ KinematicBody2D · ▤ player.luau  field renames, Escape reverts;
 //!  └───┘                                  the script chip opens it)
 //!  ─────────────────────────────────────
-//!  ▾ TRANSFORM
+//!  ▾ Transform
 //!    Position   [X 120     ] [Y 64      ] ↺
 //!    Rotation   [ 90                  ° ]
 //!  ─────────────────────────────────────
@@ -62,14 +62,16 @@ use std::collections::BTreeSet;
 /// Between the dock's edge and its content.
 pub(super) const PAD: f32 = space::PANEL_PAD;
 /// The line under the name: class and script chip.
-const META_H: f32 = 20.0;
+const META_H: f32 = 18.0;
+/// The name over it.
+const NAME_H: f32 = 22.0;
 /// The kind tile's side: as tall as the name field and the line under
 /// it.
-const TILE: f32 = CONTROL_H + space::STACK_GAP + META_H;
+const TILE: f32 = NAME_H + META_H;
 /// The node card under the tab strip: the kind tile, name and class.
 const CARD_H: f32 = PAD + TILE + PAD;
 /// A section header's height.
-const SECTION_H: f32 = ROW_H;
+const SECTION_H: f32 = 30.0;
 /// Small icons in a header.
 const SMALL_ICON: f32 = space::ICON;
 /// The script chip's icon.
@@ -569,25 +571,21 @@ impl Inspector {
                 .with_padding(Vec2::ZERO)
                 .with_min_size(Vec2::splat(TILE)),
         );
-        let names = add(
-            tree,
-            card,
-            VBox::new().with_spacing(space::STACK_GAP).expanding(),
-        );
-        let name_input = add(
-            tree,
-            names,
-            TextInput::new()
-                .with_placeholder("name")
-                .with_tooltip("The node's name: Enter renames it, Escape puts it back")
-                .with_min_size(Vec2::new(0.0, CONTROL_H)),
-        );
+        let names = add(tree, card, VBox::new().with_spacing(0.0).expanding());
+        let mut field = TextInput::new()
+            .with_placeholder("name")
+            .with_tooltip("The node's name: Enter renames it, Escape puts it back")
+            .with_font(FontRole::Strong)
+            .with_quiet()
+            .with_min_size(Vec2::new(0.0, NAME_H));
+        field.size = Some(theme.font_size_large);
+        let name_input = add(tree, names, field);
         let meta = add(
             tree,
             names,
             HBox::new()
                 .with_spacing(space::XS)
-                .with_padding(Margins::new(space::XXS, 0.0, 0.0, 0.0))
+                .with_padding(Margins::new(space::SM, 0.0, 0.0, 0.0))
                 .with_min_size(Vec2::new(0.0, META_H)),
         );
         let header = add(
@@ -1039,12 +1037,12 @@ impl Inspector {
                 .with_min_size(Vec2::new(0.0, 1.0))
                 .expanding(),
         );
-        let mut b = Button::new(title.to_uppercase())
+        let mut b = Button::new(title)
             .flat()
             .with_align(Alignment::Left)
             .with_font(FontRole::Strong)
-            .with_text_color(p.text_secondary)
-            .with_size(style::theme().font_size_small)
+            .with_text_color(p.text_strong)
+            .with_size(style::theme().font_size - 1.0)
             .with_min_size(Vec2::new(0.0, SECTION_H));
         // The chevron's stroke sits a little inside its cell: this lines
         // it up with the labels under it.
@@ -2232,11 +2230,7 @@ fn paint_header(b: &mut Button, icons: Option<IconSheet>, title: &str, folded: b
             }
         }
         None => {
-            let text = format!(
-                "{}  {}",
-                if folded { "›" } else { "▾" },
-                title.to_uppercase()
-            );
+            let text = format!("{}  {}", if folded { "›" } else { "▾" }, title);
             if b.text != text {
                 b.set_text(text);
             }

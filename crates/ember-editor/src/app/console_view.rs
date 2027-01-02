@@ -23,8 +23,8 @@
 //! Each row of the transcript has a narrow column for its mark, as the
 //! Output's rows have one for the time: `›` before a line typed on the
 //! scene, `▶` before one run in the game, `…` before a chunk's next
-//! lines, `×` before an error (in the error colour). Code (what was
-//! typed, values, the names Tab lists) is in the monospace font.
+//! lines, `×` before an error (in the error colour). It is all in the
+//! monospace font, as the Output's log.
 //!
 //! Tab completes the word before the caret (ADR-106): the common part of
 //! the names that fit, and the names listed in the transcript when there
@@ -37,6 +37,7 @@ use std::sync::Mutex;
 
 use super::atlas::editor_control;
 use super::atoms;
+use super::molecules::empty_state;
 use super::shell_view::{StripTabs, bottom_rect, dock_frame, head_button, head_icons};
 use super::style::Tone;
 use super::style::{self, CONTROL_H, ROW_H, space};
@@ -164,8 +165,8 @@ pub fn rows_of(line: &ConsoleLine) -> Vec<(String, RowLook)> {
             })
             .collect(),
         ConsoleLine::Value(t) => vec![(t.clone(), look("", p.text_muted, p.console_value, true))],
-        ConsoleLine::Print(t) => vec![(t.clone(), look("", p.text_muted, p.text, false))],
-        ConsoleLine::Error(t) => vec![(t.clone(), look("×", p.error, p.error, false))],
+        ConsoleLine::Print(t) => vec![(t.clone(), look("", p.text_muted, p.text, true))],
+        ConsoleLine::Error(t) => vec![(t.clone(), look("×", p.error, p.error, true))],
         ConsoleLine::Choices(t) => {
             vec![(t.clone(), look("", p.text_muted, p.text_secondary, true))]
         }
@@ -265,50 +266,15 @@ impl ConsolePanel {
         let p = style::palette();
         // The transcript, or a quiet page while there is none.
         let room = add(tree, column, Panel::transparent().expanding());
-        let empty = add(
-            tree,
-            room,
-            VBox::new()
-                .with_spacing(space::STACK_GAP)
-                .with_anchors(Anchors::FULL_RECT),
-        );
-        style::spacer(tree, empty);
-        let empty_icon = add(
-            tree,
-            empty,
-            ember_ui::Icon::default()
-                .with_size(28.0)
-                .with_tint(p.text_disabled)
-                .with_min_size(Vec2::new(0.0, 36.0)),
-        );
-        let empty_title = add(
-            tree,
-            empty,
-            Label::new("")
-                .with_align(Alignment::Center)
-                .with_color(p.text_secondary),
-        );
-        let empty_note = add(
-            tree,
-            empty,
-            Label::new("")
-                .with_align(Alignment::Center)
-                .with_size(text_size())
-                .with_color(p.text_muted),
-        );
-        // The lines to try, centred, a little under the note.
-        add(
-            tree,
-            empty,
-            Panel::transparent().with_min_size(Vec2::new(0.0, space::XS)),
-        );
-        let tries = add(tree, empty, HBox::new().with_spacing(space::SM));
-        style::spacer(tree, tries);
+        let page = empty_state(tree, room, "", "");
+        let (empty, empty_icon) = (page.page, page.icon);
+        let (empty_title, empty_note) = (page.title, page.note);
+        // The lines to try, under the note.
         let examples = (0..2)
             .map(|_| {
                 add(
                     tree,
-                    tries,
+                    page.actions,
                     Button::new("")
                         .with_font(FontRole::Mono)
                         .with_size(style::theme().font_size_small)
@@ -318,8 +284,6 @@ impl ConsolePanel {
                 )
             })
             .collect();
-        style::spacer(tree, tries);
-        style::spacer(tree, empty);
         let scroll = add(
             tree,
             room,
@@ -1205,11 +1169,16 @@ impl super::EditorApp {
         let from = self.doc.path().map(std::path::Path::to_path_buf);
         let doc = std::mem::replace(&mut self.doc, crate::console::stand_in(classes.clone()));
         let report = self.review_report();
-        let (run, asked) = crate::debugging::asking(|| {
-            crate::review::with_report(report, || {
-                crate::console::run_on_document(&dir, classes, doc, scene, line)
+        let ((run, asked), shapes) = super::running_view::asking_shapes(|| {
+            crate::debugging::asking(|| {
+                crate::review::with_report(report, || {
+                    crate::console::run_on_document(&dir, classes, doc, scene, line)
+                })
             })
         });
+        if let Some(on) = shapes {
+            self.set_show_shapes(on);
+        }
         for (path, lines) in asked {
             let breakpoint = |line| ember_script::debug::Breakpoint {
                 line,
@@ -1334,9 +1303,10 @@ mod look_tests {
             (look.mark, look.mark_color, look.color),
             ("×", p.error, p.error)
         );
-        assert!(!look.code);
+        // All in mono, as the Output's log.
+        assert!(look.code);
         assert!(rows_of(&ConsoleLine::Value("2".into()))[0].1.code);
-        assert!(!rows_of(&ConsoleLine::Print("hi".into()))[0].1.code);
+        assert!(rows_of(&ConsoleLine::Print("hi".into()))[0].1.code);
     }
 
     #[test]

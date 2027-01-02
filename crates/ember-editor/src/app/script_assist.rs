@@ -2,7 +2,8 @@
 //! underlined; the names that fit at the caret; the signature of the
 //! call being typed and the type under the pointer.
 
-use super::{add, set_label, set_visible, style};
+use super::add;
+use super::script_view::{ProblemRow, count_problems, set_problem};
 use crate::typecheck::Types;
 use ember_core::ClassDB;
 use ember_scene::{NodeId, NodeTree};
@@ -51,6 +52,9 @@ impl Assist {
         let Some(column) = tree.parent(first) else {
             return;
         };
+        // What does not compile is one problem.
+        let n = if shown { self.found.len() } else { 1 };
+        count_problems(tree, first, n);
         let rest = if shown {
             self.listed.get(1..).unwrap_or_default()
         } else {
@@ -59,18 +63,11 @@ impl Assist {
         // A tree built anew has none of the old rows.
         self.rows.retain(|&row| tree.parent(row) == Some(column));
         while self.rows.len() < rest.len() {
-            let row = Label::new("")
-                .with_size(style::theme().font_size_small + 1.0)
-                .with_color(style::palette().error)
-                .with_ellipsis()
-                .with_min_size(Vec2::new(0.0, style::ROW_H));
-            self.rows.push(add(tree, column, row));
+            self.rows.push(add(tree, column, ProblemRow::new()));
         }
         for (i, &row) in self.rows.iter().enumerate() {
-            set_visible(tree, row, i < rest.len());
-            if let Some(line) = rest.get(i) {
-                set_label(tree, row, line.clone());
-            }
+            let said = rest.get(i).map_or("", String::as_str);
+            set_problem(tree, row, said, i < rest.len());
         }
     }
 

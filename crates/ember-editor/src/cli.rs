@@ -46,11 +46,6 @@ pub enum Command {
     Check {
         project: String,
     },
-    /// `types`: write the engine's and the game's declarations for a
-    /// Luau type checker (ADR-162).
-    Types {
-        project: String,
-    },
     /// `render` or `play` (D5, ADR-100).
     Pictures(crate::pictures::Shoot),
     /// `render --help` or `play --help`: print this, exit with 0.
@@ -186,6 +181,34 @@ Exit code: 0 exported, 1 the export failed (the game's project file, a
 missing player, a file not written), 2 a bad command (an unknown option, not
 a game folder, an -o folder it will not replace).";
 
+/// `types [<game folder>]`: write the engine's and the game's
+/// declarations for a Luau type checker (ADR-162). The exit code. Apart
+/// from [`Command`], a public type a patch release cannot add to.
+pub(crate) fn types(args: &[String], classes: ClassDB) -> i32 {
+    let project = match args {
+        [] => ".",
+        [folder] if !folder.starts_with('-') => folder,
+        _ => {
+            eprintln!("ember-editor: usage: ember-editor types [<game folder>]");
+            return 2;
+        }
+    };
+    let classes = with_library(classes);
+    let written = crate::project::project_dir(Path::new(project))
+        .ok_or_else(|| format!("{project}: not a game folder"))
+        .and_then(|dir| crate::typecheck::write_definitions(&dir, &classes));
+    match written {
+        Ok(()) => {
+            println!("{} written", crate::typecheck::DEFINITIONS_FILE);
+            0
+        }
+        Err(e) => {
+            eprintln!("ember-editor: {e}");
+            1
+        }
+    }
+}
+
 /// `ember-editor demo --help`.
 pub const DEMO_HELP: &str = "\
 demo plays a Luau script on the editor's own UI, in a window: a pointer glides
@@ -217,7 +240,6 @@ pub const NAMES: &[&str] = &[
     "import-spine",
     "classes",
     "check",
-    "types",
     "render",
     "play",
     "mcp",
@@ -370,11 +392,7 @@ impl Command {
                     return bad(format!("{first} takes one game folder"));
                 }
                 let project = words.first().map_or_else(|| ".".into(), |w| w.to_string());
-                if first == "types" {
-                    Self::Types { project }
-                } else {
-                    Self::Check { project }
-                }
+                Self::Check { project }
             }
         }))
     }
@@ -411,23 +429,6 @@ impl Command {
                 0
             }
             Self::Check { project } => crate::check::run(Path::new(&project), classes),
-            Self::Types { project } => {
-                let classes = with_library(classes);
-                let dir = crate::project::project_dir(Path::new(&project));
-                let written = dir
-                    .ok_or_else(|| format!("{project}: not a game folder"))
-                    .and_then(|dir| crate::typecheck::write_definitions(&dir, &classes));
-                match written {
-                    Ok(()) => {
-                        println!("{} written", crate::typecheck::DEFINITIONS_FILE);
-                        0
-                    }
-                    Err(e) => {
-                        eprintln!("ember-editor: {e}");
-                        1
-                    }
-                }
-            }
             Self::Pictures(shoot) => crate::pictures::run(shoot, classes),
             Self::Perf(args) => crate::perf::run(args, classes),
             Self::Test(args) => crate::game_test::run(args, classes),

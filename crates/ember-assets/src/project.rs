@@ -135,10 +135,6 @@ impl ProjectExport {
     }
 }
 
-fn is_one(n: &u32) -> bool {
-    *n == 1
-}
-
 /// How the game's window opens.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
@@ -155,11 +151,6 @@ pub struct ProjectWindow {
     /// pixel sharp: pixel art (v0.4 L1). Needs a `virtual_resolution`.
     #[serde(skip_serializing_if = "is_default")]
     pub sharp_pixels: bool,
-    /// With `sharp_pixels`: how many pixels of the canvas's picture go to
-    /// one unit, each way. 2 keeps the detail of art drawn at half scale;
-    /// positions and sizes in the game stay the same.
-    #[serde(skip_serializing_if = "is_one")]
-    pub picture_scale: u32,
     /// What a window of another shape shows (v0.4 H2). Needs a
     /// `virtual_resolution`.
     #[serde(skip_serializing_if = "is_default")]
@@ -337,7 +328,6 @@ impl Default for ProjectWindow {
             high_dpi: false,
             resizable: true,
             sharp_pixels: false,
-            picture_scale: 1,
             fit: CanvasFit::Bars,
             scale: CanvasScale::Fit,
             max_canvas: None,
@@ -396,6 +386,29 @@ impl Project {
         .expect("a project serializes");
         text.push('\n');
         text
+    }
+
+    /// The `picture_scale` of a project file's `window`, 1 without one.
+    /// With `sharp_pixels`: how many pixels of the canvas's picture go to
+    /// one unit, each way. 2 keeps the detail of art drawn at half scale;
+    /// positions and sizes in the game stay the same.
+    ///
+    /// Read apart from [`ProjectWindow`], which cannot gain a field in a
+    /// patch release.
+    pub fn picture_scale(text: &str) -> Result<u32, AssetError> {
+        #[derive(Default, Deserialize)]
+        #[serde(default)]
+        struct Window {
+            picture_scale: u32,
+        }
+        #[derive(Default, Deserialize)]
+        #[serde(default)]
+        struct File {
+            window: Window,
+        }
+        let file: File =
+            ron::from_str(text).map_err(|e| AssetError::Parse(format!("{PROJECT_FILE}: {e}")))?;
+        Ok(file.window.picture_scale.max(1))
     }
 
     /// The window's title: `window.title`, else the name.
@@ -831,13 +844,22 @@ mod tests {
             fullscreen: true,
             orientation: Orientation::Portrait,
             safe_area_preview: SafeAreaPreview::Insets(40.0, 0.0, 20.0, 0.0),
-            picture_scale: 2,
         };
         p.actions = Some("actions.ron".into());
         p.icon = Some("assets/icon.png".into());
         let text = p.to_ron();
         assert!(!text.contains('\r'));
         assert_eq!(Project::from_ron(&text).unwrap(), p);
+
+        // Read beside every other field, and harmless to them.
+        assert_eq!(Project::picture_scale(&text).unwrap(), 1);
+        let scaled = text.replace(
+            "sharp_pixels: true,",
+            "sharp_pixels: true, picture_scale: 2,",
+        );
+        assert_eq!(Project::picture_scale(&scaled).unwrap(), 2);
+        assert_eq!(Project::from_ron(&scaled).unwrap(), p);
+        assert_eq!(Project::picture_scale(MINIMAL).unwrap(), 1);
     }
 
     #[test]

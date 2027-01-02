@@ -236,8 +236,19 @@ pub fn describe(path: String, old: Option<&[u8]>, now: Option<&[u8]>) -> Option<
     })
 }
 
-/// The lines `now` drops (`- `) and gains (`+ `), in order.
-pub fn changed_lines(old: &str, now: &str) -> Vec<String> {
+/// A line of a comparison.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Side {
+    /// In both texts.
+    Same,
+    Old,
+    New,
+}
+
+/// Every line of both texts in order: which it is in, its number there
+/// (the new one for a line in both) and its words. `None` when too much
+/// differs to compare.
+pub(crate) fn compared<'a>(old: &'a str, now: &'a str) -> Option<Vec<(Side, usize, &'a str)>> {
     let a: Vec<&str> = old.lines().collect();
     let b: Vec<&str> = now.lines().collect();
     let head = a.iter().zip(&b).take_while(|(x, y)| x == y).count();
@@ -247,36 +258,56 @@ pub fn changed_lines(old: &str, now: &str) -> Vec<String> {
         .zip(b[head..].iter().rev())
         .take_while(|(x, y)| x == y)
         .count();
-    let (a, b) = (&a[head..a.len() - tail], &b[head..b.len() - tail]);
-    if a.len() > MAX_COMPARED || b.len() > MAX_COMPARED {
-        return vec![format!("{} lines became {}", a.len(), b.len())];
+    let (a_end, b_end) = (a.len() - tail, b.len() - tail);
+    if a_end - head > MAX_COMPARED || b_end - head > MAX_COMPARED {
+        return None;
     }
     // The longest run of lines the two share, back to front.
-    let width = b.len() + 1;
-    let mut common = vec![0u32; (a.len() + 1) * width];
-    for i in (0..a.len()).rev() {
-        for j in (0..b.len()).rev() {
-            common[i * width + j] = if a[i] == b[j] {
-                common[(i + 1) * width + j + 1] + 1
+    let width = b_end - head + 1;
+    let at = |i: usize, j: usize| (i - head) * width + j - head;
+    let mut common = vec![0u32; (a_end - head + 1) * width];
+    for i in (head..a_end).rev() {
+        for j in (head..b_end).rev() {
+            common[at(i, j)] = if a[i] == b[j] {
+                common[at(i + 1, j + 1)] + 1
             } else {
-                common[(i + 1) * width + j].max(common[i * width + j + 1])
+                common[at(i + 1, j)].max(common[at(i, j + 1)])
             };
         }
     }
-    let (mut i, mut j, mut out) = (0, 0, Vec::new());
-    while i < a.len() || j < b.len() {
-        if i < a.len() && j < b.len() && a[i] == b[j] {
+    let same = |j: usize| (Side::Same, j + 1, b[j]);
+    let mut out: Vec<(Side, usize, &str)> = (0..head).map(same).collect();
+    let (mut i, mut j) = (head, head);
+    while i < a_end || j < b_end {
+        if i < a_end && j < b_end && a[i] == b[j] {
+            out.push(same(j));
             (i, j) = (i + 1, j + 1);
-        } else if i < a.len()
-            && (j == b.len() || common[(i + 1) * width + j] >= common[i * width + j + 1])
-        {
-            out.push(format!("- {}", a[i]));
+        } else if i < a_end && (j == b_end || common[at(i + 1, j)] >= common[at(i, j + 1)]) {
+            out.push((Side::Old, i + 1, a[i]));
             i += 1;
         } else {
-            out.push(format!("+ {}", b[j]));
+            out.push((Side::New, j + 1, b[j]));
             j += 1;
         }
     }
+    out.extend((b_end..b.len()).map(same));
+    Some(out)
+}
+
+/// The lines `now` drops (`- `) and gains (`+ `), in order.
+pub fn changed_lines(old: &str, now: &str) -> Vec<String> {
+    let Some(lines) = compared(old, now) else {
+        let n = |t: &str| t.lines().count();
+        return vec![format!("{} lines became {}", n(old), n(now))];
+    };
+    let mut out: Vec<String> = lines
+        .into_iter()
+        .filter_map(|(side, _, line)| match side {
+            Side::Same => None,
+            Side::Old => Some(format!("- {line}")),
+            Side::New => Some(format!("+ {line}")),
+        })
+        .collect();
     if out.len() > MAX_LINES {
         let more = out.len() - MAX_LINES;
         out.truncate(MAX_LINES);

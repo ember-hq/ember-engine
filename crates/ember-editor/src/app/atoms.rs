@@ -28,7 +28,7 @@ const HANDLE: f32 = 12.0;
 pub const SLIDER_H: f32 = 16.0;
 /// A chip's height, and the room at its ends.
 pub const CHIP_H: f32 = 20.0;
-const CHIP_PAD: f32 = 7.0;
+pub(super) const CHIP_PAD: f32 = 7.0;
 const CHIP_GAP: f32 = 5.0;
 /// A chip's or a tab's dot.
 const DOT: f32 = 6.0;
@@ -51,20 +51,27 @@ fn text_at(ui: &mut UiDrawContext, font: FontRole, text: &str, x: f32, mid_y: f3
     text_sized(ui, font, text, Vec2::new(x, mid_y), size, c);
 }
 
-fn text_sized(ui: &mut UiDrawContext, font: FontRole, text: &str, at: Vec2, size: f32, c: Color) {
+pub(super) fn text_sized(
+    ui: &mut UiDrawContext,
+    font: FontRole,
+    text: &str,
+    at: Vec2,
+    size: f32,
+    c: Color,
+) {
     let font = ui.theme().font(font);
     let m = ui.render().measure_line(font, text, size);
     let y = at.y - m.height / 2.0 + m.offset_y;
     ui.draw_text_in(font, text, Vec2::new(at.x, y), size, c);
 }
 
-fn dot(ui: &mut UiDrawContext, x: f32, mid_y: f32, c: Color) {
+pub(super) fn dot(ui: &mut UiDrawContext, x: f32, mid_y: f32, c: Color) {
     let r = Rect::new(x, mid_y - DOT / 2.0, DOT, DOT);
     ui.draw_background_rounded(r, DOT / 2.0, c);
 }
 
 /// An × `size` wide centred on `centre`.
-fn cross(ui: &mut UiDrawContext, centre: Vec2, size: f32, c: Color) {
+pub(super) fn cross(ui: &mut UiDrawContext, centre: Vec2, size: f32, c: Color) {
     let h = size / 2.0;
     for s in [1.0, -1.0] {
         let d = Vec2::new(h, h * s);
@@ -530,15 +537,15 @@ ember_ui::control_node!(LevelMeter);
 
 // --- Letter toggle ---
 
-/// A one-letter toggle filling `rect`: a strip's M and S. Lit, it takes
-/// `tone`.
+/// A one-letter toggle filling `rect`: a strip's M and S. Lit, it is
+/// filled with `tone`.
 pub fn paint_letter(ui: &mut UiDrawContext, rect: Rect, letter: &str, on: bool, tone: Tone) {
     let p = style::palette();
-    let (fill, ink) = if on {
-        let c = p.tone(tone);
-        (c.tint, c.ink)
-    } else {
-        (p.button, p.text_muted)
+    let (fill, ink) = match (on, tone) {
+        (false, _) => (p.button, p.text_muted),
+        (true, Tone::Accent) => (p.accent, p.accent_text),
+        (true, Tone::Plain) => (p.text_strong, p.dock),
+        (true, _) => (p.tone(tone).ink, p.dock),
     };
     ui.draw_background_rounded(rect, 4.0, fill);
     let size = ui.theme().font_size_small;

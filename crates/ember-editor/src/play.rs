@@ -421,6 +421,11 @@ impl PlaySession {
         Ok(play)
     }
 
+    /// Draw the world through `camera`, not the game's (ADR-164).
+    pub(crate) fn look_from(&mut self, camera: Option<ember_servers::Camera2d>) {
+        self.tree.set_seen_from(camera);
+    }
+
     /// The play tree (read-only: the editor shows, never edits it).
     pub fn tree(&self) -> &NodeTree {
         &self.tree
