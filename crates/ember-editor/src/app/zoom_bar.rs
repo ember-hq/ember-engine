@@ -2,13 +2,14 @@
 //! (v0.4 D7.4):
 //!
 //! ```text
-//!   ┌────────────────────────────┐
-//!   │ (-) │ 150 % (v) │ (+) │ [ ] │
-//!   └────────────────────────────┘
+//!   ┌──────────────────────────────┐
+//!   │ (-)  150 % (v)  (+) │ [ ]  # │
+//!   └──────────────────────────────┘
 //! ```
 //!
 //! The zoom-out and zoom-in icons step the zoom, the fit icon fits the
-//! game's screen (lit while fit mode is on), and the percentage or its
+//! game's screen (lit while fit mode is on), the grid one shows the
+//! grid, and the percentage or its
 //! chevron opens a short menu: Fit, 50 %, 100 %, 200 %, 400 %. It shows
 //! only while the Scene tab is in front, inside the edit view (above
 //! the bottom dock, D7.3). Without the icon sheet the buttons show
@@ -20,15 +21,17 @@ use super::{CommandRequested, EditorCommand, add, is_shown, node_mut, place, set
 use crate::icons::{Icon, IconSheet};
 use ember_core::math::Rect;
 use ember_macros::Node;
-use ember_scene::{NodeContext, NodeId, NodeTree};
+use ember_scene::{NodeContext, NodeId, NodeName, NodeTree};
 use ember_ui::prelude::*;
 use glam::Vec2;
 
 /// The control's size and its distance from the view's edges: its
-/// buttons are controls, XS inside the bar, as the tool strip's, and
+/// buttons are controls, FLOAT_PAD inside the bar, as the tool strip's, and
 /// it sits PANEL_PAD from the corner as the strip does.
-pub const BAR_W: f32 = 174.0;
-pub const BAR_H: f32 = CONTROL_H + 2.0 * space::XS;
+pub const BAR_W: f32 = 192.0;
+pub const BAR_H: f32 = CONTROL_H + 2.0 * style::FLOAT_PAD;
+/// The grid button's name: [`ZoomBar`] finds it again by it.
+const GRID: &str = "Grid";
 const INSET: f32 = space::PANEL_PAD;
 const MENU_W: f32 = 110.0;
 
@@ -57,6 +60,16 @@ fn small_button(text: &str, width: f32, tip: String) -> Button {
         .with_tooltip(tip)
 }
 
+fn set_icon(tree: &mut NodeTree, id: NodeId, sheet: IconSheet, icon: Icon, size: f32) {
+    if let Some(b) = node_mut::<Button>(tree, id) {
+        b.set_icon(Some(ButtonIcon {
+            size,
+            only: true,
+            ..ButtonIcon::new(sheet.image(icon))
+        }));
+    }
+}
+
 impl ZoomBar {
     /// The control and its menu under `ui_root`, hidden until the first
     /// [`sync`](Self::sync).
@@ -66,6 +79,7 @@ impl ZoomBar {
             tree,
             ui_root,
             style::popup()
+                .with_corner_radius(style::FLOAT_RADIUS)
                 .with_min_size(Vec2::new(BAR_W, BAR_H))
                 .blocking()
                 .hidden(),
@@ -74,8 +88,8 @@ impl ZoomBar {
             tree,
             panel,
             HBox::new()
-                .with_spacing(space::XXS)
-                .with_padding(Margins::all(space::XS))
+                .with_spacing(style::FLOAT_GAP)
+                .with_padding(Margins::all(style::FLOAT_PAD))
                 .with_anchors(Anchors::FULL_RECT),
         );
         let zoom_out = add(
@@ -84,7 +98,13 @@ impl ZoomBar {
             small_button("–", 26.0, format!("Zoom out ({}).", cmd("-"))),
         );
         let pick = "Pick a zoom. Cmd or Ctrl+scroll zooms about the pointer.";
-        let level = add(tree, row, small_button("100 %", 54.0, pick.into()));
+        let level = add(
+            tree,
+            row,
+            small_button("100 %", 52.0, pick.into())
+                .with_font(FontRole::Mono)
+                .with_size(style::theme().font_size - 1.0),
+        );
         let chevron = add(tree, row, small_button("▼", 18.0, pick.into()));
         let zoom_in = add(
             tree,
@@ -97,13 +117,16 @@ impl ZoomBar {
             row,
             small_button(
                 "Fit",
-                30.0,
+                26.0,
                 format!(
                     "Fit the game's screen in the view ({}); it follows the view's size.",
                     cmd("0")
                 ),
             ),
         );
+        let mut grid = small_button("#", 26.0, "Show the grid (G).".into());
+        grid.set_name(GRID.into());
+        add(tree, row, grid);
         let menu = add(
             tree,
             ui_root,
@@ -165,13 +188,26 @@ impl ZoomBar {
             (self.zoom_in, Icon::ZoomIn, 16.0),
             (self.fit, Icon::Fit, 16.0),
         ] {
-            if let Some(b) = node_mut::<Button>(tree, id) {
-                b.set_icon(Some(ButtonIcon {
-                    size,
-                    only: true,
-                    ..ButtonIcon::new(sheet.image(icon))
-                }));
-            }
+            set_icon(tree, id, sheet, icon, size);
+        }
+        if let Some(grid) = self.grid(tree) {
+            set_icon(tree, grid, sheet, Icon::Grid, 16.0);
+        }
+    }
+
+    /// The grid button.
+    pub fn grid(&self, tree: &NodeTree) -> Option<NodeId> {
+        let row = tree.parent(self.fit)?;
+        let named = |id: &NodeId| tree.get(*id).is_some_and(|n| n.name() == GRID);
+        tree.children(row).iter().copied().find(named)
+    }
+
+    /// Light the grid button while the grid shows.
+    pub fn show_grid(&self, tree: &mut NodeTree, on: bool) {
+        if let Some(id) = self.grid(tree)
+            && let Some(b) = node_mut::<Button>(tree, id)
+        {
+            style::light_icon(b, on);
         }
     }
 
@@ -212,7 +248,7 @@ impl ZoomBar {
             b.set_text(text);
         }
         if let Some(b) = node_mut::<Button>(tree, self.fit) {
-            b.set_selected(fitted);
+            style::light_icon(b, fitted);
         }
         for (b, command) in &self.items {
             let on = match command {
@@ -272,7 +308,13 @@ impl ember_scene::Node for ZoomBar {
             let Some(bar) = node_mut::<ZoomBar>(ctx.tree(), me).cloned() else {
                 return;
             };
-            if let Some(command) = bar.on_click(ctx.tree(), ev.button) {
+            if bar.grid(ctx.tree()) == Some(ev.button) {
+                set_visible(ctx.tree(), bar.menu, false);
+                ctx.emit(CommandRequested {
+                    sender: me,
+                    command: EditorCommand::ToggleGrid,
+                });
+            } else if let Some(command) = bar.on_click(ctx.tree(), ev.button) {
                 ctx.emit(CommandRequested {
                     sender: me,
                     command: EditorCommand::View(command),
@@ -285,6 +327,10 @@ impl ember_scene::Node for ZoomBar {
         let input = ctx.input().clone();
         let tree = ctx.tree();
         if !self.menu_open(tree) {
+            return;
+        }
+        if input.is_key_pressed(ember_input::Key::Escape) {
+            set_visible(tree, self.menu, false);
             return;
         }
         // A press outside the menu and the percentage closes it.

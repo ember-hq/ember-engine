@@ -16,6 +16,7 @@
 //! so [`Bundle::write`] gives a folder any Markdown tool reads (the
 //! website's docs, R2). The editor draws pages with [`layout`].
 
+pub mod game;
 pub mod layout;
 pub mod markdown;
 pub mod nodes;

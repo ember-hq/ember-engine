@@ -31,6 +31,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import time
 from pathlib import Path
 
 try:
@@ -71,8 +72,8 @@ def states(args):
     for tab in ["output", "console", "shell", "profiler", "timeline", "sound"]:
         yield (f"bottom-{tab}", f"Bottom dock: {tab.title()}",
                {"EMBER_EDITOR_BOTTOM": tab}, ["bottom-dock"])
-    yield ("bottom-states", "Bottom dock: a state machine",
-           {"EMBER_EDITOR_BOTTOM": "states"}, ["bottom-dock"])
+    yield ("bottom-states", "A state machine, over the centre",
+           {"EMBER_EDITOR_BOTTOM": "states"}, ["window"])
     yield ("bottom-console-lines", "Bottom dock: Console with lines",
            {"EMBER_EDITOR_BOTTOM": "console", "EMBER_EDITOR_CONSOLE": CONSOLE_LINES},
            ["bottom-dock"])
@@ -82,8 +83,22 @@ def states(args):
         yield ("project-menu", "Project tab: a file's menu",
                {"EMBER_EDITOR_PROJECT": args.file, "EMBER_EDITOR_PROJECT_MENU": "1"},
                ["left-dock"])
+        if args.file.endswith(".luau"):
+            yield ("script", "Script view", {"EMBER_EDITOR_OPEN": args.file},
+                   ["window", "scene-view"])
     yield ("play", "Playing in the editor", {"EMBER_EDITOR_PLAY": "1"},
            ["window", "top-bar", "left-dock", "right-dock"])
+    yield ("debug", "Debug, nothing running", {"EMBER_EDITOR_TOOL": "debug"}, ["window"])
+    yield ("review", "AI changes", {"EMBER_EDITOR_TOOL": "review"}, ["window"])
+    yield ("held", "The game held: the time bar",
+           {"EMBER_EDITOR_PLAY": "1", "EMBER_EDITOR_TOOL": "held"}, ["window"])
+    if args.stop_at:
+        yield ("debug-stopped", f"Debug, stopped at {args.stop_at}",
+               {"EMBER_EDITOR_PLAY": "1", "EMBER_EDITOR_BREAKPOINT": args.stop_at}, ["window"])
+    for tab in ["output", "profiler"]:
+        yield (f"play-{tab}", f"Playing, bottom dock: {tab.title()}",
+               {"EMBER_EDITOR_PLAY": "1", "EMBER_EDITOR_BOTTOM": tab},
+               ["window", "bottom-dock"])
     yield ("play-menu", "The Play menu", {"EMBER_EDITOR_PLAY_MENU": "1"}, ["window"])
     if args.select:
         yield ("option-list", "Inspector: a dropdown's list (pause setting)",
@@ -139,6 +154,12 @@ def editor_binary():
     return exe
 
 
+# The start screen's games: name, canvas, seconds since it was opened.
+SAMPLE_GAMES = [
+    ("Coin Run", (320, 180), 1200),
+    ("Night Garden", (480, 270), 200_000),
+]
+
 SAMPLE_PLUGINS = {
     "dev-tool": '(name: "Dev Tool", version: "1.0.0", ships: false, description: '
                 '"A menu on F1 with the game\'s numbers, a freeze and a frame step", '
@@ -169,8 +190,16 @@ def shoot(exe, cwd, argv, env_extra, theme, out_png, parts_json, frame):
         }))
         for folder in SAMPLE_HOME:
             (user / folder).mkdir(parents=True, exist_ok=True)
-        (user / "Games" / "Coin Run" / "game.eproject").write_text("")
-        (user / "Games" / "Night Garden" / "game.eproject").write_text("")
+        recent = []
+        for name, (w, h), ago in SAMPLE_GAMES:
+            folder = user / "Games" / name
+            (folder / "game.eproject").write_text(
+                f'(format: 1, name: "{name}", slug: "{name.lower().replace(" ", "-")}", '
+                f'version: "0.1.0", main_scene: "main.escene", '
+                f'window: (width: {w * 3}, height: {h * 3}, virtual_resolution: Some(({w}, {h}))))')
+            recent.append(f'(name: "{name}", path: {json.dumps(str(folder))}, '
+                          f'opened: {int(time.time()) - ago})')
+        (home / "recent-games.ron").write_text(f"(games: [{', '.join(recent)}])")
         env = dict(os.environ)
         for k in [k for k in env if k.startswith("EMBER_EDITOR_")]:
             del env[k]
@@ -310,6 +339,7 @@ def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("game", help="a game folder (with game.eproject)")
     ap.add_argument("--scene", default=None, help="the scene to open (default: the game's main scene)")
+    ap.add_argument("--stop-at", help="a script line to stop at, scripts/a.luau:12")
     ap.add_argument("--select", default=None, help="a node to select, e.g. Player")
     ap.add_argument("--file", default=None, help="a file to show in the Project tab, e.g. art/hero.png")
     ap.add_argument("--out", default=str(ROOT / "target" / "ui-shots"))

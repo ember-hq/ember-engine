@@ -7,7 +7,8 @@ use ember_core::MainLoop;
 use ember_core::math::Rect;
 use ember_editor::Document;
 use ember_editor::app::{
-    AddNodeDialog, Alert, EditorApp, Inspector, Outline, Toolbar, UnsavedAlert, build_tree, panel,
+    AddNodeDialog, Alert, EditorApp, EditorCommand, Inspector, Outline, UnsavedAlert, build_tree,
+    panel,
 };
 use ember_input::{Input, InputSink, Key};
 use ember_scene::{NodeId, SceneLoop};
@@ -124,8 +125,13 @@ fn select(e: &mut Editor, name: &str) {
     assert_eq!(app(e).selected, Some(rows[i].id));
 }
 
-fn ui(e: &Editor) -> Toolbar {
-    panel::<Toolbar>(&e.tree).unwrap().clone()
+/// Ask for `command` as a menu or a key does.
+fn command(e: &mut Editor, command: EditorCommand) {
+    let root = e.tree.root().unwrap();
+    let app = e.tree.get_as_mut::<EditorApp>(root).unwrap();
+    app.request(command);
+    idle(e);
+    idle(e);
 }
 
 /// The unsaved-changes alert (D7.7).
@@ -137,8 +143,7 @@ fn alert(e: &Editor) -> Alert {
 fn delete_then_ctrl_z_brings_the_node_back() {
     let mut e = editor_at(&scratch());
     select(&mut e, "Hitbox");
-    let w = ui(&e);
-    click_button(&mut e, w.delete);
+    command(&mut e, EditorCommand::Delete);
     assert_eq!(outline_names(&e), ["Player", "Sprite", "Gun"]);
     assert_eq!(
         panel::<Outline>(&e.tree).unwrap().rows.len(),
@@ -172,8 +177,7 @@ fn the_delete_key_removes_the_selection_when_not_typing() {
 fn add_picks_a_class_and_puts_it_under_the_selection() {
     let mut e = editor_at(&scratch());
     select(&mut e, "Sprite");
-    let w = ui(&e);
-    click_button(&mut e, w.add);
+    command(&mut e, EditorCommand::OpenAddNode);
     let dialog = panel::<AddNodeDialog>(&e.tree).unwrap().clone();
     assert!(dialog.is_open(&e.tree), "the Add Node dialog opens");
     step(
@@ -264,10 +268,7 @@ fn ctrl_s_saves() {
     let path = scratch();
     let mut e = editor_at(&path);
     select(&mut e, "Hitbox");
-    {
-        let b = ui(&e).delete;
-        click_button(&mut e, b)
-    };
+    command(&mut e, EditorCommand::Delete);
     chord(&mut e, &[Key::LeftControl], Key::S);
     assert!(!app(&e).doc.is_dirty());
     let back = Document::open(&path, nodes::classes()).unwrap();
@@ -278,10 +279,7 @@ fn ctrl_s_saves() {
 fn closing_with_changes_opens_the_dialog_and_cancel_keeps_editing() {
     let mut e = editor_at(&scratch());
     select(&mut e, "Hitbox");
-    {
-        let b = ui(&e).delete;
-        click_button(&mut e, b)
-    };
+    command(&mut e, EditorCommand::Delete);
     let close = Input {
         close_requested: true,
         ..Input::default()
@@ -315,10 +313,7 @@ fn save_and_quit_writes_the_file_then_quits() {
     let path = scratch();
     let mut e = editor_at(&path);
     select(&mut e, "Hitbox");
-    {
-        let b = ui(&e).delete;
-        click_button(&mut e, b)
-    };
+    command(&mut e, EditorCommand::Delete);
     chord(&mut e, &[Key::LeftSuper], Key::Q);
     let w = alert(&e);
     assert!(!click_button(&mut e, w.primary), "quits");
@@ -331,10 +326,7 @@ fn return_in_the_alert_saves_and_quits() {
     let path = scratch();
     let mut e = editor_at(&path);
     select(&mut e, "Hitbox");
-    {
-        let b = ui(&e).delete;
-        click_button(&mut e, b)
-    };
+    command(&mut e, EditorCommand::Delete);
     chord(&mut e, &[Key::LeftSuper], Key::Q);
     assert!(e.tree.get(alert(&e).scrim).unwrap().visible());
     assert!(!chord(&mut e, &[], Key::Enter), "Return is Save");
@@ -348,10 +340,7 @@ fn command_backspace_in_the_alert_quits_without_saving() {
     let before = std::fs::read(&path).unwrap();
     let mut e = editor_at(&path);
     select(&mut e, "Hitbox");
-    {
-        let b = ui(&e).delete;
-        click_button(&mut e, b)
-    };
+    command(&mut e, EditorCommand::Delete);
     chord(&mut e, &[Key::LeftSuper], Key::Q);
     assert!(!chord(&mut e, &[Key::LeftSuper], Key::Backspace));
     assert_eq!(std::fs::read(&path).unwrap(), before);
@@ -363,10 +352,7 @@ fn quit_without_saving_leaves_the_file() {
     let before = std::fs::read(&path).unwrap();
     let mut e = editor_at(&path);
     select(&mut e, "Hitbox");
-    {
-        let b = ui(&e).delete;
-        click_button(&mut e, b)
-    };
+    command(&mut e, EditorCommand::Delete);
     chord(&mut e, &[Key::LeftSuper], Key::Q);
     assert!(!{
         let b = alert(&e).danger;

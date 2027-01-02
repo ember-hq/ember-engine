@@ -388,6 +388,29 @@ impl Project {
         text
     }
 
+    /// The `picture_scale` of a project file's `window`, 1 without one.
+    /// With `sharp_pixels`: how many pixels of the canvas's picture go to
+    /// one unit, each way. 2 keeps the detail of art drawn at half scale;
+    /// positions and sizes in the game stay the same.
+    ///
+    /// Read apart from [`ProjectWindow`], which cannot gain a field in a
+    /// patch release.
+    pub fn picture_scale(text: &str) -> Result<u32, AssetError> {
+        #[derive(Default, Deserialize)]
+        #[serde(default)]
+        struct Window {
+            picture_scale: u32,
+        }
+        #[derive(Default, Deserialize)]
+        #[serde(default)]
+        struct File {
+            window: Window,
+        }
+        let file: File =
+            ron::from_str(text).map_err(|e| AssetError::Parse(format!("{PROJECT_FILE}: {e}")))?;
+        Ok(file.window.picture_scale.max(1))
+    }
+
     /// The window's title: `window.title`, else the name.
     pub fn title(&self) -> &str {
         self.window.title.as_deref().unwrap_or(&self.name)
@@ -576,7 +599,7 @@ pub const NOT_SHIPPED: [&str; 5] = ["export/", "dist/", "target/", "tools/", "no
 
 /// The files a build of the game in `root` ships (the editor's Export,
 /// `ember-player --index`, so `scripts/build-player-web.sh`): its
-/// [`index_files`] without the [`NOT_SHIPPED`] folders, what its
+/// [`index_files`] without replays, the [`NOT_SHIPPED`] folders, what its
 /// project file's `export: (leave_out: [...])` names, and the plugin
 /// files no build takes ([`ShippedPlugins`]: a plugin that is off or
 /// does not ship, and every plugin's `editor/` and `tests/`).
@@ -590,6 +613,10 @@ pub fn shipped_files(root: &Path) -> Result<Vec<String>, AssetError> {
         .into_iter()
         .filter(|f| {
             !NOT_SHIPPED.iter().any(|dir| f.starts_with(dir))
+                // Recorded runs (ADR-161) are for the developer.
+                && !f.ends_with(".ereplay")
+                // So are declarations for a type checker (ADR-162).
+                && !f.ends_with(".d.luau")
                 && !game.export.leaves_out(f)
                 && plugins.takes(f)
         })
@@ -823,6 +850,16 @@ mod tests {
         let text = p.to_ron();
         assert!(!text.contains('\r'));
         assert_eq!(Project::from_ron(&text).unwrap(), p);
+
+        // Read beside every other field, and harmless to them.
+        assert_eq!(Project::picture_scale(&text).unwrap(), 1);
+        let scaled = text.replace(
+            "sharp_pixels: true,",
+            "sharp_pixels: true, picture_scale: 2,",
+        );
+        assert_eq!(Project::picture_scale(&scaled).unwrap(), 2);
+        assert_eq!(Project::from_ron(&scaled).unwrap(), p);
+        assert_eq!(Project::picture_scale(MINIMAL).unwrap(), 1);
     }
 
     #[test]

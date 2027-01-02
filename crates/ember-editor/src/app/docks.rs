@@ -34,7 +34,11 @@ use glam::Vec2;
 use serde_json::{Map, Value};
 
 /// A hidden side dock's rail, and a hidden bottom dock's strip.
-pub const RAIL_W: f32 = 44.0;
+pub const RAIL_W: f32 = 46.0;
+/// Between two panels, and at the window's right edge.
+pub(crate) const GAP: f32 = 6.0;
+/// An icon on the rail.
+pub(super) const RAIL_ICON: f32 = 18.0;
 pub const STRIP_H: f32 = 28.0;
 /// The left dock: default, smallest and largest width.
 pub const LEFT_W: f32 = 250.0;
@@ -382,12 +386,12 @@ pub struct Docks {
     pub icons: Option<IconSheet>,
 }
 
-fn rail_button(title: &str) -> Button {
+pub(super) fn rail_button(title: &str) -> Button {
     Button::new(title)
         .flat()
         .with_align(Alignment::Center)
         .with_padding(Vec2::splat(space::XS))
-        .with_min_size(Vec2::new(RAIL_W - 2.0 * space::XS, RAIL_W - space::MD))
+        .with_min_size(Vec2::splat(32.0))
 }
 
 impl Docks {
@@ -400,8 +404,8 @@ impl Docks {
                 tree,
                 ui_root,
                 Panel::new()
-                    .with_background(p.dock)
-                    .with_border(1.0, Some(p.line)),
+                    .with_background(p.top_bar)
+                    .with_border(0.0, None),
             )
         };
         let mut buttons = Vec::new();
@@ -410,8 +414,8 @@ impl Docks {
             tree,
             left_rail,
             VBox::new()
-                .with_spacing(space::XXS)
-                .with_padding(space::xy(space::XS, space::SM))
+                .with_spacing(space::XS)
+                .with_padding(space::xy((RAIL_W - 32.0) / 2.0, space::XXS))
                 .with_anchors(Anchors::FULL_RECT),
         );
         for t in LeftTab::ALL {
@@ -423,8 +427,8 @@ impl Docks {
             tree,
             right_rail,
             VBox::new()
-                .with_spacing(space::XXS)
-                .with_padding(space::xy(space::XS, space::SM))
+                .with_spacing(space::XS)
+                .with_padding(space::xy((RAIL_W - 32.0) / 2.0, space::XXS))
                 .with_anchors(Anchors::FULL_RECT),
         );
         for t in RightTab::ALL {
@@ -448,7 +452,7 @@ impl Docks {
         );
         for t in BottomTab::ALL {
             let b = Button::new(t.title())
-                .flat()
+                .with_style(ButtonStyle::Tab)
                 .with_size(style::theme().font_size_small + 1.0)
                 .with_padding(Vec2::new(space::SM, space::XXS))
                 .with_min_size(Vec2::new(0.0, STRIP_H - 2.0 * space::XXS))
@@ -460,7 +464,7 @@ impl Docks {
             add(
                 tree,
                 ui_root,
-                Splitter::new(edge, v, default, min, max).with_line(p.line),
+                Splitter::new(edge, v, default, min, max).with_line(p.top_bar),
             )
         };
         let left_split = split(
@@ -513,7 +517,7 @@ impl Docks {
             };
             if let Some(b) = node_mut::<Button>(tree, *id) {
                 b.set_icon(Some(ButtonIcon {
-                    size: 20.0,
+                    size: RAIL_ICON,
                     only: true,
                     ..ButtonIcon::new(sheet.image(icon))
                 }));
@@ -530,9 +534,9 @@ impl Docks {
         pin_panel(tree, self.left_rail, layout.left_rail(), w);
         pin_panel(tree, self.right_rail, layout.right_rail(), w);
         pin_panel(tree, self.bottom_strip, layout.bottom_strip(), w);
-        set_visible(tree, self.left_rail, !d.left_shown);
-        set_visible(tree, self.right_rail, !d.right_shown);
-        set_visible(tree, self.bottom_strip, !d.bottom_shown);
+        // The rail always shows; the other two are empty since 0.6.4.
+        set_visible(tree, self.right_rail, false);
+        set_visible(tree, self.bottom_strip, false);
         let limits = layout.splitter_limits();
         for (id, rect, shown, size, (min, max)) in [
             (
@@ -700,6 +704,15 @@ impl ember_scene::Node for Docks {
                 .tree()
                 .get_as::<Docks>(me)
                 .and_then(|d| d.on_click(ev.button));
+            // The lit icon of the rail hides what it shows.
+            let lit = ctx.tree().get_as::<Button>(ev.button);
+            let lit = lit.is_some_and(|b| b.selected);
+            let command = match command {
+                Some(EditorCommand::OpenDock(DockPlace::Left(_))) if lit => {
+                    Some(EditorCommand::ToggleDock(DockSide::Left))
+                }
+                command => command,
+            };
             if let Some(command) = command {
                 ctx.emit(CommandRequested {
                     sender: me,
@@ -794,7 +807,10 @@ impl super::EditorApp {
     pub(super) fn open_dock(&mut self, place: DockPlace, ctx: &mut NodeContext) {
         self.layout.docks.open(place);
         match place {
-            DockPlace::Left(t) => self.show_dock(ctx, t.into()),
+            DockPlace::Left(t) => {
+                self.leave_side(ctx.tree());
+                self.show_dock(ctx, t.into());
+            }
             DockPlace::Right(t) => self.show_right(ctx, t),
             DockPlace::Bottom(BottomTab::Console) => self.focus_console(ctx, true),
             DockPlace::Bottom(BottomTab::Shell) => {
@@ -954,6 +970,45 @@ impl super::EditorApp {
         }
     }
 
+    /// The bottom dock's tab in front shows whole in its strip, whenever
+    /// another is picked or the strip's width changes.
+    fn show_chip(&mut self, tree: &mut NodeTree, p: super::Panels) {
+        use super::*;
+        let d = self.layout.docks;
+        let now = (d.bottom_tab, self.layout.bottom_dock().w);
+        if !d.bottom_shown || now.0 == BottomTab::Shell || self.chip_shown == Some(now) {
+            return;
+        }
+        let chip = match d.bottom_tab {
+            BottomTab::Output => panel_of::<OutputPanel>(tree, p.output).map(|o| o.tabs.output),
+            BottomTab::Console => panel_of::<ConsolePanel>(tree, p.console).map(|o| o.tabs.console),
+            BottomTab::Profiler => {
+                panel_of::<ProfilerPanel>(tree, p.profiler).map(|o| o.tabs.profiler)
+            }
+            BottomTab::Timeline => {
+                panel_of::<TimelinePanel>(tree, p.timeline).map(|o| o.tabs.timeline)
+            }
+            BottomTab::Sound => panel_of::<SoundPanel>(tree, p.sound).map(|o| o.tabs.sound),
+            BottomTab::Shell => None,
+        };
+        let Some(chip) = chip else { return };
+        let Some(r) = tree.get_as::<Button>(chip).map(|b| b.rect()) else {
+            return;
+        };
+        let row = tree.parent(chip).and_then(|r| tree.parent(r));
+        let Some(clip) = row.and_then(|b| tree.get_as_mut::<shell_view::ClipBox>(b)) else {
+            return;
+        };
+        // Once it is laid out, and at this width.
+        if r.w <= 0.0 || (clip.cut || clip.scroll() > 0.0) && clip.rect().w <= 0.0 {
+            return;
+        }
+        clip.show_span(r.x, r.x + r.w);
+        if r.x >= clip.rect().x && r.x + r.w <= clip.rect().x + clip.rect().w {
+            self.chip_shown = Some(now);
+        }
+    }
+
     /// Each frame: follow the tabs the docks' own strips picked, show
     /// and hide the docks' panels, light the toolbar's dock buttons and
     /// the rails, and save the arrangement once it settles.
@@ -967,21 +1022,24 @@ impl super::EditorApp {
         if let Some(page) = node_mut::<Inspector>(tree, p.inspector).map(|i| i.page) {
             self.layout.docks.right_tab = page.into();
         }
+        let tiling = self.tile_view && self.tiles.is_some() && !self.game_here();
+        self.layout.needs_w = if tiling { TilePanel::min_width() } else { 0.0 };
         self.place_all(tree, p);
         let d = self.layout.docks;
+        let right = self.layout.inspector_w() > 0.0;
         let live = self.live.is_on();
         if let Some(o) = node_mut::<Outline>(tree, p.outline).map(|o| o.panel) {
-            set_visible(tree, o, d.left_shown);
+            set_visible(tree, o, d.left_shown && self.frame.tool.is_none());
         }
         if let Some(i) = node_mut::<Inspector>(tree, p.inspector).map(|i| i.panel) {
-            set_visible(tree, i, d.right_shown && !live);
+            set_visible(tree, i, right && !live);
         }
         if let Some(l) = self
             .live
             .panel
             .and_then(|id| node_mut::<LiveInspector>(tree, id).map(|l| l.panel))
         {
-            set_visible(tree, l, d.right_shown && live);
+            set_visible(tree, l, right && live);
         }
         if let Some(t) = node_mut::<Toolbar>(tree, p.toolbar).cloned() {
             t.sync_docks(tree, &d);
@@ -992,7 +1050,17 @@ impl super::EditorApp {
                 docks.sync(tree, &d, self.unseen_errors_after(d));
                 docks.dragging(tree)
             });
+        // Nothing to drag where the state machines cover the dock.
+        if let Some(docks) = node_mut::<Docks>(tree, p.docks).cloned() {
+            let grip = d.bottom_shown && !self.states_over();
+            if let Some(s) = node_mut::<Splitter>(tree, docks.bottom_split) {
+                s.base_mut().visible = grip && s.base().min_size.y > 0.0;
+            }
+        }
+        self.show_chip(tree, p);
         self.save_layout(dragging);
+        self.sync_frame(ctx.tree());
+        self.place_side_panels(ctx.tree());
     }
 
     /// The unseen errors once this frame's Output shows (none while it

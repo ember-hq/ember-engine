@@ -321,6 +321,25 @@ fn text(e: EditorError) -> String {
 }
 
 impl SceneEditor for Workspace {
+    fn changes(&mut self) -> Option<Variant> {
+        crate::review::current_report()
+    }
+
+    fn show_shapes(&mut self, on: bool) -> Result<(), String> {
+        crate::app::running_view::ask_shapes(on)
+    }
+
+    fn breakpoints(&mut self, path: &str, lines: &[u32]) -> Result<(), String> {
+        if !path.ends_with(".luau") || !self.dir.join(path).is_file() {
+            return Err(format!("`{path}` is not a script of the game"));
+        }
+        crate::debugging::ask(path, lines)
+    }
+
+    fn check(&mut self, path: Option<&str>) -> Result<Variant, String> {
+        crate::typecheck::report(&self.dir, &self.classes, path).map(Variant::Array)
+    }
+
     fn save_skin(&mut self, node: &str, name: &str) -> Result<usize, String> {
         let id = self.node(node)?;
         self.doc_mut()?.save_skin(id, name).map_err(text)

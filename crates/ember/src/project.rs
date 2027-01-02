@@ -156,6 +156,8 @@ impl LoadedProject {
         let scene = PackedScene::from_ron(&main_scene)
             .map_err(|e| ProjectError::Scene(with_path(&scene_path, e)))?;
         let mut tree = NodeTree::new();
+        let file = source.read_text(ember_assets::project::PROJECT_FILE)?;
+        tree.set_picture_scale(ember_assets::project::Project::picture_scale(&file)?);
         let root = match assets {
             Some(assets) => scene.instantiate_with(&classes, assets, &mut tree),
             None => scene.instantiate(&classes, &mut tree),
@@ -257,6 +259,16 @@ impl LoadedProject {
         audio: A,
         assets: AssetServer,
     ) -> SceneLoop<R, A> {
+        self.playing_with(rendering, audio, assets, Debugging::default())
+    }
+
+    fn playing_with<R: RenderingServer, A: AudioServer>(
+        self,
+        rendering: R,
+        audio: A,
+        assets: AssetServer,
+        debugging: Debugging,
+    ) -> SceneLoop<R, A> {
         let assets = Arc::new(assets);
         let classes = self.classes.clone();
         let storage = self
@@ -269,16 +281,41 @@ impl LoadedProject {
             .any(|(id, _)| self.tree.script(id).is_some());
         let dev_console = self.dev_console;
         let plugins = self.plugins.clone();
+        // Another run, other numbers; its replay uses this one again.
+        let seed = ember_core::wall::now().map_or(1, |s| (s * 1000.0) as u64 as u32);
+        let scene = self.tree.scene_path().unwrap_or_default().to_string();
+        let recorder = ember_scene::replay::Recorder::new(&scene, seed);
+        let log = recorder.save_log();
         let game = self
             .scene_loop(rendering, audio)
             .with_assets(assets.clone())
             .with_dev_console(dev_console)
             .with_app_storage(storage.clone());
-        attach_scripts(game, scripted, classes, assets, storage, plugins)
+        let game = match scripted {
+            true => game.with_recorder(recorder),
+            false => game,
+        };
+        attach_scripts(
+            game,
+            scripted,
+            classes,
+            assets,
+            storage,
+            plugins,
+            (seed, log),
+            debugging,
+        )
     }
 }
 
+/// What the game's scripts stop for (ADR-163).
 #[cfg(feature = "script")]
+type Debugging = Option<ember_script::debug::Debugger>;
+#[cfg(not(feature = "script"))]
+type Debugging = Option<()>;
+
+#[cfg(feature = "script")]
+#[allow(clippy::too_many_arguments)]
 fn attach_scripts<R: RenderingServer, A: AudioServer>(
     game: SceneLoop<R, A>,
     _scripted: bool,
@@ -286,14 +323,24 @@ fn attach_scripts<R: RenderingServer, A: AudioServer>(
     assets: Arc<AssetServer>,
     storage: ember_assets::storage::Storage,
     plugins: Arc<ProjectPlugins>,
+    (seed, log): (u32, ember_scene::replay::SaveLog),
+    debugging: Debugging,
 ) -> SceneLoop<R, A> {
     ember_ui::register_script_signals();
     match ember_script::LuaHost::with_assets(assets) {
-        Ok(host) => game.with_scripts(Box::new(
-            host.with_classes(classes)
+        Ok(host) => {
+            let host = host
+                .with_classes(classes)
+                .with_random_seed(seed)
                 .with_storage(storage)
-                .with_plugins(plugins),
-        )),
+                .with_save_log(log)
+                .with_plugins(plugins);
+            let host = match &debugging {
+                Some(debugger) => host.with_debugger(debugger),
+                None => host,
+            };
+            game.with_scripts(Box::new(host))
+        }
         Err(e) => {
             ember_core::log_error!("⚠️  scripts cannot run: {e}");
             game
@@ -302,6 +349,7 @@ fn attach_scripts<R: RenderingServer, A: AudioServer>(
 }
 
 #[cfg(not(feature = "script"))]
+#[allow(clippy::too_many_arguments)]
 fn attach_scripts<R: RenderingServer, A: AudioServer>(
     game: SceneLoop<R, A>,
     scripted: bool,
@@ -309,6 +357,8 @@ fn attach_scripts<R: RenderingServer, A: AudioServer>(
     _assets: Arc<AssetServer>,
     _storage: ember_assets::storage::Storage,
     _plugins: Arc<ProjectPlugins>,
+    _replay: (u32, ember_scene::replay::SaveLog),
+    _debugging: Debugging,
 ) -> SceneLoop<R, A> {
     if scripted {
         ember_core::log_warn!(
@@ -432,6 +482,7 @@ pub struct ProjectRun {
     tree: Option<TreeHook>,
     dev: bool,
     first: Option<String>,
+    debug: Option<String>,
 }
 
 impl ProjectRun {
@@ -460,6 +511,7 @@ impl ProjectRun {
             classes: None,
             tree: None,
             dev: false,
+            debug: None,
             first: None,
         }
     }
@@ -478,6 +530,15 @@ impl ProjectRun {
     /// game, the web player and an embedded game are not.
     pub fn dev_run(mut self, dev: bool) -> Self {
         self.dev = dev;
+        self
+    }
+
+    /// Wait on `address` (`0.0.0.0:7777`) for a debugger before the
+    /// game starts (ADR-163). It must send the token printed then:
+    /// whoever debugs a game can run code in it. Desktop, with the
+    /// `script` feature.
+    pub fn debug_listen(mut self, address: impl Into<String>) -> Self {
+        self.debug = Some(address.into());
         self
     }
 
@@ -560,6 +621,7 @@ impl ProjectRun {
             Origin::Fetched => return self.run_fetched(),
         };
         let dev = self.dev;
+        let debug = self.debug.clone();
         let (loaded, assets) = match self.load() {
             Ok(ok) => ok,
             Err(e) => {
@@ -568,6 +630,38 @@ impl ProjectRun {
             }
         };
         let config = loaded.window_config();
+        // Asked to be debugged, from another computer or by the editor.
+        #[cfg(all(feature = "script", not(target_arch = "wasm32")))]
+        {
+            use crate::debug_pipe::{Debugged, Link};
+            let piped = dev && std::env::var_os(ember_script::debug::wire::PIPE_ENV).is_some();
+            if let Some(address) = &debug {
+                let link = Link::over_socket(address).unwrap_or_else(|e| {
+                    eprintln!("ember: cannot wait for a debugger: {e}");
+                    std::process::exit(1);
+                });
+                return crate::open_window(config, move |renderer, audio| {
+                    let served = link.serve();
+                    let debugger = Some(served.debugger());
+                    let game = loaded.playing_with(renderer, audio, assets, debugger);
+                    Debugged { game, served }
+                });
+            }
+            if piped {
+                let (link, rest) = Link::over_stdio().unwrap_or_else(|e| {
+                    eprintln!("ember: cannot be debugged: {e}");
+                    std::process::exit(1);
+                });
+                return crate::open_window(config, move |renderer, audio| {
+                    let served = link.serve();
+                    let debugger = Some(served.debugger());
+                    let game = loaded.playing_with(renderer, audio, assets, debugger);
+                    let game = crate::profile_pipe::ProfilePipe::new(game, rest, std::io::stdout());
+                    Debugged { game, served }
+                });
+            }
+        }
+        let _ = &debug;
         // Played from the editor in a window: its Profiler tab follows.
         #[cfg(not(target_arch = "wasm32"))]
         if dev && std::env::var_os(crate::profile_pipe::PROFILE_PIPE_ENV).is_some() {
@@ -646,6 +740,20 @@ mod tests {
                 "actions.ron",
                 r#"(actions: [(name: "jump", keys: [Space])])"#,
             )
+    }
+
+    #[test]
+    fn a_project_draws_its_picture_at_its_scale() {
+        let scale = |window: &str| {
+            let file = format!(
+                r#"(name: "A", slug: "a", main_scene: "scenes/main.escene", window: ({window}))"#
+            );
+            let p = LoadedProject::load(&source(&file), None, |_| {}).unwrap();
+            let game = p.scene_loop(MockRenderer::new(), MockAudio::new());
+            game.tree.picture_scale()
+        };
+        assert_eq!(scale("width: 640"), 1);
+        assert_eq!(scale("width: 640, sharp_pixels: true, picture_scale: 2"), 2);
     }
 
     #[test]

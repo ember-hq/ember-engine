@@ -30,6 +30,8 @@ mod api;
 pub mod bridge;
 mod complete;
 pub mod console;
+pub mod debug;
+pub mod definitions;
 /// The `demo` table: a script that plays the editor's UI (v0.4).
 #[cfg(not(target_arch = "wasm32"))]
 pub mod demo;
@@ -114,6 +116,7 @@ pub type Result<T> = std::result::Result<T, ScriptError>;
 pub struct ScriptVm {
     lua: Lua,
     sandboxed: bool,
+    pub(crate) debugger: Option<debug::Debugger>,
 }
 
 impl ScriptVm {
@@ -141,6 +144,7 @@ impl ScriptVm {
         Ok(Self {
             lua,
             sandboxed: false,
+            debugger: None,
         })
     }
 
@@ -177,11 +181,18 @@ impl ScriptVm {
         let meta = self.lua.create_table()?;
         meta.raw_set("__index", self.lua.globals())?;
         env.set_metatable(Some(meta))?;
-        self.lua
+        let function = self
+            .lua
             .load(source)
             .set_name(format!("@{path}"))
             .set_environment(env.clone())
-            .exec()?;
+            .into_function()?;
+        if let Some(debugger) = &self.debugger {
+            debugger.loaded(&self.lua, path, source, &function);
+            debugger.call::<()>(&function, mlua::MultiValue::new())?;
+        } else {
+            function.call::<()>(())?;
+        }
         Ok(Script {
             path: path.to_string(),
             env,

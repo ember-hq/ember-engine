@@ -30,6 +30,12 @@ const SCENE: &str = r#"(
             properties: {"position": Vec2(100.0, 100.0), "radius": Float(30.0)},
         ),
         (name: "Look", class: "Shape2D", parent: "."),
+        (
+            name: "Zone",
+            class: "Area2D",
+            parent: ".",
+            properties: {"collision_mask": Int(4)},
+        ),
     ],
 )"#;
 
@@ -198,6 +204,53 @@ fn type_enter(e: &mut Editor, field: NodeId, text: &str) {
     );
     idle(e);
     idle(e);
+}
+
+fn type_in(e: &mut Editor, text: &str) {
+    step(
+        e,
+        Input {
+            chars_typed: text.chars().collect(),
+            ..Input::default()
+        },
+    );
+}
+
+/// Tab between X and Y lost the first number: only Enter took it.
+#[test]
+fn leaving_a_field_keeps_what_was_typed_and_escape_puts_it_back() {
+    let mut e = editor();
+    select(&mut e, "Back");
+    let fields = row(&e, "position").fields();
+    let before = prop(&e, "Back", "position").as_vec2().unwrap();
+    let steps = undo_len(&e);
+
+    // Tab selects the next field whole: typing takes its place.
+    click(&mut e, fields[0]);
+    e.tree
+        .get_as_mut::<TextInput>(fields[0])
+        .unwrap()
+        .set_text("");
+    type_in(&mut e, "31");
+    press(&mut e, Key::Tab);
+    type_in(&mut e, "47");
+    press(&mut e, Key::Enter);
+    idle(&mut e);
+    let now = prop(&e, "Back", "position").as_vec2().unwrap();
+    assert_eq!(now, Vec2::new(31.0, 47.0));
+    assert_eq!(undo_len(&e), steps + 2);
+
+    // Escape puts the value back, and the node stays selected.
+    click(&mut e, fields[0]);
+    type_in(&mut e, "9");
+    press(&mut e, Key::Escape);
+    idle(&mut e);
+    assert_eq!(field_text(&e, fields[0]), "31");
+    assert!(inspector(&e).node.is_some());
+    press(&mut e, Key::Tab);
+    idle(&mut e);
+    assert_eq!(prop(&e, "Back", "position").as_vec2().unwrap(), now);
+    assert_ne!(before, now);
 }
 
 fn field_text(e: &Editor, id: NodeId) -> String {
@@ -528,9 +581,9 @@ fn a_folded_section_is_kept_for_its_class() {
         .iter()
         .map(|&c| e.tree.get_as::<Button>(c).unwrap().text.clone())
         .collect();
-    assert!(titles[0].contains("TRANSFORM"), "{titles:?}");
-    assert!(titles[1].contains("SHAPE 2D"), "{titles:?}");
-    assert!(titles[2].contains("NODE"), "the process mode: {titles:?}");
+    assert!(titles[0].contains("Transform"), "{titles:?}");
+    assert!(titles[1].contains("Shape 2D"), "{titles:?}");
+    assert!(titles[2].contains("Node"), "the process mode: {titles:?}");
     click(&mut e, i.captions[1]);
     assert!(inspector(&e).fields("radius").is_empty(), "folded");
     assert!(!inspector(&e).fields("position").is_empty());
@@ -658,4 +711,52 @@ fn the_script_chip_names_the_script_or_attaches_one() {
     assert_eq!(b.base().tooltip, "Attach a script…");
     click(&mut e, chip);
     assert!(inspector(&e).picking.is_some(), "the script picker opened");
+}
+
+/// A layers row's boxes, beside its field.
+fn boxes(e: &Editor, key: &str) -> (NodeId, ember_editor::app::prop_row::LayerBoxes) {
+    let field = inspector(e).fields(key)[0];
+    let parent = e.tree.parent(field).unwrap();
+    e.tree
+        .children(parent)
+        .iter()
+        .find_map(|&c| {
+            e.tree
+                .get_as::<ember_editor::app::prop_row::LayerBoxes>(c)
+                .map(|b| (c, b.clone()))
+        })
+        .unwrap()
+}
+
+#[test]
+fn layers_are_boxes_and_a_number_past_the_last() {
+    let mut e = editor();
+    select(&mut e, "Zone");
+    idle(&mut e);
+    let field = inspector(&e).fields("collision_mask")[0];
+    let (_, b) = boxes(&e, "collision_mask");
+    assert!(!visible(&e, field), "the boxes stand for the number");
+    let middle = |r: Rect| Vec2::new(r.x + r.w / 2.0, r.y + r.h / 2.0);
+    let click_at = |e: &mut Editor, pos: Vec2| {
+        step(e, mouse(pos, true, true, false, &[]));
+        step(e, mouse(pos, false, false, true, &[]));
+        idle(e);
+        idle(e);
+    };
+    assert!(b.cell(0).w > 8.0 && b.cell(0).h > 10.0, "{:?}", b.rect());
+    let before = undo_len(&e);
+    click_at(&mut e, middle(b.cell(0)));
+    assert_eq!(prop(&e, "Zone", "collision_mask"), Variant::Int(5));
+    assert_eq!(undo_len(&e), before + 1, "one undo step");
+    click_at(&mut e, middle(b.cell(2)));
+    assert_eq!(prop(&e, "Zone", "collision_mask"), Variant::Int(1));
+    // The … shows the number, for the layers past the eighth.
+    click_at(&mut e, middle(b.cell(8)));
+    let field = inspector(&e).fields("collision_mask")[0];
+    assert!(visible(&e, field));
+    type_enter(&mut e, field, "256");
+    idle(&mut e);
+    assert_eq!(prop(&e, "Zone", "collision_mask"), Variant::Int(256));
+    let (id, _) = boxes(&e, "collision_mask");
+    assert!(!e.tree.get(id).unwrap().visible());
 }

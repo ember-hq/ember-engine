@@ -517,3 +517,162 @@ fn a_shader_saved_while_playing_reloads_and_a_broken_one_is_an_error() {
         texts(&e)
     );
 }
+
+/// The Script tab's own buttons work while a game plays.
+#[test]
+fn the_script_tabs_buttons_work_while_playing() {
+    let (mut e, dir) = editor();
+    key(&mut e, Key::F6);
+    app_mut(&mut e).request(EditorCommand::OpenScriptFile("scripts/level.luau".into()));
+    settle(&mut e);
+    let editor = panel::<ember_editor::app::ScriptPanel>(&e.tree)
+        .unwrap()
+        .editor;
+    let code = |e: &mut Editor| {
+        let code = e.tree.get_as_mut::<ember_ui::TextEdit>(editor).unwrap();
+        (code.caret(), code.text())
+    };
+    e.tree
+        .get_as_mut::<ember_ui::TextEdit>(editor)
+        .unwrap()
+        .set_text(FIXED);
+    app_mut(&mut e).request(EditorCommand::SaveScript);
+    settle(&mut e);
+    let saved = std::fs::read_to_string(dir.join("scripts/level.luau")).unwrap();
+    assert_eq!(saved, FIXED);
+    assert!(texts(&e).contains(&"Reloaded scripts/level.luau".to_string()));
+    let before = code(&mut e).0;
+    app_mut(&mut e).request(EditorCommand::FindInScript("fixed".into()));
+    settle(&mut e);
+    assert_ne!(code(&mut e).0, before);
+    // The last tab closed: the game again.
+    app_mut(&mut e).request(EditorCommand::CloseScript(0));
+    settle(&mut e);
+    assert!(app(&e).scripts.is_empty());
+    assert!(app(&e).play_session().is_some());
+    assert!(texts(&e).contains(&"fixed".to_string()), "{:?}", texts(&e));
+}
+
+/// Press at `along` (0 to 1) of the time bar, wait, let go.
+fn seek(e: &mut Editor, along: f32) {
+    use ember_editor::app::molecules::TimeTrack;
+    use ember_ui::prelude::Control as _;
+    let ids: Vec<_> = e.tree.iter().map(|(id, _)| id).collect();
+    let bar = ids
+        .iter()
+        .filter_map(|&id| e.tree.get_as::<TimeTrack>(id))
+        .map(|t| t.rect())
+        .find(|r| r.w > 60.0)
+        .expect("the time bar");
+    let mouse_pos = glam::Vec2::new(bar.x + bar.w * along, bar.y + bar.h * 0.5);
+    for (pressed, down) in [(true, true), (false, true), (false, false)] {
+        step(
+            e,
+            Input {
+                mouse_pos,
+                mouse_left_pressed: pressed,
+                mouse_left_down: down,
+                mouse_left_released: !down,
+                ..Input::default()
+            },
+        );
+    }
+    frames(e, 20);
+}
+
+const TELLS: &str = "function ready(self)\n  self.n = 0\n  print('at', self.position.x)\nend\n\nfunction process(self, dt)\n  self.n += 1\n  if self.n == 5 then print('five') end\nend\n";
+
+/// The time bar plays the scene as it was played, saved or not, and with
+/// Pick on; what was printed is not printed again.
+#[test]
+fn the_time_bar_replays_the_unsaved_scene() {
+    let (mut e, dir) = editor();
+    std::fs::write(dir.join("scripts/level.luau"), TELLS).unwrap();
+    let root = app(&e).doc.root();
+    app_mut(&mut e)
+        .doc
+        .set_property_text(root, "position", "40, 0")
+        .unwrap();
+    assert!(app(&e).doc.is_dirty());
+    key(&mut e, Key::F6);
+    frames(&mut e, 30);
+    key(&mut e, Key::F7);
+    app_mut(&mut e).request(EditorCommand::Tool(ember_editor::app::Tool::Pick));
+    settle(&mut e);
+    seek(&mut e, 0.02);
+    let play = app(&e).play_session().unwrap();
+    assert!(play.replay_position().unwrap().0 < 5, "{}", app(&e).status);
+    let x = |play: &ember_editor::PlaySession| {
+        let root = play.tree().root().unwrap();
+        play.tree().get(root).unwrap().get_property("position")
+    };
+    assert_eq!(
+        x(play),
+        Some(ember_core::Variant::Vec2(glam::Vec2::new(40.0, 0.0)))
+    );
+    seek(&mut e, 0.9);
+    let said = texts_of_last_play(&e);
+    assert_eq!(said.iter().filter(|l| *l == "five").count(), 1, "{said:?}");
+    assert_eq!(said.iter().filter(|l| l.starts_with("at")).count(), 1);
+}
+
+/// A scene placed in the played one changes: Play starts again, and the
+/// time bar with it.
+#[test]
+fn an_instanced_scene_saved_restarts_play() {
+    let (mut e, dir) = editor();
+    std::fs::write(
+        dir.join("main.escene"),
+        r#"(format: 1, uid: "uid://main", nodes: [(name: "Root", class: "Node2D"), (name: "Box", parent: ".", instance: "level.escene")])"#,
+    )
+    .unwrap();
+    std::fs::write(dir.join("scripts/level.luau"), TELLS).unwrap();
+    key(&mut e, Key::F5);
+    frames(&mut e, 90);
+    key(&mut e, Key::F7);
+    seek(&mut e, 0.5);
+    assert!(app(&e).play_session().unwrap().replay_position().is_some());
+    key(&mut e, Key::F7);
+    let level = dir.join("level.escene");
+    let text = scene("level", "scripts/level.luau").replace(
+        "\"Node2D\"",
+        "\"Node2D\", properties: {\"position\": Vec2(7.0, 0.0)}",
+    );
+    std::fs::write(&level, text).unwrap();
+    let later = std::time::SystemTime::now() + std::time::Duration::from_secs(5);
+    let file = std::fs::File::options().write(true).open(&level).unwrap();
+    file.set_modified(later).unwrap();
+    frames(&mut e, 40);
+    let said = texts(&e);
+    assert!(
+        said.contains(&"level.escene changed: Play restarted".to_string()),
+        "{said:?}"
+    );
+    assert!(said.iter().any(|l| l.contains('7')), "{said:?}");
+    let play = app(&e).play_session().unwrap();
+    assert_eq!(play.replay_position(), None, "the new run, live");
+}
+
+/// F7 on the Scene tab lets the game go on, there and back.
+#[test]
+fn f7_on_the_scene_tab_goes_on() {
+    let (mut e, _dir) = editor();
+    key(&mut e, Key::F5);
+    app_mut(&mut e).request(EditorCommand::ViewScene);
+    settle(&mut e);
+    let ran = |e: &Editor| app(e).play_session_any().unwrap().recorded_frames();
+    let held = ran(&e);
+    settle(&mut e);
+    assert_eq!(ran(&e), held);
+    key(&mut e, Key::F7);
+    assert!(ran(&e) > held, "it goes on");
+    app_mut(&mut e).request(EditorCommand::ViewGame);
+    settle(&mut e);
+    assert!(!app(&e).paused);
+    key(&mut e, Key::F7);
+    app_mut(&mut e).request(EditorCommand::ViewScene);
+    settle(&mut e);
+    app_mut(&mut e).request(EditorCommand::ViewGame);
+    settle(&mut e);
+    assert!(app(&e).status.starts_with("The game holds"));
+}

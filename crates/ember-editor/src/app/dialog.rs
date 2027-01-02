@@ -3,13 +3,13 @@
 //!
 //! ```text
 //! ┌──────────────┬────────────────────────────────────────────┐
-//! │ ▣ Title      │ Page title                               × │  header
-//! │   subtitle   │ one-line hint                              │
-//! │ [Search    ] ├────────────────────────────────────────────┤
-//! │ ▸ Page one 3 │ SECTION                                    │
+//! │ Settings  Me │ Page title                               × │  header
+//! │ [Search    ] │ one-line hint                              │
+//! │ This game    │                                            │
+//! │ ▸ Page one 3 │ Section                                    │
 //! │   Page two   │ ┌────────────────────────────────────────┐ │  body
-//! │   Later      │ │ Name                        [ field  ] │ │  (scrolls)
-//! │              │ │ what it does                           │ │
+//! │ The editor   │ │ Name                        [ field  ] │ │  (scrolls)
+//! │   Page three │ │ what it does                           │ │
 //! │ footnote     │ └────────────────────────────────────────┘ │
 //! │              ├────────────────────────────────────────────┤
 //! │              │ ● 2 changes not saved yet  [Cancel] [Save] │  footer
@@ -27,6 +27,12 @@
 //! keys do ([`ShellAction`]); [`keys`] reads the shared ones (Esc,
 //! Cmd+S, Return).
 //!
+//! Project Settings, Plugins and Editor Settings are one window to the
+//! author: each is its own shell, as a game's values wait for Save and
+//! the editor's apply at once, but they share their place and their nav,
+//! which lists the pages of all three. A page of another one is a
+//! [`link`](Shell::link) that opens it there.
+//!
 //! Rows are built with [`Shell::section`], [`Shell::card`] and
 //! [`Shell::row`]: a title, a description under it, and the control at
 //! the right, as on the approved board. A row is a [`SettingRow`]: its
@@ -34,11 +40,11 @@
 
 use super::setting_row::SettingRow;
 use super::style::{self, CONTROL_H, space};
-use super::{add, is_shown, node_mut, place, set_label, set_visible};
+use super::{EditorCommand, add, is_shown, node_mut, place, set_label, set_visible};
 use crate::icons::{Icon, IconSheet};
 use ember_core::math::Rect;
 use ember_input::{Input, Key};
-use ember_scene::{NodeId, NodeTree};
+use ember_scene::{NodeContext, NodeId, NodeTree};
 use ember_ui::prelude::*;
 use glam::Vec2;
 
@@ -49,14 +55,18 @@ pub const MIN_SIZE: Vec2 = Vec2::new(720.0, 440.0);
 pub const MARGIN: f32 = space::XXL;
 /// The nav's width, the header's and footer's heights: the footer's
 /// buttons sit [`space::LG`] from its edges.
-pub const NAV_W: f32 = 224.0;
+pub const NAV_W: f32 = 216.0;
 pub const HEADER_H: f32 = 2.0 * space::XXL;
 pub const FOOTER_H: f32 = FIELD_H + 2.0 * space::LG;
 /// The nav's inset from the card's edges: its tile centred on the
 /// header's height, its rows [`space::MD`] from the sides.
 pub const NAV_PAD: f32 = space::MD;
-/// The nav's title tile.
+/// The row of the nav's title.
 const TILE: f32 = space::XXL;
+/// A page's row in the nav.
+const NAV_ROW: f32 = 28.0;
+/// A page's title.
+const PAGE_TITLE: f32 = 20.0;
 /// The card's corners.
 pub const RADIUS: f32 = 14.0;
 /// The width of a field in a row (less on a narrow dialog).
@@ -205,6 +215,63 @@ pub struct Shell {
     /// The search as last applied.
     pub query: String,
     pub icons: Option<IconSheet>,
+    /// The nav's rows of the other settings windows.
+    links: Vec<Link>,
+    /// What a page says when the search finds nothing in any.
+    nothing: Vec<NodeId>,
+}
+
+/// The windows that share one nav.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum Window {
+    Game,
+    Plugins,
+    Editor,
+}
+
+impl Window {
+    /// The nav's groups, in order.
+    const GROUPS: [(&'static str, &'static [Window]); 2] = [
+        ("This game", &[Window::Game, Window::Plugins]),
+        ("The editor", &[Window::Editor]),
+    ];
+
+    fn pages(self) -> Vec<PageSpec> {
+        match self {
+            Window::Game => super::settings_panel::pages().to_vec(),
+            Window::Plugins => super::plugins_view::pages().to_vec(),
+            Window::Editor => super::editor_settings::pages().to_vec(),
+        }
+    }
+
+    /// What opens page `page`.
+    fn open(self, page: usize) -> Option<EditorCommand> {
+        use super::{EditorPage, PluginsPage, SettingsPage};
+        Some(match self {
+            Window::Game => EditorCommand::OpenSettingsPage(match page {
+                0 => SettingsPage::General,
+                _ => SettingsPage::Input,
+            }),
+            Window::Plugins => EditorCommand::OpenPlugins {
+                page: match page {
+                    0 => PluginsPage::Game,
+                    _ => PluginsPage::Library,
+                },
+            },
+            Window::Editor => EditorCommand::OpenEditorSettings {
+                page: *EditorPage::ALL.get(page)?,
+            },
+        })
+    }
+}
+
+/// A page of another window in the nav.
+#[derive(Debug, Clone, Copy, PartialEq)]
+struct Link {
+    button: NodeId,
+    window: Window,
+    page: usize,
+    icon: Icon,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -254,6 +321,17 @@ pub struct ShellSpec<'a> {
 impl Shell {
     /// Build a hidden shell under `parent` (the `UiRoot`).
     pub fn build(tree: &mut NodeTree, parent: NodeId, spec: ShellSpec) -> Self {
+        Self::build_in(tree, parent, spec, None)
+    }
+
+    /// [`build`](Self::build), as `window` of the settings: its nav
+    /// lists the pages of them all.
+    pub(super) fn build_in(
+        tree: &mut NodeTree,
+        parent: NodeId,
+        spec: ShellSpec,
+        window: Option<Window>,
+    ) -> Self {
         let ShellSpec {
             title,
             subtitle,
@@ -277,15 +355,21 @@ impl Shell {
         let nav_round = fill(tree, card, p.dialog_nav, RADIUS);
         let nav_square = fill(tree, card, p.dialog_nav, 0.0);
         let nav_line = fill(tree, card, p.line, 0.0);
-        let nav_box = add(tree, card, VBox::new().with_spacing(space::XXS));
-        // The tile lines up with the nav rows' icons (their padding).
+        let nav_box = add(
+            tree,
+            card,
+            VBox::new().with_spacing(space::XXS).collapsing_hidden(),
+        );
         let head = add(
             tree,
             nav_box,
             HBox::new()
-                .with_spacing(space::MD)
-                .with_padding(Margins::new(space::SM, 0.0, 0.0, space::LG)),
+                .with_spacing(space::SM)
+                .with_padding(Margins::new(space::SM, 0.0, space::SM, 0.0))
+                .with_min_size(Vec2::new(0.0, TILE))
+                .collapsing_hidden(),
         );
+        // A lone dialog has its picture; the settings just their name.
         let tile = add(
             tree,
             head,
@@ -295,6 +379,7 @@ impl Shell {
                 .with_corner_radius(9.0)
                 .with_min_size(Vec2::splat(TILE)),
         );
+        set_visible(tree, tile, window.is_none());
         let title_icon = add(
             tree,
             tile,
@@ -309,15 +394,21 @@ impl Shell {
         if let Some(b) = node_mut::<Button>(tree, title_icon) {
             b.set_text("");
         }
-        let names = add(tree, head, VBox::new().with_spacing(0.0));
-        add(tree, names, title_label(title));
+        let title = if window.is_some() { "Settings" } else { title };
+        add(
+            tree,
+            head,
+            title_label(title).with_min_size(Vec2::new(0.0, TILE)),
+        );
         let subtitle = add(
             tree,
-            names,
+            head,
             Label::new(subtitle)
                 .with_role(TextRole::Caption)
+                .with_align(Alignment::Right)
                 .with_ellipsis()
-                .with_min_size(Vec2::new(NAV_W - 80.0, 0.0)),
+                .with_min_size(Vec2::new(0.0, TILE))
+                .expanding(),
         );
         let search = add(
             tree,
@@ -326,22 +417,50 @@ impl Shell {
                 .with_placeholder("Search settings")
                 .with_min_size(Vec2::new(0.0, FIELD_H)),
         );
-        add(
-            tree,
-            nav_box,
-            Panel::transparent().with_min_size(Vec2::new(0.0, space::SM)),
-        );
-        let mut nav = Vec::new();
-        for spec in specs {
-            let mut b = Button::new(spec.label)
-                .with_style(ButtonStyle::Tab)
-                .with_align(Alignment::Left)
-                .with_padding(Vec2::new(space::SM, space::XS))
-                .with_min_size(Vec2::new(0.0, FIELD_H));
-            if !spec.ready {
-                b = b.disabled().with_hint("Later").with_tooltip("Coming later");
+        let row = |label: &str| {
+            Button::new(label)
+                .flat()
+                .with_padding(Vec2::new(space::SM, 0.0))
+                .with_min_size(Vec2::new(0.0, NAV_ROW))
+        };
+        let (mut nav, mut links) = (Vec::new(), Vec::new());
+        let mut own = |tree: &mut NodeTree| {
+            for spec in specs {
+                let mut b = row(spec.label);
+                if !spec.ready {
+                    b = b.disabled().with_hint("Later").with_tooltip("Coming later");
+                }
+                let b = add(tree, nav_box, b);
+                // The settings list only what there is.
+                set_visible(tree, b, spec.ready || window.is_none());
+                nav.push(b);
             }
-            nav.push(add(tree, nav_box, b));
+        };
+        if window.is_none() {
+            own(tree);
+        }
+        for (caption, windows) in Window::GROUPS {
+            let Some(home) = window else { break };
+            let head = add(
+                tree,
+                nav_box,
+                VBox::new().with_padding(Margins::new(space::SM, space::SM, 0.0, space::XXS)),
+            );
+            add(tree, head, Label::new(caption).with_role(TextRole::Caption));
+            for &w in windows {
+                if w == home {
+                    own(tree);
+                    continue;
+                }
+                for (page, spec) in w.pages().iter().enumerate().filter(|(_, s)| s.ready) {
+                    links.push(Link {
+                        button: add(tree, nav_box, row(spec.label)),
+                        window: w,
+                        page,
+                        icon: spec.icon,
+                    });
+                }
+            }
         }
         style::spacer(tree, nav_box);
         for line in wrap(footnote, 30) {
@@ -358,14 +477,15 @@ impl Shell {
         let words = add(
             tree,
             header_box,
-            VBox::new().with_spacing(space::XXS).expanding(),
+            VBox::new().with_spacing(space::XS).expanding(),
         );
         style::spacer(tree, words);
-        let header_title = add(tree, words, title_label(""));
+        let header_title = add(tree, words, title_label("").with_size(PAGE_TITLE));
         let header_hint = add(tree, words, Label::new("").with_role(TextRole::Secondary));
         style::spacer(tree, words);
         let close = close_centred(tree, header_box);
         let header_line = fill(tree, card, p.line, 0.0);
+        set_visible(tree, header_line, window.is_none());
 
         // The body: one column per page, one shown.
         let scroll = add(tree, card, ScrollContainer::new().overlay_bar());
@@ -474,6 +594,8 @@ impl Shell {
             rows: Vec::new(),
             query: String::new(),
             icons: None,
+            nothing: Vec::new(),
+            links,
         }
     }
 
@@ -647,11 +769,13 @@ impl Shell {
                 ..ButtonIcon::new(sheet.image(self.icon))
             }));
         }
-        for (spec, &b) in self.specs.iter().zip(&self.nav) {
+        let own = self.specs.iter().zip(&self.nav).map(|(s, &b)| (s.icon, b));
+        let links = self.links.iter().map(|l| (l.icon, l.button));
+        for (icon, b) in own.chain(links) {
             if let Some(b) = node_mut::<Button>(tree, b) {
                 b.set_icon(Some(ButtonIcon {
                     size: space::ICON,
-                    ..ButtonIcon::new(sheet.image(spec.icon))
+                    ..ButtonIcon::new(sheet.image(icon))
                 }));
             }
         }
@@ -673,6 +797,24 @@ impl Shell {
         .map(|(_, a)| a)
     }
 
+    /// What a click on `button` opens, if it is a page of another
+    /// settings window.
+    pub fn link(&self, button: NodeId) -> Option<EditorCommand> {
+        let l = self.links.iter().find(|l| l.button == button)?;
+        l.window.open(l.page)
+    }
+
+    /// Let the nav open the game's pages, or say in a tooltip why not.
+    fn gate(&self, tree: &mut NodeTree, why_not: impl Fn(Window) -> Option<&'static str>) {
+        for l in &self.links {
+            if let Some(b) = node_mut::<Button>(tree, l.button) {
+                let why = why_not(l.window);
+                b.set_disabled(why.is_some());
+                b.base_mut().tooltip = why.unwrap_or_default().into();
+            }
+        }
+    }
+
     /// A click at `pos` fell on the scrim, outside the card.
     pub fn outside(&self, tree: &NodeTree, pos: Vec2) -> bool {
         self.is_open(tree)
@@ -683,7 +825,7 @@ impl Shell {
 
     // --- Rows -------------------------------------------------------
 
-    /// A section's title on page `page` ("GAME").
+    /// A section's title on page `page` ("Game").
     pub fn section(&self, tree: &mut NodeTree, page: usize, text: &str) -> NodeId {
         let col = add(
             tree,
@@ -692,11 +834,7 @@ impl Shell {
             // edge.
             VBox::new().with_padding(Margins::new(space::XXS, space::XL, 0.0, space::SM)),
         );
-        add(
-            tree,
-            col,
-            Label::new(text.to_uppercase()).with_role(TextRole::Section),
-        );
+        add(tree, col, Label::new(text).with_role(TextRole::Section));
         col
     }
 
@@ -813,6 +951,19 @@ impl Shell {
                 b.text_color = dim.then_some(p.text_disabled);
             }
         }
+        let none = !q.is_empty() && found.iter().all(|&n| n == 0);
+        for id in self.nothing.drain(..) {
+            tree.remove(id);
+        }
+        if none {
+            for (i, &page) in self.pages.iter().enumerate() {
+                if self.rows.iter().any(|r| r.page == i) {
+                    let words = format!("Nothing here matches \u{201c}{}\u{201d}.", query.trim());
+                    let label = Label::new(words).with_role(TextRole::Secondary);
+                    self.nothing.push(add(tree, page, label.with_ellipsis()));
+                }
+            }
+        }
         if !q.is_empty()
             && found.get(self.page).is_some_and(|&n| n == 0)
             && let Some(first) = (0..self.pages.len()).find(|&i| found[i] > 0)
@@ -828,7 +979,7 @@ impl Shell {
 pub fn small_card() -> Panel {
     let p = style::palette();
     Panel::new()
-        .with_background(p.dialog)
+        .with_background(p.card)
         .with_border(1.0, Some(p.dialog_border))
         .with_corner_radius(RADIUS)
         .with_padding(space::dialog())
@@ -944,11 +1095,7 @@ pub fn wide(tree: &mut NodeTree, control: NodeId) {
 
 /// A switch at the right of `row`.
 pub fn switch(tree: &mut NodeTree, row: NodeId, on: bool) -> NodeId {
-    add(
-        tree,
-        row,
-        Switch::new(on).with_min_size(ember_ui::widgets::SWITCH_SIZE),
-    )
+    add(tree, row, Switch::new(on).with_track(super::atoms::SWITCH))
 }
 
 /// A plain button (the board's "ghost" one).
@@ -1047,6 +1194,79 @@ pub fn centred<C: Control + ember_scene::Node>(
     let id = add(tree, strip, child);
     style::spacer(tree, strip);
     id
+}
+
+impl super::EditorApp {
+    /// `command` opens one of the settings windows: leave the one open.
+    /// Editor Settings and Plugins keep what was changed; Project
+    /// Settings asks about changes not saved, and then (`true`) opens
+    /// the other once answered.
+    pub(super) fn leave_settings(
+        &mut self,
+        command: &EditorCommand,
+        ctx: &mut NodeContext,
+        panels: super::Panels,
+    ) -> bool {
+        use EditorCommand as C;
+        let to = match command {
+            C::OpenSettings | C::OpenSettingsPage(_) => Window::Game,
+            C::OpenPlugins { .. } => Window::Plugins,
+            C::OpenEditorSettings { .. } => Window::Editor,
+            _ => return false,
+        };
+        if self.settings.is_some() && to != Window::Game {
+            self.settings_next = Some(command.clone());
+            self.cancel_settings(ctx.tree(), panels);
+            return true;
+        }
+        if self.plugins.open && to != Window::Plugins {
+            self.plugin_change(super::PluginChange::Close, ctx, panels);
+        }
+        if self.prefs.open && to != Window::Editor {
+            self.editor_setting(
+                super::editor_settings::Change::Close { keep: true },
+                ctx,
+                panels,
+            );
+        }
+        let tree = ctx.tree();
+        let shells = [
+            super::panel_of::<super::SettingsPanel>(tree, panels.settings).map(|d| &d.shell),
+            super::panel_of::<super::PluginsDialog>(tree, panels.plugins).map(|d| &d.shell),
+            super::panel_of::<super::EditorSettingsPanel>(tree, panels.editor_settings)
+                .map(|d| &d.shell),
+        ]
+        .map(|s| s.cloned());
+        for shell in shells.iter().flatten() {
+            self.gate_settings(tree, shell);
+        }
+        false
+    }
+
+    /// Project Settings took a command: once it is closed, what opens the
+    /// window that waited for it. One that stays open to show a problem
+    /// forgets it.
+    pub(super) fn settings_left(&mut self, saving: bool) -> Option<EditorCommand> {
+        if self.settings.is_none() {
+            return self.settings_next.take();
+        }
+        if saving {
+            self.settings_next = None;
+        }
+        None
+    }
+
+    /// The pages of a game wait for one to be open, and its plugins for
+    /// it to stop.
+    fn gate_settings(&self, tree: &mut NodeTree, shell: &Shell) {
+        let (game, running) = (self.project.is_some(), self.running());
+        shell.gate(tree, |w| match w {
+            Window::Editor => None,
+            _ if !game => Some("Open a game first"),
+            Window::Plugins if running => Some("Stop the game first"),
+            _ => None,
+        });
+    }
 }
 
 /// Dev aid (`EMBER_EDITOR_DIALOG`): open dialog `which` at start, for

@@ -6,6 +6,7 @@
 //! ember-editor classes [--json]              every node class: properties, signals, methods;
 //!                                             the built-in shaders and their parameters
 //! ember-editor check [<project>]             find what is wrong in a project's files
+//! ember-editor types [<project>]             write ember.d.luau, for other editors
 //! ember-editor render <project> [<scene>]     a picture of a scene (D5, ADR-100)
 //! ember-editor play <project> [<scene>]       play frames, with pictures and logs
 //! ember-editor mcp                            the MCP server of the editor bridge (D6, ADR-103)
@@ -83,11 +84,13 @@ usage: ember-editor run <game folder> <script.luau>
        ember-editor import-spine <game folder> <skeleton.json> [<folder in the game>]
        ember-editor classes [--json]
        ember-editor check [<game folder>]
+       ember-editor types [<game folder>]
        ember-editor render <game folder> [<scene>] [-o shot.png] [--size WxH] [--frames N]
        ember-editor play <game folder> [<scene>] [--frames N] [--snap A,B,…]
                          [--input file] [-o folder] [--size WxH] [--seed N] [--sound out.wav]
        ember-editor play <game folder> [<scene>] --window [--backend wgpu]
        ember-editor mcp
+       ember-editor debug-adapter [<game folder>]
        ember-editor export [<game folder>] --desktop|--web [-o folder]
        ember-editor demo <script.luau> [<game folder>] [--speed X] [--theme dark|light]
                          [--window max|editor|WxH] [--work <empty folder>] [--record <folder>]
@@ -177,6 +180,34 @@ It prints the folder it made, its files and their size.
 Exit code: 0 exported, 1 the export failed (the game's project file, a
 missing player, a file not written), 2 a bad command (an unknown option, not
 a game folder, an -o folder it will not replace).";
+
+/// `types [<game folder>]`: write the engine's and the game's
+/// declarations for a Luau type checker (ADR-162). The exit code. Apart
+/// from [`Command`], a public type a patch release cannot add to.
+pub(crate) fn types(args: &[String], classes: ClassDB) -> i32 {
+    let project = match args {
+        [] => ".",
+        [folder] if !folder.starts_with('-') => folder,
+        _ => {
+            eprintln!("ember-editor: usage: ember-editor types [<game folder>]");
+            return 2;
+        }
+    };
+    let classes = with_library(classes);
+    let written = crate::project::project_dir(Path::new(project))
+        .ok_or_else(|| format!("{project}: not a game folder"))
+        .and_then(|dir| crate::typecheck::write_definitions(&dir, &classes));
+    match written {
+        Ok(()) => {
+            println!("{} written", crate::typecheck::DEFINITIONS_FILE);
+            0
+        }
+        Err(e) => {
+            eprintln!("ember-editor: {e}");
+            1
+        }
+    }
+}
 
 /// `ember-editor demo --help`.
 pub const DEMO_HELP: &str = "\
@@ -358,11 +389,10 @@ impl Command {
                     return bad(format!("unknown option {f}"));
                 }
                 if words.len() > 1 {
-                    return bad("check takes one game folder".into());
+                    return bad(format!("{first} takes one game folder"));
                 }
-                Self::Check {
-                    project: words.first().map_or_else(|| ".".into(), |w| w.to_string()),
-                }
+                let project = words.first().map_or_else(|| ".".into(), |w| w.to_string());
+                Self::Check { project }
             }
         }))
     }

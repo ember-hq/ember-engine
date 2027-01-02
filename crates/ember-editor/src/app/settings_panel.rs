@@ -54,6 +54,9 @@ impl SettingsPage {
     }
 }
 
+/// A line of an action's keys, with room after it for Add.
+const CAPS_W: f32 = 430.0;
+
 /// What the next press is bound as.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Listen {
@@ -183,7 +186,7 @@ pub struct SettingsPanel {
 }
 
 /// The pages, as the board lists them.
-fn pages() -> [PageSpec; 4] {
+pub(super) fn pages() -> [PageSpec; 4] {
     [
         PageSpec {
             label: "General",
@@ -441,7 +444,7 @@ impl SettingsPanel {
     pub fn build(tree: &mut NodeTree, ui_root: NodeId, layout: &EditorLayout) -> Self {
         let p = style::palette();
         let specs = pages();
-        let mut shell = Shell::build(
+        let mut shell = Shell::build_in(
             tree,
             ui_root,
             ShellSpec {
@@ -452,6 +455,7 @@ impl SettingsPanel {
                 footnote: "Saved in game.eproject and actions.ron, with your comments kept.",
                 primary: "Save",
             },
+            Some(dialog::Window::Game),
         );
 
         // General: Game.
@@ -843,6 +847,13 @@ impl SettingsPanel {
         {
             r.request_focus(Some(id));
         }
+        let count = d.actions.as_ref().map_or(0, |m| m.actions.len());
+        if let Some(b) = node_mut::<Button>(tree, self.input_tab) {
+            let count = count.to_string();
+            if b.hint != count {
+                b.set_hint(count);
+            }
+        }
         let window: &ProjectWindow = &d.project.window;
         for (id, on) in [
             (self.fields.resizable, window.resizable),
@@ -958,7 +969,9 @@ impl SettingsPanel {
             } else {
                 ctx.spawn_child(
                     col,
-                    Label::new(a.name.as_str()).with_role(TextRole::Heading),
+                    Label::new(a.name.as_str())
+                        .with_role(TextRole::Heading)
+                        .with_ellipsis(),
                 );
                 None
             };
@@ -966,10 +979,19 @@ impl SettingsPanel {
             // The keycaps.
             let col = ctx.spawn_child(row, VBox::new().expanding());
             ctx.spawn_child(col, Panel::transparent().expanding());
-            let caps_row = ctx.spawn_child(col, HBox::new().with_spacing(space::XS));
+            // As many lines as the caps need, a letter about 7 wide.
+            let lines = ctx.spawn_child(col, VBox::new().with_spacing(space::XS));
             ctx.spawn_child(col, Panel::transparent().expanding());
+            let mut caps_row = ctx.spawn_child(lines, HBox::new().with_spacing(space::XS));
             let mut caps = Vec::new();
+            let mut wide = 0.0;
             for text in binding_caps(a) {
+                let cap_w = text.chars().count() as f32 * 7.0 + 36.0;
+                if wide > 0.0 && wide + cap_w > CAPS_W {
+                    caps_row = ctx.spawn_child(lines, HBox::new().with_spacing(space::XS));
+                    wide = 0.0;
+                }
+                wide += cap_w;
                 let cap = Keycap::new(text)
                     .closable()
                     .with_size(style::theme().font_size_small)
@@ -1054,6 +1076,9 @@ impl SettingsPanel {
     /// The command a click on `button` asks for, if it is ours.
     pub fn on_click(&mut self, tree: &mut NodeTree, button: NodeId) -> Option<EditorCommand> {
         use EditorCommand as C;
+        if let Some(open) = self.shell.link(button) {
+            return Some(open);
+        }
         if let Some(action) = self.shell.click(button) {
             return match action {
                 dialog::ShellAction::Page(0) => {

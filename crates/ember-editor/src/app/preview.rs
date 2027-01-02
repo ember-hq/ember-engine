@@ -455,6 +455,29 @@ pub fn occluder_hidden() -> Color {
     super::style::palette().kind_base.with_alpha(0.35)
 }
 
+/// The picture of a game stopped inside a script (ADR-163): the last one
+/// drawn, which nothing has replaced since.
+pub fn draw_held(ctx: &mut DrawContext, viewport: Option<Vec2>, layout: &EditorLayout) {
+    let area = layout.preview();
+    let r = ctx.render();
+    r.draw_rect(area, super::style::palette().scene_view);
+    r.push_clip_rect(area);
+    if let Some(size) = viewport {
+        let camera = r.camera();
+        let preview = game_camera(viewport, layout);
+        let top_left = preview.world_to_screen(Vec2::ZERO);
+        let size = preview.world_to_screen(size) - top_left;
+        r.set_camera(Camera2d::IDENTITY);
+        r.draw_picture(
+            Picture::Canvas,
+            Rect::new(top_left.x, top_left.y, size.x, size.y),
+        );
+        r.set_camera(camera);
+    }
+    draw_play_frame(r, area, layout.viewport());
+    r.pop_clip_rect();
+}
+
 /// Draw the running Play (ADR-056) in the preview: the play tree through
 /// the same camera, clipped to the game's viewport when it has one, and
 /// a thin frame in the theme's `playing_frame` so Play is not mistaken
@@ -463,7 +486,9 @@ pub fn draw_play(
     ctx: &mut DrawContext,
     play: &PlaySession,
     viewport: Option<Vec2>,
-    sharp_pixels: bool,
+    // Draw through a picture: 1 for sharp pixels, 0 for as many of its
+    // pixels as the screen has.
+    picture: Option<u32>,
     phone: Option<(ember_core::math::Insets, f32)>,
     layout: &EditorLayout,
 ) {
@@ -488,7 +513,13 @@ pub fn draw_play(
         r.push_clip_rect(canvas);
         // Sharp pixels: the same picture the player draws (v0.4 L1).
         let (w, h) = (size.x as u32, size.y as u32);
-        let picture = sharp_pixels && r.begin_picture(Picture::Canvas, w, h, Color::BLACK);
+        let picture = picture.is_some_and(|scale| {
+            let scale = match scale {
+                0 => (canvas.w / size.x * r.pixel_density()).ceil().max(1.0) as u32,
+                scale => scale,
+            };
+            r.begin_scaled_picture(Picture::Canvas, w, h, scale, Color::BLACK)
+        });
         draw_in_canvas(ctx, viewport, layout, |ctx| play.draw(ctx));
         if picture {
             ctx.render().end_picture();
@@ -508,8 +539,27 @@ pub fn draw_play(
     }
     let r = ctx.render();
     r.set_camera(camera);
+    draw_play_frame(r, area, layout.viewport());
+    r.pop_clip_rect();
+}
+
+/// The frame around a running game: its bottom corners follow the
+/// panel's round ones, where the game reaches the panel's foot.
+fn draw_play_frame(r: &mut dyn RenderingServer, area: Rect, panel: Rect) {
+    const THICK: f32 = 1.0;
+    let color = play_frame();
     let frame = Rect::new(area.x + 1.0, area.y + 1.0, area.w - 2.0, area.h - 2.0);
-    r.draw_rect_outline(frame, 1.5, play_frame());
+    if area.y + area.h < panel.y + panel.h - 0.5 {
+        r.draw_rect_outline(frame, 2.0 * THICK, color);
+        return;
+    }
+    // Rounded all around, its top corners above what shows.
+    let radius = super::frame::RADIUS - 1.0;
+    let tall = Rect::new(frame.x, frame.y - radius, frame.w, frame.h + radius);
+    r.push_clip_rect(frame);
+    // Backends draw the half of an outline that is inside its rect.
+    r.draw_rect_rounded_outline(tall, radius, 2.0 * THICK, color);
+    r.draw_rect(Rect::new(frame.x, frame.y, frame.w, THICK), color);
     r.pop_clip_rect();
 }
 
@@ -603,11 +653,9 @@ pub fn live_camera(
     if in_screen_space(tree, id) {
         return preview;
     }
-    match tree.view() {
-        Some(view) => {
-            let canvas = super::game_canvas(viewport, layout);
-            view.camera(Vec2::new(canvas.w, canvas.h)).then(preview)
-        }
+    let canvas = super::game_canvas(viewport, layout);
+    match tree.world_camera(Vec2::new(canvas.w, canvas.h)) {
+        Some(camera) => camera.then(preview),
         None => preview,
     }
 }

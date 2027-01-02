@@ -239,7 +239,8 @@ impl TilePanel {
             Panel::new()
                 .with_background(style::palette().chrome)
                 .with_border(1.0, Some(style::palette().line))
-                .with_padding(space::panel()),
+                .with_padding(space::panel())
+                .clipping(),
         );
         let column = add(
             tree,
@@ -254,6 +255,7 @@ impl TilePanel {
             head,
             Label::new("")
                 .with_min_size(Vec2::new(0.0, CONTROL_H))
+                .with_ellipsis()
                 .expanding(),
         );
         let small = |t: &str| {
@@ -421,6 +423,11 @@ impl TilePanel {
         };
         p.place(tree, layout);
         p
+    }
+
+    /// The width its three columns need side by side.
+    pub fn min_width() -> f32 {
+        220.0 + 160.0 + AutotileGrid::size().x + space::SM + 2.0 * space::LG + space::XL
     }
 
     pub fn place(&self, tree: &mut NodeTree, layout: &EditorLayout) {

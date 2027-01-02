@@ -64,7 +64,7 @@ pub use theme::{
     CARET_BLINK, FontRole, MOTION_TIME, TextRole, Theme, contrast, ease, mix, step_toward,
     with_alpha,
 };
-pub use tooltip::{TOOLTIP_DELAY, Tooltip};
+pub use tooltip::{TOOLTIP_DELAY, Tooltip, TooltipStyle};
 pub use widgets::{
     Alignment, Button, ButtonIcon, ButtonState, ButtonStyle, FillDirection, Icon, IconImage, Image,
     ImageMode, Joined, Keycap, KeycapClosed, Label, OptionButton, OptionPicked, Panel, PopupFrame,

@@ -107,3 +107,17 @@ fn progress_is_a_property_to_key() {
         Some(Variant::Float(f64::from(0.5_f32)))
     );
 }
+
+#[test]
+fn an_animation_key_sets_a_whole_number_shader_setting() {
+    use ember_scene::animation::{read_property, write_property};
+    let mut node = Dissolve2D::default();
+    // Between two whole numbers an animation has a fraction to write.
+    for (value, want) in [(Variant::Float(2.0), 2), (Variant::Int(1), 1)] {
+        assert!(write_property(&mut node, "material_params/pattern", &value));
+        assert_eq!(
+            read_property(&node, "material_params/pattern"),
+            Some(Variant::Int(want))
+        );
+    }
+}

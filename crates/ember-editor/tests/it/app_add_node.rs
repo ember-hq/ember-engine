@@ -9,7 +9,8 @@ use ember_core::math::Rect;
 use ember_editor::Document;
 use ember_editor::app::add_node::ListRow;
 use ember_editor::app::{
-    AddNodeDialog, ClassList, EditorApp, LeftTab, MenuBar, Outline, Toolbar, build_tree, panel,
+    AddNodeDialog, ClassList, EditorApp, EditorCommand, LeftTab, MenuBar, Outline, build_tree,
+    panel,
 };
 use ember_input::{Input, InputSink, Key};
 use ember_scene::{NodeId, SceneLoop};
@@ -141,6 +142,15 @@ fn type_text(e: &mut Editor, text: &str) {
     idle(e);
 }
 
+/// Ask for `command` as a menu or a key does.
+fn command(e: &mut Editor, command: EditorCommand) {
+    let root = e.tree.root().unwrap();
+    let app = e.tree.get_as_mut::<EditorApp>(root).unwrap();
+    app.request(command);
+    idle(e);
+    idle(e);
+}
+
 fn outline_names(e: &Editor) -> Vec<String> {
     app(e).doc.outline().into_iter().map(|r| r.name).collect()
 }
@@ -197,11 +207,10 @@ fn the_dock_has_no_add_node_tab() {
 }
 
 #[test]
-fn the_toolbar_button_opens_it_with_the_search_focused() {
+fn the_command_opens_it_with_the_search_focused() {
     let mut e = editor();
     assert!(!is_open(&e));
-    let add = panel::<Toolbar>(&e.tree).unwrap().add;
-    click_button(&mut e, add);
+    command(&mut e, EditorCommand::OpenAddNode);
     assert!(is_open(&e));
     let d = dialog(&e);
     assert_eq!(focused(&e), Some(d.search));
@@ -527,8 +536,7 @@ fn the_ui_parts_name_the_bars_docks_and_the_open_dialog() {
         assert!(before.contains(&part), "{part}: {before:?}");
     }
     assert!(!before.contains(&"dialog"));
-    let add = panel::<Toolbar>(&e.tree).unwrap().add;
-    click_button(&mut e, add);
+    command(&mut e, EditorCommand::OpenAddNode);
     let parts = app(&e).ui_parts(&e.tree);
     let card = parts
         .iter()

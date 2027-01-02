@@ -26,12 +26,15 @@
 //! command.
 
 use crate::backend::{Backend, Which};
-use crate::pictures::{GameSetup, build_game};
+use crate::pictures::{GameSetup, Hands, InputScript, build_game};
+use crate::play::Scratch;
 use ember_assets::AssetServer;
 use ember_assets::project::{PROJECT_FILE, Project};
+use ember_assets::storage::Storage;
 use ember_core::main_loop::FIXED_DT;
 use ember_core::{ClassDB, FrameStepper, MainLoop};
-use ember_input::ActionMap;
+use ember_input::{ActionMap, InputSink};
+use ember_scene::replay::{Given, InputState, Recording};
 use ember_scene::{PackedScene, SceneLoop};
 use ember_script::LuaHost;
 use ember_script::testing::Tests;
@@ -73,6 +76,8 @@ test.fail(msg). A script error fails it, and so does reaching --frames.
   test(name, fn)               a test of this file
   test.all(t)                  each function of the table t is a test
   test.pass(), test.fail(msg)  a test scene passed, failed
+  test.press(name), release(name), tap(name), hold(name, frames),
+  click(x, y)                  a test scene's hands, from the next frame
   check(cond, msg?)            fails at this line unless cond
   check.equal(actual, expected, msg?)   the same values (tables key by key)
   check.near(actual, expected, within?, msg?)   numbers or vec2s (1e-6)
@@ -497,6 +502,18 @@ struct Playing<B: Backend> {
     frame: u32,
     printed: Rc<RefCell<Vec<String>>>,
     output: Vec<String>,
+    /// What the scene's scripts press (`test.press` and its like).
+    hands: Option<Hands>,
+    /// The recording the scene plays, and its saves.
+    replay: Option<Replay>,
+    _saves: Option<Scratch>,
+}
+
+/// A test scene's place in a recording.
+struct Replay {
+    recording: Recording,
+    next: usize,
+    last: Option<InputState>,
 }
 
 /// Plays the test scenes, frame by frame, inside the off-screen run.
@@ -538,7 +555,25 @@ impl<B: Backend> ScenePlayer<B> {
             return true;
         };
         playing.frame += 1;
-        let going = playing.stepper.frame(&mut playing.game, FIXED_DT);
+        let replayed = playing.replay_frame();
+        if let Err(e) = playing.press(self.actions.as_ref()) {
+            self.finish(playing, Err(e));
+            return true;
+        }
+        let going = match replayed {
+            // The steps each frame had, not those its time would give.
+            Some((dt, steps)) => {
+                for _ in 0..steps {
+                    playing.game.physics_process(FIXED_DT);
+                }
+                let going = playing.game.process(dt);
+                if going {
+                    playing.game.draw();
+                }
+                going
+            }
+            None => playing.stepper.frame(&mut playing.game, FIXED_DT),
+        };
         let mut end = playing.check(!going);
         if end.is_none() && playing.frame >= self.frames {
             end = Some(Err(format!(
@@ -572,29 +607,61 @@ impl<B: Backend> ScenePlayer<B> {
             saves: None,
             printed: &printed,
         };
-        let (w, h) = setup.size;
-        let tests: Rc<RefCell<Option<Tests>>> = Rc::default();
-        let kept = tests.clone();
-        let built = build_game(&setup, B::offscreen(w, h), move |assets| {
-            let (host, tests) = LuaHost::for_tests(move |path| scene_source(&assets, path))?;
-            tests.start_scene();
-            *kept.borrow_mut() = Some(tests);
-            Ok(host)
-        });
-        let game = built.map_err(|e| (e, printed.borrow_mut().drain(..).collect()))?;
-        let tests = tests
-            .borrow_mut()
-            .take()
-            .ok_or_else(|| fail("scripts cannot run".into()))?;
+        let mut setup = setup;
+        let (mut built, mut tests) =
+            Self::build::<B>(&setup).map_err(|e| (e, printed.borrow_mut().drain(..).collect()))?;
+        // `test.replay`: again, from the recording's seed and saves.
+        let mut replay = None;
+        let mut saves = None;
+        if let Some(file) = tests.take_replay() {
+            let text = std::fs::read_to_string(self.dir.join(&file))
+                .map_err(|e| fail(format!("{file}: {e}")))?;
+            let recording =
+                Recording::from_text(&text).map_err(|e| fail(format!("{file}: {e}")))?;
+            let scratch = Scratch::holding(&recording).map_err(|e| fail(e.to_string()))?;
+            setup.seed = recording.header.seed;
+            setup.saves = Some(Storage::in_dir("replay", &scratch.0));
+            drop(built);
+            printed.borrow_mut().clear();
+            (built, tests) = Self::build::<B>(&setup)
+                .map_err(|e| (e, printed.borrow_mut().drain(..).collect()))?;
+            tests.take_replay();
+            saves = Some(scratch);
+            replay = Some(Replay {
+                recording,
+                next: 0,
+                last: None,
+            });
+        }
         Ok(Playing {
             path: path.to_string(),
-            game,
+            game: built,
             tests,
             stepper: FrameStepper::new(),
             frame: 0,
             printed,
             output: Vec::new(),
+            hands: None,
+            replay,
+            _saves: saves,
         })
+    }
+
+    fn build<B2: Backend>(setup: &GameSetup) -> Result<(Game<B2>, Tests), String> {
+        let tests: Rc<RefCell<Option<Tests>>> = Rc::default();
+        let kept = tests.clone();
+        let game = build_game(
+            setup,
+            B2::offscreen(setup.size.0, setup.size.1),
+            move |assets| {
+                let (host, tests) = LuaHost::for_tests(move |path| scene_source(&assets, path))?;
+                tests.start_scene();
+                *kept.borrow_mut() = Some(tests);
+                Ok(host)
+            },
+        )?;
+        let tests = tests.borrow_mut().take().ok_or("scripts cannot run")?;
+        Ok((game, tests))
     }
 
     fn finish(&mut self, playing: Playing<B>, end: Result<(), String>) {
@@ -617,6 +684,55 @@ impl<B: Backend> ScenePlayer<B> {
 }
 
 impl<B: Backend> Playing<B> {
+    /// Give the game the recording's next input; the frame's time.
+    fn replay_frame(&mut self) -> Option<(f32, u32)> {
+        let replay = self.replay.as_mut()?;
+        let Some(frame) = replay.recording.frames.get(replay.next) else {
+            self.tests.set_replayed();
+            return None;
+        };
+        replay.next += 1;
+        let ran = (frame.dt, frame.steps);
+        if let Some((x, y, w, h)) = frame.canvas {
+            self.game
+                .set_viewport(ember_core::math::Rect::new(x, y, w, h));
+        }
+        let input = match &frame.input {
+            Given::Nothing => None,
+            Given::Same => replay.last.clone(),
+            Given::New(state) => {
+                replay.last = Some((**state).clone());
+                Some((**state).clone())
+            }
+        };
+        if replay.next == replay.recording.frames.len() {
+            self.tests.set_replayed();
+        }
+        if let Some(input) = input {
+            self.game.set_input(input.to_input());
+        }
+        Some(ran)
+    }
+
+    /// Before a frame: take what the scripts asked to press, and give
+    /// the game this frame's input. Nothing until a script asks.
+    fn press(&mut self, actions: Option<&ActionMap>) -> Result<(), String> {
+        let lines = self.tests.take_input();
+        if !lines.is_empty() {
+            let text: String = lines.iter().map(|l| format!("1 {l}\n")).collect();
+            let more = InputScript::parse(&text).and_then(|s| Hands::new(&s, actions));
+            let more = more.map_err(|e| format!("frame {}: {e}", self.frame))?;
+            self.hands
+                .get_or_insert_with(Hands::default)
+                .add_at(self.frame - 1, more);
+        }
+        if let Some(hands) = &mut self.hands {
+            let input = hands.input(self.frame);
+            self.game.set_input(input);
+        }
+        Ok(())
+    }
+
     /// After a frame (or the start): log what happened, and say whether
     /// the scene is over and how.
     fn check(&mut self, quit: bool) -> Option<Result<(), String>> {

@@ -41,6 +41,9 @@ For any other shape, set `material` to your own `.eshader`. It needs
 `uniform float progress` and `uniform bool inverse`: with `inverse` off draw
 what has not gone yet, with it on draw only what has.
 
+`crates/ember-player/dissolvecheck` is day turning into night and back,
+with all three: `make player PROJECT=crates/ember-player/dissolvecheck`.
+
 ## Limits
 
 - A dissolve inside another's look does not blend: it shows its nearer one.

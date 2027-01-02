@@ -1223,10 +1223,18 @@ impl EditorApp {
         let Some(mut w) = Self::help_window(tree, panels) else {
             return;
         };
-        let bundle = w
+        let mut bundle = w
             .bundle
             .clone()
             .unwrap_or_else(|| Arc::new(Bundle::build(self.doc.classes())));
+        // The open game's scripts, as they are now.
+        if let Some(root) = self.files_root() {
+            let mut with_game = (*bundle).clone();
+            with_game.set_game(&root);
+            if with_game != *bundle {
+                bundle = Arc::new(with_game);
+            }
+        }
         let id = self.help_page(&bundle, target);
         let query = match target {
             HelpTarget::Search(q) => q.as_str(),

@@ -180,6 +180,7 @@ impl SpritePanel {
             head,
             Label::new("")
                 .with_min_size(Vec2::new(0.0, CONTROL_H))
+                .with_ellipsis()
                 .expanding(),
         );
         let small = |t: &str| {
@@ -198,14 +199,14 @@ impl SpritePanel {
         );
 
         let mut fields = Vec::new();
-        let field_row = |tree: &mut NodeTree, parent: NodeId, caption: &str| {
+        let field_row = |tree: &mut NodeTree, parent: NodeId, caption: &str, label_w: f32| {
             let row = add(tree, parent, HBox::new().with_spacing(space::LABEL_GAP));
             add(
                 tree,
                 row,
                 Label::new(caption)
                     .with_color(theme.text_dim)
-                    .with_min_size(Vec2::new(64.0, CONTROL_H)),
+                    .with_min_size(Vec2::new(label_w, CONTROL_H)),
             );
             row
         };
@@ -226,9 +227,9 @@ impl SpritePanel {
                 .with_min_size(Vec2::new(196.0, 0.0)),
         );
         add(tree, left, style::caption("Sheet"));
-        let r = field_row(tree, left, "Texture");
-        fields.push((input(tree, r, 116.0), SpriteField::Texture));
-        let r = field_row(tree, left, "Frame");
+        let r = field_row(tree, left, "Texture", 64.0);
+        fields.push((input(tree, r, 132.0), SpriteField::Texture));
+        let r = field_row(tree, left, "Frame", 64.0);
         fields.push((input(tree, r, 54.0), SpriteField::FrameW));
         add(
             tree,
@@ -241,7 +242,7 @@ impl SpritePanel {
             ("Spacing", SpriteField::Spacing),
             ("Margin", SpriteField::Margin),
         ] {
-            let r = field_row(tree, left, caption);
+            let r = field_row(tree, left, caption, 64.0);
             fields.push((input(tree, r, 54.0), what));
         }
         let filter = add(tree, left, small("Pixel art (sharp)"));
@@ -279,29 +280,30 @@ impl SpritePanel {
             clip_row,
             VBox::new()
                 .with_spacing(space::ROW_GAP)
-                .with_min_size(Vec2::new(176.0, 0.0))
+                .with_min_size(Vec2::new(140.0, 0.0))
                 .expanding(),
         );
         add(tree, right, style::caption("Clip"));
-        let r = field_row(tree, right, "Name");
-        fields.push((input(tree, r, 104.0), SpriteField::ClipName));
-        let r = field_row(tree, right, "FPS");
+        let r = field_row(tree, right, "Name", 48.0);
+        fields.push((input(tree, r, 84.0), SpriteField::ClipName));
+        let r = field_row(tree, right, "FPS", 48.0);
         fields.push((input(tree, r, 54.0), SpriteField::ClipFps));
         let looping = add(tree, right, small("Loop"));
-        let r = field_row(tree, right, "Frames");
-        fields.push((input(tree, r, 104.0), SpriteField::ClipFrames));
+        let r = field_row(tree, right, "Frames", 48.0);
+        fields.push((input(tree, r, 84.0), SpriteField::ClipFrames));
         let clear_frames = add(tree, right, small("Clear frames"));
         add(
             tree,
             right,
-            Label::new("Click the sheet to add frames")
+            Label::new("Click a frame to add it")
+                .with_ellipsis()
                 .with_size(theme.font_size_small + 1.0)
                 .with_color(theme.text_dim),
         );
         let preview = add(
             tree,
             clip_row,
-            FramePreview::new().with_min_size(Vec2::new(120.0, 120.0)),
+            FramePreview::new().with_min_size(Vec2::new(92.0, 120.0)),
         );
         let note = add(
             tree,
@@ -515,6 +517,15 @@ impl ember_scene::Node for SpritePanel {
             let command = tree
                 .get_as::<SpritePanel>(me)
                 .and_then(|p| p.on_click(ev.button, tree));
+            if let Some(EditorCommand::SpriteEdit(SpriteField::NewClip, _)) = &command {
+                // Taken, as with Enter.
+                let field = tree
+                    .get_as::<SpritePanel>(me)
+                    .map(|p| p.field(SpriteField::NewClip));
+                if let Some(f) = field.and_then(|f| node_mut::<TextInput>(tree, f)) {
+                    f.set_text("");
+                }
+            }
             if let Some(command) = command {
                 ctx.emit(CommandRequested {
                     sender: me,

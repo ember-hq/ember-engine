@@ -433,6 +433,19 @@ dependencies = [
 ]
 
 [[package]]
+name = "corosensei"
+version = "0.3.4"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "6886a0c0f263965933c438626e7179139a62b978a33aa18281cbf0cd5a975f34"
+dependencies = [
+ "autocfg",
+ "cfg-if",
+ "libc",
+ "scopeguard",
+ "windows-sys 0.59.0",
+]
+
+[[package]]
 name = "cpal"
 version = "0.18.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -561,7 +574,7 @@ checksum = "0e9c71c2167ca323c882b99918929403426e2373ea17242ff5653e0d5e1058be"
 
 [[package]]
 name = "ember"
-version = "0.6.3"
+version = "0.6.4"
 dependencies = [
  "ember-assets",
  "ember-audio-cpal",
@@ -575,12 +588,13 @@ dependencies = [
  "ember-script",
  "ember-servers",
  "ember-ui",
+ "getrandom",
  "glam",
 ]
 
 [[package]]
 name = "ember-aseprite"
-version = "0.6.3"
+version = "0.6.4"
 dependencies = [
  "miniz_oxide 0.8.9",
  "png 0.17.16",
@@ -588,7 +602,7 @@ dependencies = [
 
 [[package]]
 name = "ember-assets"
-version = "0.6.3"
+version = "0.6.4"
 dependencies = [
  "ember-aseprite",
  "ember-core",
@@ -601,7 +615,7 @@ dependencies = [
 
 [[package]]
 name = "ember-audio-cpal"
-version = "0.6.3"
+version = "0.6.4"
 dependencies = [
  "cpal",
  "ember-core",
@@ -611,7 +625,7 @@ dependencies = [
 
 [[package]]
 name = "ember-audio-web"
-version = "0.6.3"
+version = "0.6.4"
 dependencies = [
  "ember-core",
  "ember-servers",
@@ -623,7 +637,7 @@ dependencies = [
 
 [[package]]
 name = "ember-core"
-version = "0.6.3"
+version = "0.6.4"
 dependencies = [
  "dotenvy",
  "glam",
@@ -633,15 +647,17 @@ dependencies = [
 
 [[package]]
 name = "ember-editor"
-version = "0.6.3"
+version = "0.6.4"
 dependencies = [
  "alacritty_terminal",
+ "corosensei",
  "ember-aseprite",
  "ember-assets",
  "ember-audio-cpal",
  "ember-core",
  "ember-host-winit",
  "ember-input",
+ "ember-luau-analysis",
  "ember-macros",
  "ember-render-wgpu",
  "ember-scene",
@@ -662,7 +678,7 @@ dependencies = [
 
 [[package]]
 name = "ember-gamepads"
-version = "0.6.3"
+version = "0.6.4"
 dependencies = [
  "ember-input",
  "gilrs",
@@ -671,7 +687,7 @@ dependencies = [
 
 [[package]]
 name = "ember-host-web"
-version = "0.6.3"
+version = "0.6.4"
 dependencies = [
  "ember-core",
  "ember-gamepads",
@@ -688,7 +704,7 @@ dependencies = [
 
 [[package]]
 name = "ember-host-winit"
-version = "0.6.3"
+version = "0.6.4"
 dependencies = [
  "ember-core",
  "ember-gamepads",
@@ -706,7 +722,7 @@ dependencies = [
 
 [[package]]
 name = "ember-input"
-version = "0.6.3"
+version = "0.6.4"
 dependencies = [
  "glam",
  "ron",
@@ -714,8 +730,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "ember-luau-analysis"
+version = "0.6.4"
+dependencies = [
+ "cc",
+ "mlua-sys",
+]
+
+[[package]]
 name = "ember-macros"
-version = "0.6.3"
+version = "0.6.4"
 dependencies = [
  "proc-macro2",
  "quote",
@@ -724,15 +748,15 @@ dependencies = [
 
 [[package]]
 name = "ember-matter"
-version = "0.6.3"
+version = "0.6.4"
 
 [[package]]
 name = "ember-physics"
-version = "0.6.3"
+version = "0.6.4"
 
 [[package]]
 name = "ember-platform"
-version = "0.6.3"
+version = "0.6.4"
 dependencies = [
  "arboard",
  "ember-core",
@@ -741,14 +765,14 @@ dependencies = [
 
 [[package]]
 name = "ember-player"
-version = "0.6.3"
+version = "0.6.4"
 dependencies = [
  "ember",
 ]
 
 [[package]]
 name = "ember-render-wgpu"
-version = "0.6.3"
+version = "0.6.4"
 dependencies = [
  "bytemuck",
  "ember-core",
@@ -760,7 +784,7 @@ dependencies = [
 
 [[package]]
 name = "ember-scene"
-version = "0.6.3"
+version = "0.6.4"
 dependencies = [
  "ember-aseprite",
  "ember-assets",
@@ -777,7 +801,7 @@ dependencies = [
 
 [[package]]
 name = "ember-script"
-version = "0.6.3"
+version = "0.6.4"
 dependencies = [
  "ember-aseprite",
  "ember-assets",
@@ -794,7 +818,7 @@ dependencies = [
 
 [[package]]
 name = "ember-servers"
-version = "0.6.3"
+version = "0.6.4"
 dependencies = [
  "ember-core",
  "ember-input",
@@ -806,7 +830,7 @@ dependencies = [
 
 [[package]]
 name = "ember-ui"
-version = "0.6.3"
+version = "0.6.4"
 dependencies = [
  "ember-core",
  "ember-input",
@@ -3547,7 +3571,7 @@ version = "0.1.11"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "c2a7b1c03c876122aa43f3020e6c3c3ee5c05081c9a00739faf7503aeba10d22"
 dependencies = [
- "windows-sys 0.52.0",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]
@@ -3916,7 +3940,7 @@ checksum = "e450f9b2ed1dff33c94c12589a87338689467b9c4f5d8a5710bd09a847d2c8a7"
 
 [[package]]
 name = "xtask"
-version = "0.6.3"
+version = "0.6.4"
 dependencies = [
  "png 0.17.16",
  "resvg",

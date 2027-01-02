@@ -2,15 +2,13 @@
 //! shows, while the game plays, where its frames' time goes.
 //!
 //! ```text
-//!  [Output] [Console] [Shell] [Profiler]                          ⏸ │ ×
-//!  (11.2 ms frame) (89 fps) (116 draws) (19 nodes) (15.3 ms peak)   Live
-//!  ┌──────────────────────────────────────────────────────────────────┐
-//!  │ 16.7 ms · 60 fps - - - - - - - - - - - - - - - - - - - - - ▂▃▂█▂▃ │
-//!  └──────────────────────────────────────────────────────────────────┘
-//!  PART       MS    SHARE                  SLOWEST SCRIPTS      MS  CALLS
-//!  ● Scripts  3.10  ━━━━━━━              scripts/slow.luau   2.80     1
-//!  ● Physics  0.40  ━                    scripts/player.luau 0.21     2
-//!  …
+//!  [Output] [Console] [Shell] [Profiler]          (1 slow frame) ⏸ │ ×
+//!  ┌────────────────────────────────────────┐  Live              11.2 ms
+//!  │ 16.7 ms · 60 fps - - - - - - - ▂▃▂█▂▃▂ │  ■ Scripts  ━━━━      3.10
+//!  └────────────────────────────────────────┘  ■ Physics  ━         0.40
+//!  (89 fps) (116 draws) (19 nodes) (15.3 ms peak)                     …
+//!  Slowest scripts                                          ms     Calls
+//!  scripts/slow.luau                                      2.80         1
 //! ```
 //!
 //! While it is open the game is profiled (the tree's profiler, which
@@ -30,8 +28,10 @@
 //! A short or narrow dock scrolls the page, both ways.
 
 use super::atlas::editor_control;
+use super::atoms;
+use super::molecules::empty_state;
 use super::shell_view::{StripTabs, bottom_rect, dock_frame, head_button, head_icons};
-use super::style::{self, ROW_H, space};
+use super::style::{self, ROW_H, Tone, space};
 use super::{
     BottomTab, CommandRequested, EditorCommand, EditorLayout, add, node_mut, pin_panel, set_button,
     set_label, set_visible,
@@ -40,7 +40,7 @@ use crate::icons::{Icon, IconSheet};
 use ember_core::Color;
 use ember_core::math::Rect;
 use ember_macros::Node;
-use ember_scene::{FrameProfile, NodeContext, NodeId, NodeTree};
+use ember_scene::{FrameProfile, NodeContext, NodeId, NodeName, NodeTree};
 use ember_ui::prelude::*;
 use glam::Vec2;
 use std::collections::VecDeque;
@@ -48,13 +48,27 @@ use std::collections::VecDeque;
 /// Frames the history keeps: about five seconds at 60 fps.
 pub const HISTORY_FRAMES: usize = 300;
 /// The graph's height.
-const GRAPH_H: f32 = 64.0;
+const GRAPH_H: f32 = 96.0;
+/// The column beside it: the frame shown and its parts.
+const LEGEND_W: f32 = 160.0;
+/// The head's chip counting slow frames, found again by its name.
+const SLOW: &str = "SlowFrames";
 /// The page's narrowest: a narrower dock scrolls it sideways.
-pub const PAGE_MIN_W: f32 = 500.0;
+pub const PAGE_MIN_W: f32 = 400.0;
+/// Under this width the count of nodes gives its place to the times.
+const ALL_CHIPS_W: f32 = 480.0;
+/// Its place in [`CHIPS`].
+const NODES: usize = 3;
 /// The tables' columns: a part's name, a time, a count.
-const NAME_W: f32 = 64.0;
+const NAME_W: f32 = 52.0;
 const MS_W: f32 = 56.0;
 const CALLS_W: f32 = 44.0;
+/// A time beside the graph: fixed, so that a slow frame's longer number
+/// does not move the graph's bars.
+const PART_MS_W: f32 = 44.0;
+/// A part's row and its square of colour.
+const PART_H: f32 = 22.0;
+const SWATCH: f32 = 9.0;
 /// A table row's height.
 const LINE_H: f32 = ROW_H - space::SM;
 /// Scripts listed.
@@ -63,6 +77,8 @@ pub const SCRIPT_ROWS: usize = 5;
 const REFRESH: u8 = 15;
 /// A 60 fps frame, in milliseconds: the bars' scale.
 const FRAME_MS: f64 = 1000.0 / 60.0;
+/// A slow frame: the screen waited a whole turn for it.
+const SLOW_MS: f64 = 2.0 * FRAME_MS;
 
 /// The panel's area: the bottom dock.
 pub fn profiler_rect(layout: &EditorLayout) -> Rect {
@@ -529,6 +545,11 @@ impl ProfilerPanel {
         let p = style::palette();
         let frame = dock_frame(tree, ui_root, BottomTab::Profiler);
         let (panel, column) = (frame.panel, frame.column);
+        let mut slow = atoms::Chip::new("", Tone::Error)
+            .with_tooltip("Frames of the graph that took longer than 33 ms: the screen showed one picture twice")
+            .hidden();
+        slow.set_name(SLOW.into());
+        add(tree, frame.actions, slow);
         let pause = head_button(
             tree,
             frame.actions,
@@ -539,38 +560,7 @@ impl ProfilerPanel {
         // The quiet page and the page of numbers share the room; one
         // shows.
         let room = add(tree, column, Panel::transparent().expanding());
-        let empty = add(
-            tree,
-            room,
-            VBox::new()
-                .with_spacing(space::STACK_GAP)
-                .with_anchors(Anchors::FULL_RECT),
-        );
-        style::spacer(tree, empty);
-        let empty_icon = add(
-            tree,
-            empty,
-            ember_ui::Icon::default()
-                .with_size(28.0)
-                .with_tint(p.text_disabled)
-                .with_min_size(Vec2::new(0.0, 36.0)),
-        );
-        let empty_title = add(
-            tree,
-            empty,
-            Label::new("")
-                .with_align(Alignment::Center)
-                .with_color(p.text_secondary),
-        );
-        let empty_hint = add(
-            tree,
-            empty,
-            Label::new("")
-                .with_align(Alignment::Center)
-                .with_size(theme.font_size_small + 1.0)
-                .with_color(p.text_muted),
-        );
-        style::spacer(tree, empty);
+        let quiet = empty_state(tree, room, "", "");
         let page = add(
             tree,
             room,
@@ -586,80 +576,90 @@ impl ProfilerPanel {
                 .with_padding(Margins::new(0.0, 0.0, 0.0, space::XS))
                 .with_min_size(Vec2::new(PAGE_MIN_W, 0.0)),
         );
-        // The head: the stat chips, and what is shown at the right.
-        let head = add(
-            tree,
-            sheet,
-            HBox::new()
-                .with_spacing(space::SM)
-                .with_min_size(Vec2::new(0.0, space::XL)),
-        );
-        let chips = CHIPS
-            .iter()
-            .map(|(caption, tip)| stat_chip(tree, head, caption, tip))
-            .collect();
-        // Cut short rather than widen the page: the graph keeps still.
-        let summary = add(
-            tree,
-            head,
-            Label::new("")
-                .with_size(theme.font_size_small + 1.0)
-                .with_color(p.text_muted)
-                .with_align(Alignment::Right)
-                .with_ellipsis()
-                .with_min_size(Vec2::new(40.0, 0.0))
-                .expanding(),
-        );
+        // The graph and the chips under it, and beside them the frame
+        // shown: its time and its parts.
+        let top = add(tree, sheet, HBox::new().with_spacing(space::LG));
+        let left = add(tree, top, VBox::new().with_spacing(space::SM).expanding());
         let graph = add(
             tree,
-            sheet,
-            FrameGraph::new().with_min_size(Vec2::new(0.0, GRAPH_H)),
+            left,
+            FrameGraph::new()
+                .with_min_size(Vec2::new(0.0, GRAPH_H))
+                .expanding(),
         );
-        let body = add(tree, sheet, HBox::new().with_spacing(space::XL));
-        // The frame's parts: dot, name, time, share.
-        let parts_box = add(tree, body, VBox::new().with_spacing(0.0).expanding());
-        let row = add(tree, parts_box, HBox::new().with_spacing(space::SM));
-        add(tree, row, heading("", space::SM, Alignment::Left));
-        add(tree, row, heading("Part", NAME_W, Alignment::Left));
-        add(tree, row, heading("ms", MS_W, Alignment::Right));
-        add(
+        let under = add(
             tree,
-            row,
-            heading("Share", 0.0, Alignment::Left).expanding(),
+            left,
+            HBox::new()
+                .collapsing_hidden()
+                .with_spacing(space::XS)
+                .with_min_size(Vec2::new(0.0, space::XL)),
         );
         let small = theme.font_size_small + 1.0;
+        let legend = add(
+            tree,
+            top,
+            VBox::new()
+                .with_spacing(0.0)
+                .with_min_size(Vec2::new(LEGEND_W, 0.0)),
+        );
+        let row = add(tree, legend, HBox::new().with_spacing(space::SM));
+        let summary = add(
+            tree,
+            row,
+            Label::new("")
+                .with_font(FontRole::Strong)
+                .with_color(p.text_strong)
+                .with_ellipsis()
+                .with_min_size(Vec2::new(40.0, ROW_H))
+                .expanding(),
+        );
+        let total = add(
+            tree,
+            row,
+            number(PART_MS_W)
+                .with_color(p.text_strong)
+                .with_tooltip(CHIPS[0].1),
+        );
+        let others = CHIPS[1..].iter();
+        let chips = std::iter::once(total)
+            .chain(others.map(|(caption, tip)| stat_chip(tree, under, caption, tip)))
+            .collect();
         let (mut values, mut bars) = (Vec::new(), Vec::new());
         for (i, (part, colour)) in PARTS.into_iter().zip(part_colours()).enumerate() {
-            let row = add(tree, parts_box, HBox::new().with_spacing(space::SM));
+            let row = add(
+                tree,
+                legend,
+                HBox::new().with_spacing(space::XS + space::XXS),
+            );
             centred(
                 tree,
                 row,
-                space::SM,
-                Vec2::splat(space::SM),
+                SWATCH,
+                Vec2::splat(SWATCH),
                 Panel::new()
                     .with_background(colour)
                     .with_border(0.0, None)
-                    .with_corner_radius(4.0),
+                    .with_corner_radius(2.0),
             );
             add(
                 tree,
                 row,
                 Label::new(part)
-                    .with_size(small)
                     .with_color(p.text)
-                    .with_min_size(Vec2::new(NAME_W, LINE_H)),
+                    .with_min_size(Vec2::new(NAME_W, PART_H)),
             );
-            values.push(add(tree, row, number(MS_W)));
             bars.push(add(
                 tree,
                 row,
                 ShareBar::new(i)
-                    .with_min_size(Vec2::new(96.0, LINE_H))
+                    .with_min_size(Vec2::new(24.0, PART_H))
                     .expanding(),
             ));
+            values.push(add(tree, row, number(PART_MS_W).with_color(p.text_strong)));
         }
         // The slowest scripts: path, time, calls.
-        let scripts_box = add(tree, body, VBox::new().with_spacing(0.0).expanding());
+        let scripts_box = add(tree, sheet, VBox::new().with_spacing(0.0).expanding());
         let row = add(tree, scripts_box, HBox::new().with_spacing(space::SM));
         add(
             tree,
@@ -692,10 +692,10 @@ impl ProfilerPanel {
             chips,
             pause,
             hide,
-            empty,
-            empty_icon,
-            empty_title,
-            empty_hint,
+            empty: quiet.page,
+            empty_icon: quiet.icon,
+            empty_title: quiet.title,
+            empty_hint: quiet.note,
             page,
             graph,
             hovered: None,
@@ -756,6 +756,7 @@ impl ProfilerPanel {
         if input.mouse_left_pressed && self.hovered.is_some() {
             self.clicked = self.hovered;
         }
+        self.fit_chips(ctx.tree());
         self.sync_pause(ctx.tree(), !history.is_empty(), history.paused);
         self.fill_graph(ctx.tree(), history);
         if history.is_empty() {
@@ -819,6 +820,30 @@ impl ProfilerPanel {
         }
     }
 
+    fn fit_chips(&self, tree: &mut NodeTree) {
+        let wide = super::prop_row::rect_of(tree, self.page).is_none_or(|r| r.w >= ALL_CHIPS_W);
+        let line = self.chips.get(NODES).and_then(|&v| tree.parent(v));
+        if let Some(chip) = line.and_then(|l| tree.parent(l)) {
+            set_visible(tree, chip, wide);
+        }
+    }
+
+    /// The head's chip: how many of the graph's frames were slow.
+    fn count_slow(&self, tree: &mut NodeTree, history: &FrameHistory) {
+        let Some(actions) = tree.parent(self.pause) else {
+            return;
+        };
+        let named = |id: &NodeId| tree.get(*id).is_some_and(|n| n.name() == SLOW);
+        let Some(id) = tree.children(actions).iter().copied().find(named) else {
+            return;
+        };
+        let n = history.frames().filter(|f| f.total_ms > SLOW_MS).count();
+        if let Some(c) = node_mut::<atoms::Chip>(tree, id) {
+            c.text = format!("{n} slow frame{}", if n == 1 { "" } else { "s" });
+            c.base_mut().visible = n > 0;
+        }
+    }
+
     /// Give the graph the history's bars, when they changed.
     fn fill_graph(&mut self, tree: &mut NodeTree, history: &FrameHistory) {
         let lit_frame = self.hovered.or(history.picked);
@@ -829,6 +854,7 @@ impl ProfilerPanel {
             return;
         }
         self.drawn = drawn;
+        self.count_slow(tree, history);
         let Some(g) = tree.get_as_mut::<FrameGraph>(self.graph) else {
             return;
         };
@@ -849,7 +875,7 @@ impl ProfilerPanel {
         } else {
             (
                 "Play the game to see where each frame's time goes",
-                "F5 plays it. While this tab is open, each frame is timed: scripts, physics, UI and drawing.",
+                "F5 plays it. Frames are timed while this tab is open.",
             )
         };
         set_label(tree, self.empty_title, title);

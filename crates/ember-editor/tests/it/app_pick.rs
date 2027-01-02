@@ -8,7 +8,9 @@ use ember_assets::AssetServer;
 use ember_core::math::Rect;
 use ember_core::{MainLoop, Variant};
 use ember_editor::Document;
-use ember_editor::app::{EditorApp, EditorCommand, Toolbar, build_app_tree, panel, preview};
+use ember_editor::app::{
+    DockSide, EditorApp, EditorCommand, Toolbar, build_app_tree, panel, preview,
+};
 use ember_input::{Input, InputSink, Key};
 use ember_scene::{NodeId, SceneLoop};
 use ember_servers::{MockAudio, MockRenderer, RecordedCall};
@@ -323,4 +325,192 @@ fn picking_follows_the_games_camera() {
     let at = on_screen(&e, Vec2::new(100.0, 60.0));
     click(&mut e, at, &[]);
     assert_ne!(app(&e).live_selected(), Some(live(&e, "Box")));
+}
+
+/// A body on a floor, and a camera that looks away from a far crate.
+const SHAPES: &str = r#"(format: 1, uid: "uid://main", nodes: [
+    (name: "Root", class: "Node2D", script: "scripts/main.luau"),
+    (name: "Box", class: "StaticBody2D", parent: ".", properties: { "position": Vec2(100.0, 60.0) }),
+    (name: "Shape", class: "CollisionShape2D", parent: "Box", properties: { "size": Vec2(40.0, 20.0) }),
+    (name: "Far", class: "Shape2D", parent: ".", properties: { "position": Vec2(1000.0, 60.0), "size": Vec2(40.0, 20.0) }),
+    (name: "Eye", class: "Camera2D", parent: ".", properties: { "position": Vec2(160.0, 90.0) }),
+])"#;
+
+/// The lines a frame draws in the colour of a body's shape.
+fn shape_lines(e: &mut Editor) -> Vec<(Vec2, Vec2)> {
+    let colour = ember_editor::app::style::palette().collision;
+    e.rendering_mut().clear_calls();
+    e.draw();
+    let calls = e.rendering().calls();
+    calls
+        .iter()
+        .filter_map(|c| match c {
+            RecordedCall::DrawLine { a, b, color, .. } if *color == colour => Some((*a, *b)),
+            _ => None,
+        })
+        .collect()
+}
+
+/// The button that reads `text`, drawn and hit as any other.
+fn press(e: &mut Editor, text: &str) {
+    let id = e
+        .tree
+        .iter()
+        .find(|(_, n)| {
+            n.as_any()
+                .downcast_ref::<Button>()
+                .is_some_and(|b| b.text == text)
+        })
+        .map(|(id, _)| id)
+        .unwrap_or_else(|| panic!("no button {text}"));
+    let b = e.tree.get_as::<Button>(id).unwrap();
+    assert!(b.base().visible, "{text} is hidden");
+    let r = b.base().rect;
+    click(e, Vec2::new(r.x + r.w / 2.0, r.y + r.h / 2.0), &[]);
+    settle(e);
+}
+
+fn drag(e: &mut Editor, from: Vec2, to: Vec2, right: bool) {
+    for (i, at) in [from, from.lerp(to, 0.5), to].into_iter().enumerate() {
+        let input = Input {
+            mouse_pos: at,
+            mouse_left_pressed: !right && i == 0,
+            mouse_left_down: !right,
+            mouse_right_down: right,
+            ..Input::default()
+        };
+        step(e, input);
+    }
+    settle(e);
+}
+
+#[test]
+fn the_shapes_button_draws_the_running_games_collision_shapes() {
+    let mut e = play(SHAPES);
+    assert!(shape_lines(&mut e).is_empty());
+    press(&mut e, "Shapes");
+    assert!(app(&e).shows_shapes());
+    let lines = shape_lines(&mut e);
+    assert_eq!(lines.len(), 4, "{lines:?}");
+    let low = lines.iter().fold(Vec2::MAX, |a, l| a.min(l.0));
+    let high = lines.iter().fold(Vec2::MIN, |a, l| a.max(l.0));
+    assert_eq!((low, high), (Vec2::new(80.0, 50.0), Vec2::new(120.0, 70.0)));
+    press(&mut e, "Shapes");
+    assert!(shape_lines(&mut e).is_empty());
+}
+
+#[test]
+fn the_free_camera_finds_picks_and_moves_a_node_off_screen() {
+    let mut e = play(SHAPES);
+    press(&mut e, "Free camera");
+    let before = clicks(&e);
+    let start = app(&e).free_camera().expect("on");
+    assert_eq!(start.offset, Vec2::ZERO, "starts where the game looks");
+
+    // The right button pans, the wheel zooms about the mouse.
+    let (a, b) = (Vec2::new(200.0, 90.0), Vec2::new(100.0, 90.0));
+    let (from, to) = (on_screen(&e, a), on_screen(&e, b));
+    drag(&mut e, from, to, true);
+    let panned = app(&e).free_camera().unwrap();
+    assert!((panned.offset - Vec2::new(100.0, 0.0)).length() < 0.01);
+    let under = panned.screen_to_world(b);
+    let wheel = Input {
+        mouse_pos: to,
+        mouse_wheel: Vec2::new(0.0, 1.0),
+        ..Input::default()
+    };
+    step(&mut e, wheel);
+    let zoomed = app(&e).free_camera().unwrap();
+    assert!(zoomed.zoom > panned.zoom);
+    assert!((zoomed.screen_to_world(b) - under).length() < 0.01);
+
+    // Off the game's screen: looked at, picked, dragged.
+    app_mut(&mut e).look_at(Vec2::new(1000.0, 60.0), 1.0);
+    settle(&mut e);
+    let at = on_screen(&e, Vec2::new(160.0, 90.0));
+    let to = on_screen(&e, Vec2::new(190.0, 100.0));
+    drag(&mut e, at, to, false);
+    let far = live(&e, "Far");
+    assert_eq!(app(&e).live_selected(), Some(far));
+    let place = app(&e).live_node(far).unwrap().values;
+    let place = place.iter().find(|v| v.key.name() == "position").unwrap();
+    assert_eq!(place.value, Variant::Vec2(Vec2::new(1030.0, 70.0)));
+    assert_eq!(clicks(&e), before, "the game never saw the mouse");
+
+    // Off: the game has its mouse back.
+    press(&mut e, "Free camera");
+    assert!(app(&e).free_camera().is_none());
+    let before = clicks(&e);
+    let at = on_screen(&e, Vec2::new(160.0, 90.0));
+    click(&mut e, at, &[]);
+    settle(&mut e);
+    assert_eq!(clicks(&e), before + 1);
+}
+
+#[test]
+fn the_free_camera_ends_with_the_game() {
+    let mut e = play(SHAPES);
+    press(&mut e, "Free camera");
+    key(&mut e, Key::F6);
+    assert!(!app(&e).is_playing());
+    assert!(app(&e).free_camera().is_none());
+    key(&mut e, Key::F6);
+    assert!(app(&e).free_camera().is_none(), "the next run starts plain");
+}
+
+#[test]
+fn in_a_narrow_window_the_buttons_over_the_game_stay_in_view() {
+    let (mut e, _dir) = editor_on(SHAPES);
+    // A long size, as most games have.
+    app_mut(&mut e).viewport = Some(Vec2::new(1920.0, 1080.0));
+    key(&mut e, Key::F6);
+    let right = app(&e).layout.viewport();
+    let right = right.x + right.w;
+    for text in ["Shapes", "Free camera", "Pick"] {
+        let b = e.tree.iter().find_map(|(_, n)| {
+            let b = n.as_any().downcast_ref::<Button>()?;
+            (b.text == text && b.base().visible).then_some(b.base().rect)
+        });
+        let r = b.unwrap_or_else(|| panic!("no {text}"));
+        assert!(
+            r.x + r.w <= right,
+            "{text} ends at {} of {right}",
+            r.x + r.w
+        );
+    }
+}
+
+/// A button over the running game.
+fn over_game(e: &Editor, text: &str) -> ember_core::math::Rect {
+    let b = e.tree.iter().find_map(|(_, n)| {
+        let b = n.as_any().downcast_ref::<Button>()?;
+        (b.text == text && b.base().visible && b.base().rect.w > 0.0).then_some(b.base().rect)
+    });
+    b.unwrap_or_else(|| panic!("no {text}"))
+}
+
+#[test]
+fn the_buttons_over_the_game_keep_apart_and_inside_their_bar() {
+    let mut e = play(SHAPES);
+    // Room for the view's size too.
+    app_mut(&mut e).request(EditorCommand::ToggleDock(DockSide::Left));
+    settle(&mut e);
+    let bar = app(&e).layout.viewport();
+    let all = ["Shapes", "Free camera", "Pick"].map(|t| over_game(&e, t));
+    for r in &all {
+        assert_eq!(r.h, 24.0, "{all:?}");
+        assert!(r.y > bar.y + 3.0, "{all:?} in {bar:?}");
+        assert!(r.y + r.h < app(&e).layout.preview().y - 3.0, "{all:?}");
+    }
+    for pair in all.windows(2) {
+        assert!(pair[1].x - (pair[0].x + pair[0].w) >= 3.0, "{all:?}");
+    }
+    let info = panel::<Toolbar>(&e.tree).unwrap().view_info;
+    let info = e.tree.get_as::<Label>(info).unwrap().base();
+    assert!(info.visible);
+    let info = info.rect;
+    assert!(
+        info.x - (all[2].x + all[2].w) >= 6.0,
+        "{all:?}, then {info:?}"
+    );
 }

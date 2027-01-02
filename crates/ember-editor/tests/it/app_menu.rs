@@ -272,3 +272,57 @@ fn the_menu_strip_names_the_file_and_marks_it_dirty() {
     chord(&mut e, &[], Key::Delete);
     assert_eq!(widget::<Label>(&e, file).text, "player.escene ●");
 }
+
+/// Run > Step Ten Frames (ADR-159): ten fixed steps of a held game, from
+/// the menu while it plays.
+#[test]
+fn step_ten_frames_moves_a_held_game_ten_steps() {
+    let mut e = editor_at(&scratch());
+    let find = |e: &Editor, text: &str| {
+        let mut all = vec![e.tree.root().unwrap()];
+        while let Some(id) = all.pop() {
+            all.extend(e.tree.children(id));
+            let node = e.tree.get(id).unwrap().as_any();
+            if node
+                .downcast_ref::<Button>()
+                .is_some_and(|b| b.text == text)
+            {
+                return id;
+            }
+        }
+        panic!("no button {text}");
+    };
+    let run = find(&e, "Run");
+    let ten = find(&e, "Step Ten Frames");
+    assert!(widget::<Button>(&e, ten).is_disabled());
+    step(
+        &mut e,
+        Input {
+            keys_pressed: vec![Key::F5],
+            ..Input::default()
+        },
+    );
+    idle(&mut e);
+    step(
+        &mut e,
+        Input {
+            keys_pressed: vec![Key::F7],
+            ..Input::default()
+        },
+    );
+    for _ in 0..3 {
+        idle(&mut e);
+    }
+    assert!(
+        !widget::<Button>(&e, ten).is_disabled(),
+        "{}",
+        app(&e).status
+    );
+    click_button(&mut e, run);
+    idle(&mut e);
+    click_button(&mut e, ten);
+    idle(&mut e);
+    idle(&mut e);
+    let status = app(&e).status.clone();
+    assert!(status.starts_with("The game holds at step "), "{status}");
+}

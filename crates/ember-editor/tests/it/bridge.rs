@@ -271,10 +271,24 @@ fn the_tools_are_described_and_none_reaches_a_shell_or_a_file() {
             "read_output",
             "play_game",
             "stop_game",
+            "start_task",
+            "review_changes",
+            "check_scripts",
+            "set_breakpoints",
+            "debug_state",
+            "debug_step",
+            "debug_eval",
+            "save_replay",
+            "open_replay",
+            "seek",
+            "pause_game",
+            "play_frames",
+            "test_game",
             "game_console",
             "measure_game",
             "undo",
             "redo",
+            "skeleton_change",
             "animation_read",
             "animation_change",
             "sound_read",
@@ -685,10 +699,22 @@ fn play_the_console_and_stop_through_the_bridge() {
             .contains("running game")
     );
 
+    // One picture from elsewhere, with the shapes: then as it was.
+    let look = json!({ "shapes": true, "camera": { "x": 500, "y": 40, "zoom": 2 } });
+    let picture = tool(&mut e, &sessions, "viewport_picture", look.clone());
+    assert_eq!(picture["content"][0]["type"], "image", "{picture}");
+    for _ in 0..2 {
+        e.process(1.0 / 60.0);
+        e.draw();
+    }
+    assert!(app(&e).free_camera().is_none() && !app(&e).shows_shapes());
+
     let status = text(&tool(&mut e, &sessions, "stop_game", json!({})));
     assert_eq!(status["playing"], false);
     assert!(!app(&e).is_playing());
     assert!(matches!(app(&e).output.last(), Some(OutputLine::Info(t)) if t.contains("Stop")));
+    let no = tool(&mut e, &sessions, "viewport_picture", look);
+    assert_eq!(no["isError"], true, "nothing plays");
 }
 
 #[test]
@@ -788,4 +814,717 @@ fn the_animation_tools_change_a_file_and_read_it_back() {
     let r = text(&tool(&mut e, &sessions, "animation_read", args));
     assert_eq!(r["m"]["states"]["a"]["animation"], "hop");
     assert_eq!(r["m"]["transitions"][0]["when"][0][0], "go");
+}
+
+#[test]
+fn a_character_is_rigged_with_the_skeleton_tool() {
+    let sessions = temp("rig-sessions");
+    let mut e = editor(&sessions);
+    bridge_on(&mut e);
+    let dir = app(&e).doc.path().unwrap().parent().unwrap().to_path_buf();
+    let file = std::fs::File::create(dir.join("strip.png")).unwrap();
+    let mut png = png::Encoder::new(file, 80, 16);
+    png.set_color(png::ColorType::Rgba);
+    png.set_depth(png::BitDepth::Eight);
+    png.write_header()
+        .unwrap()
+        .write_image_data(&[255; 80 * 16 * 4])
+        .unwrap();
+    let code = r#"
+        editor.add("Skeleton2D", { name = "Hero" })
+        editor.add("Bone2D", { parent = "Hero", name = "Arm" })
+        editor.add("Sprite", { parent = "Hero", name = "Art" })
+        editor.set("Hero/Art", "texture", "strip.png")
+    "#;
+    let r = text(&tool(
+        &mut e,
+        &sessions,
+        "run_luau",
+        json!({ "code": code }),
+    ));
+    assert_eq!(r["error"], Value::Null, "{r}");
+    for args in [
+        json!({ "op": "save_skin", "node": "Hero", "name": "plain \"one\"" }),
+        json!({ "op": "make_mesh", "node": "Hero/Art", "spacing": 8 }),
+        json!({ "op": "paint_weight", "node": "Hero/Art", "bone": "Arm",
+                "x": 10, "y": 8, "radius": 6, "amount": 1 }),
+    ] {
+        let r = text(&tool(&mut e, &sessions, "skeleton_change", args));
+        assert_eq!(r["error"], Value::Null, "{r}");
+    }
+    let r = tool(
+        &mut e,
+        &sessions,
+        "skeleton_change",
+        json!({ "op": "make_mesh" }),
+    );
+    assert_eq!(r["isError"], true, "{r}");
+}
+
+/// An editor on a copy of the platformer template, its bridge on.
+fn platformer(sessions: &Path) -> Editor {
+    let dir = temp("platformer");
+    let template = Path::new(env!("CARGO_MANIFEST_DIR")).join("templates/platformer");
+    for rel in [
+        "game.eproject",
+        "actions.ron",
+        "uid_registry.ron",
+        "scenes/main.escene",
+        "scripts/player.luau",
+        "tiles/ground.etileset",
+    ] {
+        std::fs::create_dir_all(dir.join(rel).parent().unwrap()).unwrap();
+        std::fs::copy(template.join(rel), dir.join(rel)).unwrap();
+    }
+    for entry in std::fs::read_dir(template.join("tiles")).unwrap() {
+        let from = entry.unwrap().path();
+        std::fs::copy(&from, dir.join("tiles").join(from.file_name().unwrap())).unwrap();
+    }
+    let doc = Document::open_with(
+        dir.join("scenes/main.escene"),
+        ember_scene::builtin_classes(),
+        AssetServer::new(&dir).unwrap(),
+    )
+    .unwrap();
+    let actions = std::fs::read_to_string(dir.join("actions.ron")).unwrap();
+    let actions = ember_input::ActionMap::from_ron(&actions).unwrap();
+    let mut app = EditorApp::new(doc)
+        .with_project(dir, "Platformer".into())
+        .with_action_map(Some(actions));
+    app.bridge.at = Some(SessionAt::In(sessions.to_path_buf()));
+    let mut e = SceneLoop::new(
+        build_app_tree(app),
+        MockRenderer::new(),
+        MockAudio::new(),
+        Rect::new(0.0, 0.0, 1100.0, 700.0),
+    );
+    assert!(e.init());
+    e.draw();
+    settle(&mut e);
+    bridge_on(&mut e);
+    e
+}
+
+fn player(e: &mut Editor, sessions: &Path) -> String {
+    let code = r#"local p = tree.find("Player").position print(p.x, p.y)"#;
+    let r = text(&tool(e, sessions, "game_console", json!({ "code": code })));
+    r["printed"].to_string()
+}
+
+#[test]
+fn an_ai_plays_exact_frames_and_the_same_input_gives_the_same_place() {
+    let sessions = temp("frames-sessions");
+    let mut e = platformer(&sessions);
+    let r = tool(&mut e, &sessions, "play_frames", json!({ "frames": 5 }));
+    assert_eq!(r["isError"], true, "not playing yet: {r}");
+
+    let mut runs = Vec::new();
+    for _ in 0..2 {
+        tool(&mut e, &sessions, "play_game", json!({ "held": true }));
+        // Held: editor frames do not move the game.
+        for _ in 0..10 {
+            step(&mut e);
+        }
+        let landed = text(&tool(
+            &mut e,
+            &sessions,
+            "play_frames",
+            json!({ "frames": 60, "fast": true }),
+        ));
+        assert_eq!(landed["ran"], 60, "{landed}");
+        assert_eq!(landed["step"], 60, "exactly 60 steps: {landed}");
+        assert_eq!(landed["held"], true);
+        let start = player(&mut e, &sessions);
+        let r = tool(
+            &mut e,
+            &sessions,
+            "play_frames",
+            json!({ "frames": 30, "input": "1 hold right 20\n5 tap jump" }),
+        );
+        assert_ne!(r["isError"], true, "{r}");
+        let moved = player(&mut e, &sessions);
+        assert_ne!(start, moved);
+        runs.push((start, moved));
+        tool(&mut e, &sessions, "stop_game", json!({}));
+    }
+    assert_eq!(runs[0], runs[1]);
+
+    let bad = tool(&mut e, &sessions, "play_frames", json!({ "frames": 0 }));
+    assert_eq!(bad["isError"], true);
+    tool(&mut e, &sessions, "play_game", json!({ "held": true }));
+    let bad = tool(
+        &mut e,
+        &sessions,
+        "play_frames",
+        json!({ "frames": 5, "input": "1 tap jmup" }),
+    );
+    assert!(bad["content"][0]["text"].as_str().unwrap().contains("jmup"));
+
+    // The Run menu's Step Ten, and F8, run that many steps.
+    app_mut(&mut e).request(EditorCommand::StepGame);
+    settle(&mut e);
+    let r = text(&tool(
+        &mut e,
+        &sessions,
+        "play_frames",
+        json!({ "frames": 1 }),
+    ));
+    assert_eq!(r["step"], 2, "{r}");
+    assert!(output(&e).iter().any(|l| l.contains("Play 1 frames")));
+}
+
+#[test]
+fn f7_takes_the_game_back_from_an_ai_and_it_is_told() {
+    let sessions = temp("f7-sessions");
+    let mut e = platformer(&sessions);
+    tool(&mut e, &sessions, "play_game", json!({ "held": true }));
+    let server = Server::new(Connect::Sessions(sessions.clone()));
+    let hello = json!({ "jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {
+        "protocolVersion": "2025-06-18", "capabilities": {}, "clientInfo": { "name": "test-client", "version": "1" } } });
+    let lines = [hello, call("play_frames", json!({ "frames": 600 }))];
+    let worker = std::thread::spawn(move || {
+        let mut server = server;
+        lines
+            .iter()
+            .filter_map(|l| server.handle(&l.to_string()))
+            .last()
+            .unwrap()
+    });
+    let mut frames = 0;
+    while !worker.is_finished() {
+        // The user's keys do not reach the game; F7 reaches the editor.
+        let mut input = Input::default();
+        if app(&e).status.contains("is playing:") {
+            frames += 1;
+            if frames == 10 {
+                input.keys_pressed = vec![ember_input::Key::F7];
+            }
+        }
+        e.set_input(input);
+        e.process(1.0 / 60.0);
+        e.draw();
+        std::thread::sleep(Duration::from_millis(1));
+    }
+    let answer: Value = serde_json::from_str(&worker.join().unwrap()).unwrap();
+    let r = text(&answer["result"]);
+    assert_eq!(r["interrupted"], "the user pressed F7", "{r}");
+    assert_eq!(r["held"], true);
+    assert!(r["ran"].as_u64().unwrap() < 30, "{r}");
+}
+
+use ember_ui::prelude::Control as _;
+
+/// The button that reads `text` and is on screen.
+fn button(e: &Editor, text: &str) -> Option<ember_scene::NodeId> {
+    let mut all = vec![e.tree.root().unwrap()];
+    while let Some(id) = all.pop() {
+        let node = e.tree.get(id).unwrap().as_any();
+        if node
+            .downcast_ref::<ember_ui::Panel>()
+            .is_some_and(|p| !p.base().visible)
+        {
+            continue;
+        }
+        all.extend(e.tree.children(id));
+        if node
+            .downcast_ref::<ember_ui::Button>()
+            .is_some_and(|b| b.base().visible && b.text == text)
+        {
+            return Some(id);
+        }
+    }
+    None
+}
+
+fn click(e: &mut Editor, text: &str) {
+    let id = button(e, text).unwrap_or_else(|| panic!("no button {text}: {}", app(e).status));
+    let node = e.tree.get(id).unwrap().as_any();
+    let r = node.downcast_ref::<ember_ui::Button>().unwrap().rect();
+    let pos = glam::Vec2::new(r.x + r.w * 0.5, r.y + r.h * 0.5);
+    for down in [true, false] {
+        e.set_input(Input {
+            mouse_pos: pos,
+            mouse_left_pressed: down,
+            mouse_left_down: down,
+            mouse_left_released: !down,
+            ..Input::default()
+        });
+        e.process(1.0 / 60.0);
+        e.draw();
+    }
+    settle(e);
+}
+
+/// What an AI changes in the test game: the scene (saved), a new
+/// animation file, and a script written with its own tools.
+fn a_task(e: &mut Editor, sessions: &Path) -> PathBuf {
+    let dir = app(e).doc.path().unwrap().parent().unwrap().to_path_buf();
+    let r = text(&tool(
+        e,
+        sessions,
+        "start_task",
+        json!({ "reason": "a second life" }),
+    ));
+    assert_eq!(r["task"], "a second life", "{r}");
+    let code = r#"editor.add("Node2D", { name = "Extra" }) editor.save()"#;
+    let r = text(&tool(e, sessions, "run_luau", json!({ "code": code })));
+    assert_eq!(r["error"], Value::Null, "{r}");
+    let r = tool(
+        e,
+        sessions,
+        "animation_change",
+        json!({ "op": "set", "file": "moves.eanim", "name": "bob", "length": 1.0 }),
+    );
+    assert_ne!(r["isError"], true, "{r}");
+    std::fs::write(dir.join("scripts/main.luau"), "export = { lives = 4 }\n").unwrap();
+    dir
+}
+
+#[test]
+fn reject_all_puts_back_what_an_ai_changed_and_restore_brings_it_again() {
+    let sessions = temp("review-sessions");
+    let mut e = editor(&sessions);
+    bridge_on(&mut e);
+    let dir = app(&e).doc.path().unwrap().parent().unwrap().to_path_buf();
+    let read = |rel: &str| std::fs::read_to_string(dir.join(rel)).ok();
+    let before = [
+        read("main.escene"),
+        read("scripts/main.luau"),
+        read("moves.eanim"),
+    ];
+    a_task(&mut e, &sessions);
+    let after = [
+        read("main.escene"),
+        read("scripts/main.luau"),
+        read("moves.eanim"),
+    ];
+    assert!(before.iter().zip(&after).all(|(a, b)| a != b));
+
+    let r = text(&tool(&mut e, &sessions, "review_changes", json!({})));
+    let files = r["task"]["files"].as_array().unwrap();
+    assert_eq!(files.len(), 3, "{r}");
+    assert!(
+        r.to_string().contains("Root/Extra") || r.to_string().contains("Extra"),
+        "{r}"
+    );
+    let luau = text(&tool(
+        &mut e,
+        &sessions,
+        "run_luau",
+        json!({ "code": "print(#editor.changes().files)" }),
+    ));
+    assert!(luau["printed"].to_string().contains('3'), "{luau}");
+
+    click(&mut e, "AI · 3 changes");
+    click(&mut e, "Reject all");
+    let now = [
+        read("main.escene"),
+        read("scripts/main.luau"),
+        read("moves.eanim"),
+    ];
+    assert_eq!(now, before);
+    assert!(app(&e).doc.find("Extra").is_none(), "the screen too");
+    assert!(!app(&e).doc.is_dirty());
+
+    click(&mut e, "Restore");
+    let now = [
+        read("main.escene"),
+        read("scripts/main.luau"),
+        read("moves.eanim"),
+    ];
+    assert_eq!(now, after);
+    assert!(app(&e).doc.find("Extra").is_some());
+    click(&mut e, "Close");
+}
+
+#[test]
+fn keep_leaves_the_changes_and_the_ai_is_told() {
+    let sessions = temp("keep-sessions");
+    let mut e = editor(&sessions);
+    bridge_on(&mut e);
+    let dir = a_task(&mut e, &sessions);
+    tool(&mut e, &sessions, "review_changes", json!({}));
+    click(&mut e, "AI · 3 changes");
+    click(&mut e, "Keep all");
+    assert!(app(&e).doc.find("Extra").is_some());
+    assert!(dir.join("moves.eanim").is_file());
+    let r = text(&tool(&mut e, &sessions, "review_changes", json!({})));
+    assert_eq!(r["task"], Value::Null, "{r}");
+    assert_eq!(r["review"], "the user kept your changes", "{r}");
+}
+
+#[test]
+fn a_file_the_user_saved_too_survives_reject_all_and_a_read_leaves_no_task() {
+    let sessions = temp("yours-sessions");
+    let mut e = editor(&sessions);
+    bridge_on(&mut e);
+    // Looking is no task.
+    tool(
+        &mut e,
+        &sessions,
+        "run_luau",
+        json!({ "code": "print(editor.scene())" }),
+    );
+    let r = text(&tool(&mut e, &sessions, "review_changes", json!({})));
+    assert_eq!(r["task"], Value::Null, "{r}");
+
+    let dir = a_task(&mut e, &sessions);
+    // The user edits the open scene and saves it.
+    let code = r#"editor.add("Node2D", { name = "Mine" })"#;
+    tool(&mut e, &sessions, "run_luau", json!({ "code": code }));
+    app_mut(&mut e).request(EditorCommand::Save);
+    settle(&mut e);
+    let r = text(&tool(&mut e, &sessions, "review_changes", json!({})));
+    assert!(r.to_string().contains("\"you_saved\":true"), "{r}");
+    let saved = std::fs::read_to_string(dir.join("main.escene")).unwrap();
+    click(&mut e, "AI · 3 changes");
+    click(&mut e, "Reject all");
+    assert_eq!(
+        std::fs::read_to_string(dir.join("main.escene")).unwrap(),
+        saved
+    );
+    assert!(!dir.join("moves.eanim").exists());
+}
+
+#[test]
+fn an_unsaved_change_is_rejected_on_screen_and_the_users_own_unsaved_work_stays() {
+    let sessions = temp("unsaved-sessions");
+    let mut e = editor(&sessions);
+    bridge_on(&mut e);
+    // The user's own, not saved: there before the task.
+    let add =
+        |name: &str| json!({ "code": format!("editor.add(\"Node2D\", {{ name = \"{name}\" }})") });
+    tool(&mut e, &sessions, "run_luau", add("Mine"));
+    click(&mut e, "AI · 1 change");
+    click(&mut e, "Keep all");
+    tool(&mut e, &sessions, "run_luau", add("Theirs"));
+    click(&mut e, "AI · 1 change");
+    click(&mut e, "Reject all");
+    assert!(app(&e).doc.find("Theirs").is_none());
+    assert!(app(&e).doc.find("Mine").is_some());
+    assert!(app(&e).doc.is_dirty(), "still not saved");
+}
+
+/// The user's own node, added by hand while a task runs.
+fn by_hand(e: &mut Editor) {
+    let root = app(e).doc.root();
+    app_mut(e).select(Some(root));
+    app_mut(e).request(EditorCommand::Add("Shape2D"));
+    settle(e);
+    assert!(app(e).doc.find("Shape2D").is_some(), "{}", app(e).status);
+}
+
+#[test]
+fn reject_all_leaves_the_users_unsaved_work_in_the_scene() {
+    let sessions = temp("mixed-sessions");
+    let mut e = editor(&sessions);
+    bridge_on(&mut e);
+    let dir = app(&e).doc.path().unwrap().parent().unwrap().to_path_buf();
+    tool(
+        &mut e,
+        &sessions,
+        "start_task",
+        json!({ "reason": "a file" }),
+    );
+    std::fs::write(dir.join("theirs.txt"), "1").unwrap();
+    by_hand(&mut e);
+    let r = text(&tool(&mut e, &sessions, "review_changes", json!({})));
+    assert!(r.to_string().contains("\"you_saved\":true"), "{r}");
+    click(&mut e, "AI · 2 changes");
+    click(&mut e, "Reject all");
+    assert!(!dir.join("theirs.txt").exists());
+    assert!(app(&e).doc.find("Shape2D").is_some());
+    assert!(app(&e).doc.can_undo());
+}
+
+#[test]
+fn restore_keeps_what_the_user_did_since_the_reject() {
+    let sessions = temp("since-sessions");
+    let mut e = editor(&sessions);
+    bridge_on(&mut e);
+    let dir = a_task(&mut e, &sessions);
+    tool(&mut e, &sessions, "review_changes", json!({}));
+    click(&mut e, "AI · 3 changes");
+    click(&mut e, "Reject all");
+    by_hand(&mut e);
+    app_mut(&mut e).request(EditorCommand::Save);
+    settle(&mut e);
+    std::fs::write(dir.join("scripts/main.luau"), "-- mine\n").unwrap();
+    click(&mut e, "Restore");
+    assert!(app(&e).doc.find("Shape2D").is_some());
+    assert!(app(&e).doc.find("Extra").is_none());
+    let luau = std::fs::read_to_string(dir.join("scripts/main.luau")).unwrap();
+    assert_eq!(luau, "-- mine\n");
+    assert!(dir.join("moves.eanim").is_file(), "the rest is restored");
+    assert!(app(&e).status.contains("main.escene"), "{}", app(&e).status);
+}
+
+#[test]
+fn two_rejects_are_both_restored() {
+    let sessions = temp("two-sessions");
+    let mut e = editor(&sessions);
+    bridge_on(&mut e);
+    let dir = a_task(&mut e, &sessions);
+    tool(&mut e, &sessions, "review_changes", json!({}));
+    click(&mut e, "AI · 3 changes");
+    // The one looked at, then the next.
+    for _ in 0..3 {
+        click(&mut e, "Reject");
+    }
+    assert!(!dir.join("moves.eanim").exists());
+    assert!(app(&e).doc.find("Extra").is_none());
+    click(&mut e, "Restore");
+    assert!(dir.join("moves.eanim").is_file());
+    let luau = std::fs::read_to_string(dir.join("scripts/main.luau")).unwrap();
+    assert_eq!(luau, "export = { lives = 4 }\n");
+    assert!(app(&e).doc.find("Extra").is_some());
+}
+
+#[test]
+fn a_scene_opened_during_a_task_is_reviewed_and_put_back_in_place() {
+    let sessions = temp("other-sessions");
+    let mut e = editor(&sessions);
+    bridge_on(&mut e);
+    let dir = app(&e).doc.path().unwrap().parent().unwrap().to_path_buf();
+    let other = "(format: 1, uid: \"uid://other\", nodes: [(name: \"Other\", class: \"Node2D\")])";
+    std::fs::write(dir.join("other.escene"), other).unwrap();
+    let code = r#"scene("other.escene") editor.add("Node2D", { name = "New" })"#;
+    let r = text(&tool(
+        &mut e,
+        &sessions,
+        "run_luau",
+        json!({ "code": code }),
+    ));
+    assert_eq!(r["error"], Value::Null, "{r}");
+    settle(&mut e);
+    let r = text(&tool(&mut e, &sessions, "review_changes", json!({})));
+    assert!(r.to_string().contains("other.escene"), "{r}");
+    click(&mut e, "AI · 1 change");
+    click(&mut e, "Reject all");
+    assert!(app(&e).doc.path().unwrap().ends_with("other.escene"));
+    assert!(app(&e).doc.find("New").is_none());
+}
+
+#[test]
+fn a_held_game_is_rewound_replayed_saved_and_opened_again() {
+    let sessions = temp("replay-sessions");
+    let mut e = editor(&sessions);
+    bridge_on(&mut e);
+    tool(&mut e, &sessions, "play_game", json!({}));
+    for _ in 0..90 {
+        step(&mut e);
+    }
+    tool(&mut e, &sessions, "pause_game", json!({}));
+    let player = |e: &Editor| {
+        let play = app(e).play_session().unwrap();
+        ember_scene::replay::fingerprint(play.tree())
+    };
+    let run = app(&e).play_session().unwrap().recorded_frames();
+    let end = player(&e);
+    // Save, then drag the bar back to its start and to its end.
+    click(&mut e, "Save replay");
+    assert!(
+        app(&e).status.starts_with("Saved replays/replay-1"),
+        "{}",
+        app(&e).status
+    );
+    let bar = time_bar(&e);
+    drag(&mut e, bar.x + 1.0, bar);
+    let play = app(&e).play_session().unwrap();
+    assert!(play.replay_position().unwrap().0 < 3, "rewound");
+    drag(&mut e, bar.x + bar.w - 0.1, bar);
+    // A slow machine takes several editor frames to get there.
+    for _ in 0..500 {
+        let at = app(&e).play_session().and_then(|p| p.replay_position());
+        if at == Some((run, run)) {
+            break;
+        }
+        step(&mut e);
+    }
+    let play = app(&e).play_session().unwrap();
+    assert_eq!(play.replay_position(), Some((run, run)));
+    assert_eq!(play.replay_differs(), None);
+    assert_eq!(player(&e), end, "the same places again");
+    // A client saves, seeks in it and opens it again.
+    let saved = answer(&mut e, &sessions, "save_replay", json!({ "name": "mine" }));
+    assert_eq!(saved["saved"], "replays/mine.ereplay", "{saved}");
+    let half = answer(&mut e, &sessions, "seek", json!({ "step": 40 }));
+    assert_eq!(half["step"], 40, "{half}");
+    let listed = answer(&mut e, &sessions, "open_replay", json!({}));
+    assert_eq!(listed["replays"][0], "mine.ereplay", "{listed}");
+    let opened = answer(&mut e, &sessions, "open_replay", json!({ "name": "mine" }));
+    assert_eq!(opened["frame"], 0, "{opened}");
+    let there = answer(&mut e, &sessions, "seek", json!({ "step": 100000 }));
+    assert_eq!(there["frame"], run, "{there}");
+    assert_eq!(player(&e), end);
+    click(&mut e, "Play from here");
+    let play = app(&e).play_session().unwrap();
+    assert_eq!(play.replay_position(), None);
+    assert!(!app(&e).paused);
+}
+
+/// An opened replay stepped with F8 prints what the game prints.
+#[test]
+fn stepping_an_opened_replay_prints() {
+    let sessions = temp("replay-steps");
+    let mut e = editor(&sessions);
+    bridge_on(&mut e);
+    let root = app(&e).files_root().unwrap();
+    std::fs::write(
+        root.join("scripts/main.luau"),
+        "function ready(self)\n  self.n = 0\nend\nfunction process(self, dt)\n  self.n += 1\n  if self.n == 5 then print('five') end\nend\n",
+    )
+    .unwrap();
+    tool(&mut e, &sessions, "play_game", json!({}));
+    for _ in 0..30 {
+        step(&mut e);
+    }
+    answer(&mut e, &sessions, "save_replay", json!({ "name": "run" }));
+    answer(&mut e, &sessions, "open_replay", json!({ "name": "run" }));
+    let fives = |e: &Editor| app(e).output.iter().filter(|l| l.text() == "five").count();
+    let before = fives(&e);
+    for _ in 0..8 {
+        e.set_input(Input {
+            keys_pressed: vec![ember_input::Key::F8],
+            ..Input::default()
+        });
+        e.process(1.0 / 60.0);
+        e.draw();
+        settle(&mut e);
+    }
+    assert_eq!(fives(&e), before + 1, "{:?}", app(&e).output);
+}
+
+fn time_bar(e: &Editor) -> Rect {
+    let mut all = vec![e.tree.root().unwrap()];
+    while let Some(id) = all.pop() {
+        all.extend(e.tree.children(id));
+        let node = e.tree.get(id).unwrap().as_any();
+        if let Some(bar) = node.downcast_ref::<ember_editor::app::molecules::TimeTrack>() {
+            use ember_ui::prelude::Control as _;
+            if bar.rect().w > 60.0 {
+                return bar.rect();
+            }
+        }
+    }
+    panic!("no time bar");
+}
+
+/// Press on the bar at `x`, let the editor catch up, and let go.
+fn drag(e: &mut Editor, x: f32, bar: Rect) {
+    let pos = glam::Vec2::new(x, bar.y + bar.h * 0.5);
+    for (pressed, down) in [(true, true), (false, true), (false, false)] {
+        e.set_input(Input {
+            mouse_pos: pos,
+            mouse_left_pressed: pressed,
+            mouse_left_down: down,
+            mouse_left_released: !down,
+            ..Input::default()
+        });
+        e.process(1.0 / 60.0);
+        e.draw();
+    }
+    settle(e);
+}
+
+/// A tool's answer, as the JSON it wrote.
+/// ADR-163: a wrong value found with the tools alone, no `print` added.
+#[test]
+fn a_client_stops_the_game_and_reads_what_is_wrong() {
+    let sessions = temp("sessions");
+    let mut e = editor(&sessions);
+    bridge_on(&mut e);
+    let root = app(&e).files_root().unwrap();
+    std::fs::write(
+        root.join("scripts/main.luau"),
+        "function ready(self)\n  self.hp = 10\nend\nfunction process(self, dt)\n  local hit = self.hp * 2\n  self.hp -= hit\nend\n",
+    )
+    .unwrap();
+
+    let set = answer(
+        &mut e,
+        &sessions,
+        "set_breakpoints",
+        json!({ "path": "scripts/main.luau", "breakpoints": [6] }),
+    );
+    assert_eq!(
+        set["breakpoints"]["scripts/main.luau"][0]["line"], 6,
+        "{set}"
+    );
+    tool(&mut e, &sessions, "play_game", json!({}));
+    for _ in 0..3 {
+        step(&mut e);
+    }
+    let state = answer(&mut e, &sessions, "debug_state", json!({}));
+    assert_eq!(state["stopped"], true, "{state}");
+    assert_eq!(state["stack"][0]["line"], 6);
+    assert_eq!(state["stack"][0]["function"], "process");
+    let hit = state["stack"][0]["locals"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|v| v["name"] == "hit")
+        .unwrap();
+    assert_eq!(hit["value"], "20", "{state}");
+    assert_eq!(state["self"][0]["name"], "hp", "{state}");
+    let asked = answer(
+        &mut e,
+        &sessions,
+        "debug_eval",
+        json!({ "expression": "self.hp - hit" }),
+    );
+    assert_eq!(asked["value"], "-10");
+    let console = answer(
+        &mut e,
+        &sessions,
+        "game_console",
+        json!({ "code": "self.hp" }),
+    );
+    assert_eq!(console["value"], "10", "{console}");
+    let status = answer(&mut e, &sessions, "editor_status", json!({}));
+    assert_eq!(status["stopped_at"]["line"], 6, "{status}");
+    let refused = tool(&mut e, &sessions, "play_frames", json!({ "frames": 2 }));
+    assert_eq!(refused["isError"], true, "{refused}");
+
+    let next = answer(&mut e, &sessions, "debug_step", json!({ "action": "over" }));
+    assert_eq!(next["stack"][0]["line"], 7, "{next}");
+    let ended = answer(&mut e, &sessions, "debug_step", json!({ "action": "stop" }));
+    assert_eq!(ended["playing"], false, "{ended}");
+
+    // Fast frames end at a breakpoint and say so.
+    tool(
+        &mut e,
+        &sessions,
+        "set_breakpoints",
+        json!({
+            "path": "scripts/main.luau",
+            "breakpoints": [{ "line": 6, "condition": "(function() self.n = (self.n or 0) + 1 return self.n > 12 end)()" }]
+        }),
+    );
+    tool(&mut e, &sessions, "play_game", json!({}));
+    let fast = answer(
+        &mut e,
+        &sessions,
+        "play_frames",
+        json!({ "frames": 40, "fast": true }),
+    );
+    assert!(fast["ran"].as_u64().unwrap() < 40, "{fast}");
+    assert!(
+        fast["interrupted"].to_string().contains("breakpoint"),
+        "{fast}"
+    );
+    answer(&mut e, &sessions, "debug_step", json!({ "action": "stop" }));
+
+    // An editor script sets them too.
+    app_mut(&mut e).run_console(
+        "editor.breakpoints(\"scripts/main.luau\", { 5, 6 })",
+        &mut MockRenderer::new(),
+    );
+    assert_eq!(app(&e).breakpoints()["scripts/main.luau"].len(), 2);
+}
+
+fn answer(e: &mut Editor, sessions: &Path, name: &str, args: Value) -> Value {
+    let reply = tool(e, sessions, name, args);
+    let text = reply["content"][0]["text"].as_str().unwrap_or_default();
+    serde_json::from_str(text).unwrap_or_else(|_| panic!("{reply}"))
 }

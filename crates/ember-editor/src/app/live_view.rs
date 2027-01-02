@@ -375,11 +375,6 @@ impl LiveInspector {
         f.reset.filter(|_| f.mark == Mark::Changed)
     }
 
-    /// Is `id` one of the value fields (typing in it takes the keys)?
-    pub fn owns_field(&self, id: NodeId) -> bool {
-        id == self.ui.color.hex || self.fields.iter().any(|f| f.fields().contains(&id))
-    }
-
     /// Show `node` (`None`: nothing, or `gone`), rebuilding the rows
     /// when the node or its values' shape changed, else updating them
     /// in place, but never the `focused` field.
@@ -586,7 +581,7 @@ impl LiveInspector {
     /// The popups or a scrub has Escape.
     pub fn takes_escape(tree: &NodeTree, id: NodeId) -> bool {
         tree.get_as::<LiveInspector>(id)
-            .is_some_and(|l| l.ui.busy(tree))
+            .is_some_and(|l| l.ui.busy(tree) || l.ui.typed(&l.fields))
     }
 }
 
@@ -692,15 +687,15 @@ impl LiveView {
 impl EditorApp {
     /// Pick mode is on (ADR-106): clicks in the game view pick a node.
     pub fn picking(&self) -> bool {
-        self.live.picking && self.play.is_some()
+        self.live.picking && self.game_here()
     }
 
     /// Turn pick mode on or off (the Pick button over the game view).
     pub fn set_picking(&mut self, on: bool) {
-        self.live.picking = on && self.play.is_some();
+        self.live.picking = on && self.game_here();
         self.status = if self.live.picking {
             "Pick: click a node in the game to inspect it. Pick again to play with the mouse".into()
-        } else if self.play.is_some() {
+        } else if self.game_here() {
             "The mouse is the game's again (Cmd or Ctrl+click still picks)".into()
         } else {
             self.status.clone()
@@ -790,7 +785,7 @@ impl EditorApp {
 
     /// Show the running tree in the Scene tab, or the scene's again.
     pub fn live_tree(&mut self, on: bool) {
-        self.live.tree_on = on && self.play.is_some();
+        self.live.tree_on = on && self.game_here();
         self.live.dirty = true;
         self.status = if self.live.tree_on {
             "The running tree: click a node to see its values as it runs".into()
@@ -890,19 +885,13 @@ impl EditorApp {
         report
     }
 
-    /// The live inspector has a value field in focus: its keys are not
-    /// the game's.
-    pub(super) fn live_focused(&self, tree: &mut NodeTree) -> bool {
-        let (Some(panels), Some(panel)) = (self.panels, self.live.panel) else {
-            return false;
-        };
-        if !self.live.on {
-            return false;
-        }
-        let focused = node_mut::<UiRoot>(tree, panels.ui_root).and_then(|r| r.focused());
-        focused.is_some_and(|f| {
-            node_mut::<LiveInspector>(tree, panel).is_some_and(|l| l.owns_field(f))
-        })
+    /// A text field of the editor has the focus, such as a live value, a
+    /// new group's name or a filter: its keys are not the game's.
+    pub(super) fn field_focused(&self, tree: &NodeTree) -> bool {
+        self.panels
+            .and_then(|p| tree.get_as::<UiRoot>(p.ui_root))
+            .and_then(|r| r.focused())
+            .is_some_and(|f| tree.get_as::<TextInput>(f).is_some() && super::is_shown(tree, f))
     }
 
     /// Each Play frame: carry out what the Game tree and the live
@@ -1015,7 +1004,7 @@ impl EditorApp {
             self.live.dirty = true;
             // Playing the open scene: the selection as it runs, ready
             // for the live inspector once it is asked for.
-            if running && self.play.is_some() {
+            if running && self.game_here() {
                 let path = self.selected.map(|id| self.node_path(id));
                 let found = path.and_then(|path| self.live_find(&path));
                 let maps = found
@@ -1029,7 +1018,7 @@ impl EditorApp {
                 }
             }
         }
-        let front = self.play.is_some();
+        let front = self.game_here();
         self.live.on = front;
         let want = (
             front && self.live.tree_on,

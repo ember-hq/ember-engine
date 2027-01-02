@@ -120,7 +120,15 @@ impl EditorApp {
             }
         }
         for call in calls {
-            if let Some(reply) = self.bridge_call(&call, ctx) {
+            let began = match self.before_change(&call) {
+                Ok(began) => began,
+                Err(e) => {
+                    let _ = call.reply.send(Err(e));
+                    continue;
+                }
+            };
+            if let Some(mut reply) = self.bridge_call(&call, ctx) {
+                self.after_change(&call, began, &mut reply);
                 let _ = call.reply.send(reply);
             }
         }
@@ -138,12 +146,9 @@ impl EditorApp {
         let chip = self.bridge.bridge.as_ref().map(|b| {
             let clients = b.clients();
             match clients.as_slice() {
-                [] => (format!("●  Bridge on · {}", b.token), false),
-                [one] => (format!("●  {one} connected · {}", b.token), true),
-                many => (
-                    format!("●  {} clients connected · {}", many.len(), b.token),
-                    true,
-                ),
+                [] => (format!("●  Bridge · {}", b.token), false),
+                [one] => (format!("●  {one}"), true),
+                many => (format!("●  {} clients", many.len()), true),
             }
         });
         let text = chip.as_ref().map(|(t, _)| t.clone());
@@ -159,6 +164,13 @@ impl EditorApp {
         if let Some((text, connected)) = &chip {
             set_button(tree, menu.bridge, text);
             if let Some(b) = node_mut::<Button>(tree, menu.bridge) {
+                let token = self.bridge.bridge.as_ref().map_or("", |b| &b.token);
+                let how = if *connected {
+                    "Connected"
+                } else {
+                    "Waiting for an AI"
+                };
+                b.base_mut().tooltip = format!("{how} · {token}. Click to turn the bridge off.");
                 b.tint = Some(if *connected {
                     CONNECTED
                 } else {
@@ -226,11 +238,16 @@ impl EditorApp {
         };
         Some(match call.op.as_str() {
             "status" => Ok(self.bridge_status()),
+            "set_breakpoints" | "debug_state" | "debug_step" | "debug_eval" => {
+                let canvas = game_canvas(self.viewport, &self.layout);
+                let mut rendering = ember_servers::Canvas::new(ctx.render(), canvas);
+                self.bridge_debug(&call.op, args, who, &mut rendering)
+            }
             "tree" => self.bridge_tree(args),
             "inspect" => self.bridge_inspect(args),
             "selection" => Ok(json!({ "selection": self.selection_paths() })),
             "select" => self.bridge_select(args, who),
-            "run_luau" if self.play.is_some() => editing().map(|()| Value::Null),
+            "run_luau" if self.game_here() => editing().map(|()| Value::Null),
             "run_luau" => self.bridge_luau(args, who, ctx),
             "animation_read" if args["machines"] == true => {
                 self.bridge_animation(args, "machines", who)
@@ -239,13 +256,18 @@ impl EditorApp {
             "animation_change" => {
                 let op = args["op"].as_str().unwrap_or_default();
                 match op {
-                    "set" | "remove" | "set_key" | "remove_key" | "move_key" | "set_machine"
-                    | "remove_machine" => self.bridge_animation(args, op, who),
-                    _ => Err("`op` is set, remove, set_key, remove_key, move_key, \
+                    "set" | "remove" | "rename" | "set_key" | "remove_key" | "move_key"
+                    | "set_machine" | "remove_machine" => self.bridge_animation(args, op, who),
+                    _ => Err(
+                        "`op` is set, remove, rename, set_key, remove_key, move_key, \
                          set_machine or remove_machine"
-                        .into()),
+                            .into(),
+                    ),
                 }
             }
+            "skeleton_change" if self.game_here() => editing().map(|()| Value::Null),
+            "skeleton_change" => skeleton_luau(args)
+                .and_then(|code| self.bridge_luau(&json!({ "code": code }), who, ctx)),
             "sound_read" => self.bridge_sound(args, "read", who),
             "sound_change" => {
                 let op = args["op"].as_str().unwrap_or_default();
@@ -260,7 +282,61 @@ impl EditorApp {
                 }
             }
             "console" => self.bridge_console(args, who, ctx),
+            "pause" => self.bridge_pause(args, who),
+            "start_task" => self.bridge_start_task(args, who),
+            "review" => self.bridge_review(),
+            "check_scripts" => self.bridge_check_scripts(args),
+            "save_replay" => self.bridge_save_replay(args),
+            "open_replay" => self.bridge_open_replay(args, ctx.render()),
+            "seek" => self.bridge_seek(args, ctx.render()),
+            "frames" => return self.bridge_frames(call),
+            "test" => {
+                let Some((game, _)) = self.project.clone() else {
+                    return Some(Err("no game is open: test_game runs a game's tests".into()));
+                };
+                let exe = match std::env::current_exe() {
+                    Ok(exe) => exe,
+                    Err(e) => return Some(Err(format!("the editor cannot find itself: {e}"))),
+                };
+                let filter = args["filter"].as_str().map(str::to_string);
+                let frames = args["frames"].as_u64();
+                let unsaved = self.doc.is_dirty();
+                self.output
+                    .push(OutputLine::Info(format!("Bridge · {who}: Run tests")));
+                let reply = call.reply.clone();
+                std::thread::spawn(move || {
+                    let result =
+                        super::play_control::run_tests(&exe, &game, filter.as_deref(), frames);
+                    let _ = reply.send(result.map(|mut report| {
+                        if unsaved {
+                            report["unsaved"] = json!(
+                                "the open scene has unsaved changes: the files on disk were tested"
+                            );
+                        }
+                        report
+                    }));
+                });
+                return None;
+            }
             "picture" => {
+                let shapes = args["shapes"].as_bool().unwrap_or(false);
+                let look = args["camera"].as_object().map(|c| {
+                    let number = |k: &str| c.get(k).and_then(Value::as_f64).map(|v| v as f32);
+                    let center =
+                        glam::Vec2::new(number("x").unwrap_or(0.0), number("y").unwrap_or(0.0));
+                    (center, number("zoom").unwrap_or(1.0))
+                });
+                if self.play.is_some() && (shapes || look.is_some()) {
+                    self.picture_once(shapes, look);
+                } else if shapes || look.is_some() {
+                    return Some(Err(
+                        "`shapes` and `camera` need a game running in the editor: play_game first"
+                            .into(),
+                    ));
+                } else {
+                    // The one before may still show its own camera.
+                    self.put_back();
+                }
                 let max_side = args["max_side"].as_u64().unwrap_or(1024).clamp(64, 4096) as u32;
                 let ask = PictureAsk {
                     reply: call.reply.clone(),
@@ -298,16 +374,19 @@ impl EditorApp {
                 Ok(json!({
                     "lines": lines,
                     "total": self.output.len(),
-                    "playing": self.play.is_some(),
+                    "playing": self.game_here(),
                 }))
             }
             "play" => {
-                if self.play.is_some() {
+                if self.game_here() {
                     return Some(Err("the game is already playing".into()));
                 }
                 let current = args["scene"].as_str() == Some("current");
                 self.play_scene(ctx.render(), current);
-                if self.play.is_some() {
+                if self.game_here() {
+                    // Held from the first step, so a client's frames start
+                    // at the same place every time.
+                    self.paused = args["held"].as_bool() == Some(true);
                     let what = self
                         .playing_scene
                         .clone()
@@ -320,7 +399,7 @@ impl EditorApp {
                 }
             }
             "stop" => {
-                if self.play.is_none() {
+                if !self.game_here() {
                     return Some(Err("the game is not playing".into()));
                 }
                 self.stop(&format!("Stopped by {who} through the bridge"));
@@ -394,7 +473,7 @@ impl EditorApp {
                 });
                 return None;
             }
-            "undo" | "redo" if self.play.is_some() => editing().map(|()| Value::Null),
+            "undo" | "redo" if self.game_here() => editing().map(|()| Value::Null),
             "undo" | "redo" => {
                 let undo = call.op == "undo";
                 let done = if undo {
@@ -452,12 +531,17 @@ impl EditorApp {
             .collect()
     }
 
-    fn bridge_status(&self) -> Value {
+    pub(super) fn bridge_status(&self) -> Value {
+        let stopped = self.debug_stop().map(|stop| {
+            let top = stop.frames.first();
+            json!({ "path": top.map(|f| &f.path), "line": top.map(|f| f.line) })
+        });
         json!({
+            "stopped_at": stopped,
             "game": self.project.as_ref().map(|(_, n)| n.clone()),
             "scene": self.scene_name(),
             "unsaved": self.doc.is_dirty(),
-            "playing": self.play.is_some(),
+            "playing": self.game_here(),
             "playing_scene": self.play.as_ref().map(|_| {
                 self.playing_scene.clone().unwrap_or_else(|| "the open scene".into())
             }),
@@ -558,7 +642,7 @@ impl EditorApp {
         Ok(json!({
             "scene": self.scene_name(),
             "unsaved": self.doc.is_dirty(),
-            "playing": self.play.is_some(),
+            "playing": self.game_here(),
             "nodes": nodes,
         }))
     }
@@ -678,7 +762,7 @@ impl EditorApp {
 
     /// A line in the running game (D2's console).
     fn bridge_console(&mut self, args: &Value, who: &str, ctx: &mut NodeContext) -> Reply {
-        if self.play.is_none() {
+        if !self.game_here() {
             return Err(
                 "no game is playing: call play_game first (run_luau edits the scene)".into(),
             );
@@ -786,4 +870,45 @@ fn json_of(v: &Variant) -> Value {
         Variant::Map(m) => Value::Object(m.iter().map(|(k, v)| (k.clone(), json_of(v))).collect()),
         _ => Value::Null,
     }
+}
+
+/// `skeleton_change` as the editor script call it stands for.
+fn skeleton_luau(args: &Value) -> Result<String, String> {
+    // A quoted Rust string reads as the same string in Luau.
+    let text = |key: &str| {
+        args[key]
+            .as_str()
+            .map(|s| format!("{s:?}"))
+            .ok_or_else(|| format!("`{key}` is needed, a string"))
+    };
+    let number = |key: &str| {
+        args[key]
+            .as_f64()
+            .ok_or_else(|| format!("`{key}` is needed, a number"))
+    };
+    Ok(match args["op"].as_str().unwrap_or_default() {
+        "make_mesh" => match args["spacing"].as_f64() {
+            Some(s) => format!("return editor.make_mesh({}, {s})", text("node")?),
+            None => format!("return editor.make_mesh({})", text("node")?),
+        },
+        "paint_weight" => format!(
+            "return editor.paint_weight({}, {}, {}, {}, {}, {})",
+            text("node")?,
+            text("bone")?,
+            number("x")?,
+            number("y")?,
+            number("radius")?,
+            number("amount")?
+        ),
+        "save_skin" => format!(
+            "return editor.save_skin({}, {})",
+            text("node")?,
+            text("name")?
+        ),
+        "import_spine" => match args["folder"].as_str() {
+            Some(folder) => format!("return editor.import_spine({}, {folder:?})", text("json")?),
+            None => format!("return editor.import_spine({})", text("json")?),
+        },
+        _ => return Err("`op` is make_mesh, paint_weight, save_skin or import_spine".into()),
+    })
 }

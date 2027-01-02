@@ -59,7 +59,7 @@ fn editor_with(doc: Document) -> Editor {
         build_tree(doc),
         MockRenderer::new(),
         MockAudio::new(),
-        Rect::new(0.0, 0.0, 1100.0, 700.0),
+        Rect::new(0.0, 0.0, 1164.0, 700.0),
     );
     assert!(e.init());
     e.draw();
@@ -310,7 +310,7 @@ fn the_hovered_cell_is_outlined() {
 #[test]
 fn the_palette_shrinks_the_preview_instead_of_covering_it() {
     let mut e = editor();
-    let full = EditorLayout::default().preview();
+    let full = EditorLayout::new(Vec2::new(1164.0, 700.0)).preview();
     assert_eq!(app(&e).layout.preview(), full, "no map: the whole column");
     select_board(&mut e);
     let preview = app(&e).layout.preview();
@@ -349,7 +349,7 @@ fn the_palette_shrinks_the_preview_instead_of_covering_it() {
 fn the_script_view_keeps_the_whole_column_while_the_palette_is_hidden() {
     let mut e = editor();
     select_board(&mut e);
-    let full = EditorLayout::default().preview();
+    let full = EditorLayout::new(Vec2::new(1164.0, 700.0)).preview();
     assert!(app(&e).layout.preview().h < full.h, "the palette shows");
     let script_rect = |e: &Editor| {
         let id = panel::<ScriptPanel>(&e.tree).unwrap().panel;

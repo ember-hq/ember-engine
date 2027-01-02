@@ -83,6 +83,8 @@ jobs:
       # screen passes, the hands, checked by their pixels.
       - name: the tools draw with wgpu (software Vulkan, no display)
         run: cargo test --locked -p ember-editor --test pictures --test game_test -- --ignored
+      - name: a recorded run plays as a test scene (software Vulkan, no display)
+        run: cargo test --locked -p ember-editor --test it -- --ignored replay
       # The actual, expected and diff pictures of what failed.
       - name: Upload the pictures that differ
         if: failure()

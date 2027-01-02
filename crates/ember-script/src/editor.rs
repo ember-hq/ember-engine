@@ -47,6 +47,26 @@ pub trait SceneEditor {
     /// and open it.
     fn create(&mut self, scene: &str, class: &str) -> Result<(), String>;
     fn save(&mut self) -> Result<(), String>;
+    /// What the AI's task under way has changed (ADR-160); `None` with
+    /// no task, and where there is no window to review in.
+    fn changes(&mut self) -> Option<Variant> {
+        None
+    }
+    /// The breakpoints of the script `path` (ADR-163), lines from 1, in
+    /// place of those it had; where there is no window to debug in, an
+    /// error.
+    fn breakpoints(&mut self, _path: &str, _lines: &[u32]) -> Result<(), String> {
+        Err("breakpoints are set in the editor window".into())
+    }
+    /// Draw the running game's collision shapes, or stop (ADR-164).
+    fn show_shapes(&mut self, _on: bool) -> Result<(), String> {
+        Err("collision shapes are shown in the editor window".into())
+    }
+    /// What the type checker finds in the game's scripts, or in `path`
+    /// (ADR-162), as a list.
+    fn check(&mut self, _path: Option<&str>) -> Result<Variant, String> {
+        Err("this editor cannot check scripts".into())
+    }
     /// The open scene, if any.
     fn scene(&self) -> Option<String>;
     /// Every scene of the project, sorted.
@@ -160,6 +180,26 @@ pub const ENTRIES: &[(&str, &str, &str)] = &[
         "save",
         "editor.save()",
         "Saves the open scene. Nothing is saved without it.",
+    ),
+    (
+        "changes",
+        "editor.changes() -> table?",
+        "What the AI's task under way has changed: `{ by, reason, files = { { path, change, you_saved, unsaved, lines, nodes } } }`; `nil` with no task. Keeping and rejecting are the user's, in the editor window.",
+    ),
+    (
+        "check",
+        "editor.check(path?) -> { problems }",
+        "Type checks the game's saved scripts, or the one at `path`: `{ file, line, column, severity, message }` each.",
+    ),
+    (
+        "show_shapes",
+        "editor.show_shapes(on)",
+        "Draw the collision shapes over the running game, or stop. Only in the editor window.",
+    ),
+    (
+        "breakpoints",
+        "editor.breakpoints(path, lines)",
+        "Stop Play where the script at `path` reaches one of `lines` (from 1), in place of the breakpoints it had; `{}` removes them. Only in the editor window.",
     ),
     (
         "scene",
@@ -290,6 +330,11 @@ pub const ENTRIES: &[(&str, &str, &str)] = &[
         "remove_animation",
         "editor.remove_animation(file, name)",
         "Takes an animation out of its file.",
+    ),
+    (
+        "rename_animation",
+        "editor.rename_animation(file, name, to)",
+        "Renames an animation; the states of the file's machines that play it follow. Scenes and scripts that name it are left as they are.",
     ),
     (
         "machines",
@@ -476,6 +521,38 @@ pub(crate) fn api<'scope, 'env, 'a: 'env, 'b: 'env>(
         })?,
     )?;
     t.set(
+        "changes",
+        scope.create_function(move |lua, ()| {
+            let report = ed.borrow_mut().changes();
+            match report {
+                Some(report) => crate::bridge::to_lua(lua, &report),
+                None => Ok(mlua::Value::Nil),
+            }
+        })?,
+    )?;
+    t.set(
+        "check",
+        scope.create_function(move |lua, path: Option<String>| {
+            let report = ed.borrow_mut().check(path.as_deref());
+            let report = report.map_err(|m| located(lua, m))?;
+            crate::bridge::to_lua(lua, &report)
+        })?,
+    )?;
+    t.set(
+        "show_shapes",
+        scope.create_function(move |lua, on: bool| {
+            let r = ed.borrow_mut().show_shapes(on);
+            r.map_err(|m| located(lua, m))
+        })?,
+    )?;
+    t.set(
+        "breakpoints",
+        scope.create_function(move |lua, (path, lines): (String, Vec<u32>)| {
+            let r = ed.borrow_mut().breakpoints(&path, &lines);
+            r.map_err(|m| located(lua, m))
+        })?,
+    )?;
+    t.set(
         "scene",
         scope.create_function(move |_, ()| Ok(ed.borrow().scene()))?,
     )?;
@@ -544,6 +621,7 @@ pub(crate) fn api<'scope, 'env, 'a: 'env, 'b: 'env>(
         ("animation", "read"),
         ("set_animation", "set"),
         ("remove_animation", "remove"),
+        ("rename_animation", "rename"),
         ("machines", "machines"),
         ("set_machine", "set_machine"),
         ("remove_machine", "remove_machine"),
@@ -891,6 +969,7 @@ fn animation_args(
         "read" | "machines" => &["file"],
         "set" | "remove" | "set_machine" | "remove_machine" => &["file", "name"],
         "move_key" => &["file", "name", "from", "to"],
+        "rename" => &["file", "name", "to"],
         _ => &["file", "name", "at"],
     };
     named_args(lua, leading, values)

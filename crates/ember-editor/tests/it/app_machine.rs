@@ -128,6 +128,23 @@ fn click(e: &mut Editor, id: ember_scene::NodeId) {
     assert!(r.w > 0.0, "laid out");
     click_at(e, centre(r));
 }
+
+/// The other of Keys and States, as their two halves are clicked.
+fn switch_view(e: &mut Editor) {
+    let states = app(e).timeline.states;
+    let t = timeline(e);
+    let mode = if states {
+        t.control("states_mode").unwrap()
+    } else {
+        t.mode
+    };
+    let s = e.tree.get_as::<Segmented>(mode).unwrap();
+    let to = s.segment_rect(usize::from(!states));
+    assert!(to.w > 0.0, "laid out");
+    click_at(e, centre(to));
+    assert_eq!(app(e).timeline.states, !states);
+}
+
 fn drag(e: &mut Editor, from: glam::Vec2, to: glam::Vec2) {
     let at = |e: &mut Editor, pos, pressed, down, released| {
         step(
@@ -200,8 +217,7 @@ fn state_centre(e: &Editor, name: &str) -> glam::Vec2 {
 #[test]
 fn a_machine_is_built_with_the_mouse() {
     let (mut e, dir) = editor();
-    let mode = timeline(&e).mode;
-    click(&mut e, mode);
+    switch_view(&mut e);
     assert!(graph(&e).rect().w > 400.0, "laid out");
     let lanes = e.tree.get_as::<Lanes>(timeline(&e).lanes).unwrap();
     assert!(!lanes.base().visible, "the keys are put away");
@@ -233,10 +249,14 @@ fn a_machine_is_built_with_the_mouse() {
     let c = timeline(&e).states;
     type_in(&mut e, c.when, "speed > 10, jump");
     // The click that left the field let go of the arrow: take it again.
-    let (a, b) = graph(&e).ends(0).unwrap();
-    click_at(&mut e, a.lerp(b, 0.5));
+    let pill = graph(&e).pill_of(0).unwrap();
+    click_at(&mut e, centre(pill));
     assert_eq!(app(&e).timeline.picked, Some(Picked::Transition(0)));
-    click(&mut e, c.at_end);
+    let at_end = e.tree.get_as::<Switch>(c.at_end).unwrap().rect();
+    click_at(
+        &mut e,
+        glam::Vec2::new(at_end.x + 8.0, at_end.y + at_end.h / 2.0),
+    );
     ask(&mut e, GraphCommand::Blend("0.2".into()));
     let t = machine(&dir).transitions[0].clone();
     assert_eq!((t.from.as_str(), t.to.as_str()), ("idle", "walk"));
@@ -275,8 +295,7 @@ fn a_machine_is_built_with_the_mouse() {
     let text = std::fs::read_to_string(dir.join("hero.eanim")).unwrap();
     assert!(text.starts_with("// The hero."), "{text}");
     // And back to the keys.
-    let mode = timeline(&e).mode;
-    click(&mut e, mode);
+    switch_view(&mut e);
     assert!(!app(&e).timeline.states);
 }
 
@@ -311,4 +330,180 @@ fn a_running_game_lights_the_state_it_is_in() {
     assert_eq!(graph(&e).show.current, "idle");
     command(&mut e, EditorCommand::TogglePlay);
     assert_eq!(graph(&e).show.current, "");
+}
+
+#[test]
+fn states_and_animations_are_renamed_reordered_and_deleted() {
+    let (mut e, dir) = editor();
+    ask(&mut e, GraphCommand::Toggle);
+    ask(&mut e, GraphCommand::New("hero".into()));
+    ask(&mut e, GraphCommand::NewState(300.0, 20.0));
+    ask(&mut e, GraphCommand::Link("idle".into(), "walk".into()));
+    ask(&mut e, GraphCommand::Link("walk".into(), "idle".into()));
+
+    // The second arrow, looked at first.
+    ask(&mut e, GraphCommand::SelectTransition(1));
+    let earlier = timeline(&e).control("earlier").unwrap();
+    click(&mut e, earlier);
+    assert_eq!(machine(&dir).transitions[0].from, "walk");
+    assert_eq!(app(&e).timeline.picked, Some(Picked::Transition(0)));
+
+    // A state by a new name keeps its arrows and its mark.
+    ask(&mut e, GraphCommand::SelectState("idle".into()));
+    let field = timeline(&e).control("state_name").unwrap();
+    type_in(&mut e, field, "rest");
+    let m = machine(&dir);
+    assert_eq!(m.start, "rest");
+    assert_eq!(m.transitions[0].to, "rest");
+    assert_eq!(m.transitions[1].from, "rest");
+    ask(&mut e, GraphCommand::SelectState("rest".into()));
+    ask(&mut e, GraphCommand::RenameState("walk".into()));
+    assert!(machine(&dir).states.contains_key("rest"), "taken already");
+
+    // In the keys view, the animation by a new name; its states follow.
+    ask(&mut e, GraphCommand::Toggle);
+    let edit = timeline(&e).control("edit").unwrap();
+    click(&mut e, edit);
+    let rename = timeline(&e).control("rename").unwrap();
+    e.tree
+        .get_as_mut::<TextInput>(rename)
+        .unwrap()
+        .set_text("stand");
+    let r = e.tree.get_as::<TextInput>(rename).unwrap().rect();
+    assert!(r.w > 0.0, "laid out");
+    click_at(&mut e, glam::Vec2::new(r.x + 4.0, r.y + r.h / 2.0));
+    keys(&mut e, &[], Key::Enter);
+    assert_eq!(machine(&dir).states["rest"].animation, "stand");
+    assert_eq!(app(&e).timeline.animation, "stand");
+
+    // One a state plays stays; a free one goes.
+    ask(&mut e, GraphCommand::DeleteAnimation);
+    assert_eq!(app(&e).timeline.animation, "stand");
+    assert!(app(&e).timeline.note.contains("plays"), "says why");
+    command(
+        &mut e,
+        EditorCommand::Timeline(TimelineCommand::New("spare".into())),
+    );
+    let delete = timeline(&e).control("delete").unwrap();
+    click(&mut e, delete);
+    let text = std::fs::read_to_string(dir.join("hero.eanim")).unwrap();
+    assert!(!text.contains("spare"), "{text}");
+}
+
+#[test]
+fn the_machines_take_the_centre_and_give_it_back() {
+    let (mut e, dir) = editor();
+    switch_view(&mut e);
+    let centre_rect = app(&e).layout.centre();
+    assert!(
+        graph(&e).rect().h > centre_rect.h - 60.0,
+        "the whole centre"
+    );
+    ask(&mut e, GraphCommand::New("hero".into()));
+    ask(&mut e, GraphCommand::New("door".into()));
+    ask(&mut e, GraphCommand::Pick("hero".into()));
+    assert_eq!(graph(&e).show.machine, "hero");
+    ask(&mut e, GraphCommand::SelectState("idle".into()));
+    ask(&mut e, GraphCommand::Plays("walk".into()));
+    assert_eq!(machine(&dir).states["idle"].animation, "walk");
+    // In the dock, the scene is in sight again.
+    ask(&mut e, GraphCommand::Fill);
+    let dock = app(&e).layout.bottom_dock();
+    let g = graph(&e).rect();
+    assert!(g.y > dock.y && g.y + g.h <= dock.y + dock.h + 0.5, "{g:?}");
+    let b = graph(&e).box_of("idle").unwrap();
+    assert!(
+        g.contains(centre(b)),
+        "the states come along: {b:?} in {g:?}"
+    );
+    ask(&mut e, GraphCommand::Fill);
+    // A script opened takes the centre from them.
+    std::fs::write(dir.join("a.luau"), "return {}").unwrap();
+    command(&mut e, EditorCommand::OpenScriptAt("a.luau".into(), 1));
+    assert!(!app(&e).timeline.states);
+    switch_view(&mut e);
+    assert!(!app(&e).script_view);
+}
+
+#[test]
+fn a_condition_is_added_changed_and_dropped_in_the_details() {
+    let (mut e, dir) = editor();
+    switch_view(&mut e);
+    ask(&mut e, GraphCommand::New("hero".into()));
+    ask(&mut e, GraphCommand::NewState(420.0, 20.0));
+    ask(&mut e, GraphCommand::Link("idle".into(), "walk".into()));
+    let when = timeline(&e).states.when;
+    type_in(&mut e, when, "jump");
+    ask(&mut e, GraphCommand::SelectTransition(0));
+    type_in(&mut e, when, "speed > 10");
+    let m = machine(&dir);
+    assert_eq!(write_conditions(&m.transitions[0].when), "jump, speed > 10");
+}
+
+/// What is changed in one condition leaves the others as they were.
+#[test]
+fn a_text_of_digits_or_with_a_comma_is_read_as_it_was() {
+    use ember_core::Variant::{Int, String as Text};
+    let when = vec![
+        Condition::Is("weapon".into(), Text("2".into())),
+        Condition::Is("say".into(), Text("a, \"b\" != c".into())),
+        Condition::Not("no".into(), Text(String::new())),
+        Condition::Is("n".into(), Int(2)),
+    ];
+    let text = write_conditions(&when);
+    assert_eq!(read_conditions(&text).unwrap(), when, "{text}");
+    assert_eq!(
+        read_conditions("mode == 2").unwrap(),
+        [Condition::Is("mode".into(), Int(2))]
+    );
+    for wrong in ["hp >= 3", "hp <= 3", "a ! b"] {
+        assert!(read_conditions(wrong).is_err(), "{wrong}");
+    }
+}
+
+/// States without a place of their own stay put when one is renamed, and
+/// a new one never lands on another.
+#[test]
+fn a_renamed_state_moves_no_box() {
+    let (mut e, dir) = editor();
+    let text = HERO.replace(
+        "\"walk\": (length: 1.0, tracks: []),\n}",
+        "\"walk\": (length: 1.0, tracks: []),\n}, machines: { \"hero\": (start: \"a\", states: {\n\
+         \"a\": (animation: \"idle\"), \"b\": (animation: \"walk\"), \"c\": (animation: \"walk\") }) }",
+    );
+    std::fs::write(dir.join("hero.eanim"), text).unwrap();
+    for _ in 0..30 {
+        idle(&mut e);
+    }
+    switch_view(&mut e);
+    let before: Vec<Rect> = ["a", "b", "c"]
+        .iter()
+        .map(|n| graph(&e).box_of(n).unwrap())
+        .collect();
+    ask(&mut e, GraphCommand::SelectState("a".into()));
+    ask(&mut e, GraphCommand::RenameState("z".into()));
+    let after: Vec<Rect> = ["z", "b", "c"]
+        .iter()
+        .map(|n| graph(&e).box_of(n).unwrap())
+        .collect();
+    assert_eq!(after, before);
+}
+
+/// A file that does not read is never written over.
+#[test]
+fn a_broken_animation_file_is_left_alone() {
+    let (mut e, dir) = editor();
+    let broken = HERO.replacen("tracks: [])", "tracks: []", 1);
+    std::fs::write(dir.join("hero.eanim"), &broken).unwrap();
+    command(
+        &mut e,
+        EditorCommand::Timeline(TimelineCommand::New("jump".into())),
+    );
+    let text = std::fs::read_to_string(dir.join("hero.eanim")).unwrap();
+    assert_eq!(text, broken);
+    assert!(
+        app(&e).timeline.note.contains("mend"),
+        "{}",
+        app(&e).timeline.note
+    );
 }

@@ -359,3 +359,36 @@ fn a_value_typed_in_the_inspector_is_recorded() {
     assert_eq!(tracks[1].times(), [0.0, 0.5]);
     assert!(!app(&e).doc.is_dirty(), "not a scene change");
 }
+
+#[test]
+fn ping_pong_comes_back_down() {
+    let (mut e, _dir) = editor();
+    let t = &mut app_mut(&mut e).timeline;
+    let name = t.animation.clone();
+    let a = t.data.animations.get_mut(&name).unwrap();
+    a.repeat = ember_scene::animation::AnimationRepeat::PingPong;
+    let length = a.length;
+    t.time = length - 0.05;
+    t.playing = true;
+    for _ in 0..12 {
+        idle(&mut e);
+    }
+    let time = app(&e).timeline.time;
+    assert!(time > length - 0.2 && time < length, "{time}");
+}
+
+/// After a field was used, a press on the lanes gives Delete to the keys.
+#[test]
+fn a_press_on_the_lanes_takes_the_keys_from_a_field() {
+    let (mut e, dir) = editor();
+    let before = times(&dir, 0).len();
+    let field = timeline(&e).length;
+    let r = e.tree.get_as::<TextInput>(field).unwrap().rect();
+    click_at(&mut e, centre(r));
+    let y = lanes(&e).lane_y(0);
+    let x = lanes(&e).x_of(times(&dir, 0)[0]);
+    click_at(&mut e, glam::Vec2::new(x, y));
+    assert!(app(&e).timeline.selected.is_some());
+    keys(&mut e, &[], Key::Delete);
+    assert_eq!(times(&dir, 0).len(), before - 1);
+}

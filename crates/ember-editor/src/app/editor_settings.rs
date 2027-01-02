@@ -108,6 +108,9 @@ pub struct PrefsState {
     pub before: Option<EditorSettings>,
     /// Waiting for a pasted theme.
     pub importing: bool,
+    /// `theme.json` before an import wrote over it (`None` in it: there
+    /// was none), for Cancel.
+    pub replaced: Option<Option<String>>,
     /// The footer's words, when not the default ones.
     pub note: String,
     /// `theme.json`'s change time when last read, and the last look.
@@ -187,7 +190,7 @@ pub struct EditorSettingsPanel {
     pub page: EditorPage,
 }
 
-fn pages() -> [PageSpec; 3] {
+pub(super) fn pages() -> [PageSpec; 3] {
     [
         PageSpec {
             label: "General",
@@ -202,7 +205,7 @@ fn pages() -> [PageSpec; 3] {
             ready: true,
         },
         PageSpec {
-            label: "Layout",
+            label: "Layout and keys",
             icon: Icon::DockLeft,
             hint: "Docks and their shortcuts",
             ready: true,
@@ -296,7 +299,7 @@ impl EditorSettingsPanel {
     pub fn build(tree: &mut NodeTree, ui_root: NodeId, layout: &EditorLayout) -> Self {
         let p = style::palette();
         let specs = pages();
-        let mut shell = Shell::build(
+        let mut shell = Shell::build_in(
             tree,
             ui_root,
             ShellSpec {
@@ -307,6 +310,7 @@ impl EditorSettingsPanel {
                 footnote: "Saved in your editor folder, never in a game.",
                 primary: "Done",
             },
+            Some(dialog::Window::Editor),
         );
 
         // General.
@@ -663,6 +667,9 @@ impl EditorSettingsPanel {
 
     /// What a click on `button` asks.
     fn on_click(&mut self, tree: &mut NodeTree, button: NodeId) -> Option<EditorCommand> {
+        if let Some(open) = self.shell.link(button) {
+            return Some(open);
+        }
         if let Some(action) = self.shell.click(button) {
             return match action {
                 dialog::ShellAction::Page(i) => {
@@ -868,6 +875,7 @@ impl super::EditorApp {
         self.prefs.before = Some(self.prefs.current.clone());
         self.prefs.open = true;
         self.prefs.importing = false;
+        self.prefs.replaced = None;
         self.prefs.note.clear();
         if let Some(mut p) =
             super::panel_of::<EditorSettingsPanel>(tree, panels.editor_settings).cloned()
@@ -940,10 +948,21 @@ impl super::EditorApp {
                 self.prefs.note = "Copied the theme as JSON".into();
             }
             Change::Close { keep } => {
+                let replaced = self.prefs.replaced.take().filter(|_| !keep);
+                if let Some((dir, text)) = self.prefs_folder().zip(replaced) {
+                    let path = themes::theme_path(&dir);
+                    let back = match text {
+                        Some(text) => std::fs::write(&path, text),
+                        None => std::fs::remove_file(&path),
+                    };
+                    if let Err(e) = back {
+                        let line = format!("Cannot put {} back: {e}", themes::THEME_FILE);
+                        self.output.push(crate::play::OutputLine::Warning(line));
+                    }
+                }
                 if !keep && let Some(before) = self.prefs.before.take() {
                     self.prefs.current = before;
                     self.save_prefs();
-                    self.autosave_prefs_changed();
                     self.autosave_prefs_changed();
                     self.apply_theme(ctx.tree(), panels);
                 }
@@ -1048,6 +1067,8 @@ impl super::EditorApp {
             return;
         };
         let path = themes::theme_path(&dir);
+        let old = self.theme_file();
+        self.prefs.replaced.get_or_insert(old);
         match std::fs::create_dir_all(&dir).and_then(|()| std::fs::write(&path, text)) {
             Ok(()) => {
                 self.prefs.current.set_theme_choice(ThemeChoice::File);

@@ -24,6 +24,7 @@ use crate::bridge::{from_lua_whole, to_lua};
 use crate::node::located;
 use ember_assets::storage::{Storage, is_valid_key};
 use ember_core::Variant;
+use ember_scene::replay::{SaveLog, note_save};
 use mlua::{Lua, Table, Value};
 use std::cell::RefCell;
 use std::collections::HashMap;
@@ -35,6 +36,8 @@ pub(crate) enum Saves {
     Memory(RefCell<HashMap<String, String>>),
     /// The platform's store.
     Store(Storage),
+    /// The store, noting what the game read or wrote (ADR-161).
+    Noted(Storage, SaveLog),
 }
 
 impl Default for Saves {
@@ -49,7 +52,7 @@ impl Saves {
     pub(crate) fn game(&self) -> String {
         match self {
             Self::Memory(_) => "game".into(),
-            Self::Store(s) => s.namespace().to_string(),
+            Self::Store(s) | Self::Noted(s, _) => s.namespace().to_string(),
         }
     }
 
@@ -57,6 +60,10 @@ impl Saves {
         match self {
             Self::Memory(m) => m.borrow().get(key).cloned(),
             Self::Store(s) => s.get(key),
+            Self::Noted(s, log) => {
+                note_save(log, key, || s.get(key));
+                s.get(key)
+            }
         }
     }
 
@@ -67,6 +74,10 @@ impl Saves {
                 true
             }
             Self::Store(s) => s.set(key, text),
+            Self::Noted(s, log) => {
+                note_save(log, key, || s.get(key));
+                s.set(key, text)
+            }
         }
     }
 
@@ -77,6 +88,10 @@ impl Saves {
                 true
             }
             Self::Store(s) => s.remove(key),
+            Self::Noted(s, log) => {
+                note_save(log, key, || s.get(key));
+                s.remove(key)
+            }
         }
     }
 }

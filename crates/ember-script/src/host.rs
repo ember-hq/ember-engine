@@ -116,6 +116,8 @@ impl Instance {
 /// and what the engine tables need.
 pub(crate) struct Shared {
     pub lua: Lua,
+    /// Breakpoints (ADR-163), when a debugger is attached.
+    pub debugger: RefCell<Option<crate::debug::Debugger>>,
     pub frame: Cell<Option<Frame>>,
     vm: RefCell<ScriptVm>,
     pub source: Source,
@@ -162,6 +164,8 @@ pub(crate) struct Shared {
     /// The running entry was seen past its deadline: every turn of it
     /// is an error from then on, so `pcall` cannot go on.
     overtime: Rc<Cell<bool>>,
+    /// The debugger ended it, not the clock (ADR-163).
+    halted: Rc<Cell<bool>>,
 }
 
 /// The time limit's hook reads the clock once in this many turns (a
@@ -174,11 +178,16 @@ impl Shared {
     /// Run `f`, one entry into Lua, under the time limit if there is
     /// one. An entry inside another shares its deadline.
     pub(crate) fn timed<R>(&self, f: impl FnOnce() -> R) -> R {
+        let debugger = self.debugger.borrow().clone();
+        if let Some(debugger) = debugger {
+            debugger.sync(&self.lua);
+        }
         let Some(limit) = self.limit.get().filter(|_| self.deadline.get().is_none()) else {
             return f();
         };
         self.deadline.set(Some(Instant::now() + limit));
         self.overtime.set(false);
+        self.halted.set(false);
         let result = f();
         self.deadline.set(None);
         self.overtime.set(false);
@@ -357,6 +366,8 @@ impl LuaHost {
             limit: Cell::new(None),
             deadline: Rc::default(),
             overtime: Rc::default(),
+            halted: Rc::default(),
+            debugger: RefCell::default(),
         });
         crate::api::register(&shared.vm.borrow(), &shared)?;
         let methods = crate::node::methods(&shared)?;
@@ -411,6 +422,33 @@ impl LuaHost {
         self
     }
 
+    /// Builder: stop at `debugger`'s breakpoints (ADR-163). Before any
+    /// script loads; after [`with_time_limit`](Self::with_time_limit), so
+    /// that waiting does not count.
+    pub fn with_debugger(self, debugger: &crate::debug::Debugger) -> Self {
+        let shared = Rc::downgrade(&self.shared);
+        let host = crate::debug::Host {
+            deadline: self.shared.deadline.clone(),
+            overtime: self.shared.overtime.clone(),
+            halted: self.shared.halted.clone(),
+            describe: Box::new(move |ud| {
+                let described = shared
+                    .upgrade()
+                    .map(|s| crate::console::describe_node(&s, ud));
+                described.flatten()
+            }),
+            fields: Box::new(crate::node::script_fields),
+        };
+        match debugger.attach(&self.shared.lua, host) {
+            Ok(()) => {
+                self.shared.vm.borrow_mut().debugger = Some(debugger.clone());
+                *self.shared.debugger.borrow_mut() = Some(debugger.clone());
+            }
+            Err(e) => eprintln!("ember: the debugger is off: {e}"),
+        }
+        self
+    }
+
     /// Builder: the game's plugins that are on (ADR-144): the `plugins`
     /// table reads them, and `require` loads their files. Without them
     /// the game has none.
@@ -429,6 +467,7 @@ impl LuaHost {
         self.shared.limit.set(Some(limit));
         let deadline = self.shared.deadline.clone();
         let overtime = self.shared.overtime.clone();
+        let halted = self.shared.halted.clone();
         let turns = Cell::new(0u32);
         self.shared.lua.set_interrupt(move |lua| {
             let turn = turns.get().wrapping_add(1);
@@ -438,6 +477,9 @@ impl LuaHost {
                 && deadline.get().is_some_and(|at| Instant::now() >= at)
             {
                 overtime.set(true);
+            }
+            if halted.get() {
+                return Err(located(lua, crate::debug::HALTED.into()));
             }
             if overtime.get() {
                 return Err(located(
@@ -450,6 +492,19 @@ impl LuaHost {
             }
             Ok(VmState::Continue)
         });
+        self
+    }
+
+    /// Builder, after [`with_storage`](Self::with_storage): note in
+    /// `log` the value of each save the game touches, as it was before
+    /// (ADR-161).
+    pub fn with_save_log(self, log: ember_scene::replay::SaveLog) -> Self {
+        {
+            let mut saves = self.shared.saves.borrow_mut();
+            if let crate::storage::Saves::Store(store) = &*saves {
+                *saves = crate::storage::Saves::Noted(store.clone(), log);
+            }
+        }
         self
     }
 
@@ -668,7 +723,11 @@ impl LuaHost {
         node: &mut dyn Node,
         ctx: &mut NodeContext,
     ) -> mlua::Result<Value> {
-        let result = self.with_frame(instance, node, ctx, || function.call::<MultiValue>(args));
+        let debugger = self.shared.debugger.borrow().clone();
+        let result = self.with_frame(instance, node, ctx, || match debugger {
+            Some(debugger) => debugger.call::<MultiValue>(function, args),
+            None => function.call::<MultiValue>(args),
+        });
         Ok(result?.into_iter().next().unwrap_or(Value::Nil))
     }
 

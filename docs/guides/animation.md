@@ -188,7 +188,11 @@ arrows; **Keys** brings the lanes back.
 - Click a state to pick its animation and speed, or to begin in it. Click an
   arrow to set its blend, **At end**, and its conditions, written as
   `speed > 10, jump` (also `<`, `=`, `!=`).
+- A selected state's name can be typed over. A selected arrow can be moved
+  earlier or later with **‹** and **›**: the first that holds is taken.
 - Delete takes the selection away, Undo brings it back.
+- In **Keys**, **Edit** renames or deletes the animation. The machine's
+  states follow a new name; scenes and scripts that name it do not.
 - While the game plays, the state it is in is lit.
 
 Every change is written to the `.eanim` at once. A box's place is kept there

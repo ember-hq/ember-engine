@@ -40,6 +40,12 @@ pub(crate) struct Own {
     pub loaded: Rc<Loaded>,
 }
 
+/// What a script keeps on the `self` that `ud` is.
+pub(crate) fn script_fields(ud: &mlua::AnyUserData) -> Option<mlua::Table> {
+    let handle = ud.borrow::<NodeHandle>().ok()?;
+    handle.own.as_ref().map(|own| own.fields.clone())
+}
+
 /// A node in Lua.
 pub(crate) struct NodeHandle {
     pub id: NodeId,
@@ -312,7 +318,11 @@ pub(crate) fn methods(shared: &Rc<Shared>) -> mlua::Result<Table> {
                     let mut values = MultiValue::new();
                     values.push_back(Value::UserData(ud));
                     values.extend(args);
-                    return f.call::<Value>(values);
+                    let debugger = s.debugger.borrow().clone();
+                    return match debugger {
+                        Some(debugger) => debugger.call(&f, values),
+                        None => f.call::<Value>(values),
+                    };
                 }
                 let args = args_from_lua(lua, &args)?;
                 let result = s.with_ctx(|ctx, _| ctx.call_script(id, &method, args))?;

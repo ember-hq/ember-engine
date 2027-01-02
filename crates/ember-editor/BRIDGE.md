@@ -47,9 +47,16 @@ or the editor stops it too. A new session gets a new token.
 | `inspect_node` | One node: properties, script values, groups, connections, children |
 | `get_selection`, `select_nodes` | What you have selected; select nodes to show them |
 | `run_luau` | Luau with the `editor` table on the open scene: **one undo step per call** |
-| `viewport_picture` | A PNG of the viewport: the edit view, or the game while it plays |
+| `viewport_picture` | A PNG of the viewport: the edit view, or the game while it plays; then `shapes` draws its collision shapes and `camera` (`x`, `y`, `zoom`) looks from elsewhere, for that picture only |
 | `read_output` | The last lines of Output |
-| `play_game`, `stop_game` | Play (the main scene, or the open one) and Stop |
+| `play_game`, `stop_game` | Play (the main scene, or the open one; `held` to start held) and Stop |
+| `start_task`, `review_changes` | Name the job, and see what it has changed (below) |
+| `check_scripts` | Type check the scripts: file, line, column, severity, message |
+| `set_breakpoints`, `debug_state`, `debug_step`, `debug_eval` | Stop the game at a line and look (below) |
+| `save_replay`, `open_replay`, `seek` | Keep a run, replay it, go to a step (below) |
+| `pause_game` | Holds the game, or lets it go on |
+| `play_frames` | Plays exactly N steps of 1/60 s with the input sent, then holds |
+| `test_game` | Runs the game's tests (`docs/guides/testing-games.md`) |
 | `game_console` | A line of Luau in the running game, as the Console tab |
 | `measure_game` | Times the game with no window, in its own process: frame times, where the CPU's time goes, allocations, draw calls (`docs/guides/performance.md`) |
 | `undo`, `redo` | As Cmd+Z and Shift+Cmd+Z |
@@ -61,6 +68,67 @@ or the editor stops it too. A new session gets a new token.
 Nothing is saved unless the client calls `editor.save()` in Luau, or you
 save. Selecting is noted in Output but is not an undo step. While the game
 plays, editing tools are refused, as the editor's panels are.
+
+## Letting an AI play
+
+A client checks its own work like this: `play_game` with `held`, then
+`play_frames` with input, then `game_console` to read where things are:
+
+```json
+{ "frames": 40, "input": "1 hold right 30\n5 tap jump" }
+```
+
+The input is the lines of an `.input` file, frames counted from 1 at each
+call; what is pressed stays down until released. From the same start, the
+same input does the same thing on the same machine, unless the game draws
+random numbers.
+
+While frames play, your keys do not reach the game. **F7** takes it back,
+held; **F5** stops. The client is told which happened.
+
+## Debugging
+
+`set_breakpoints` takes a script and line numbers, or `{ line, condition }`,
+and `stop_on_error`. Play the game; when it stops, `editor_status` has
+`stopped_at`, `debug_state` the stack with each frame's variables and what the
+script keeps on `self`, `debug_eval` runs Luau in a frame, and `debug_step`
+goes on. While it is stopped `play_frames` is refused, and `game_console` runs
+in the stopped frame. See [the guide](../../docs/guides/debugging.md).
+
+## Replays
+
+Play records every run from its start (up to an hour): its input, random
+seed and saves. `save_replay` writes it to the game's `replays/` folder,
+`open_replay` runs one again on the game as it is now, and `seek` holds
+it at a physics step, back or forward. `differs_at_seconds` says when a
+replay first went another way than recorded, so "is the bug fixed?" is
+one call. Typed text is not recorded.
+
+The same in the editor: hold the game (F7), drag the time bar, **Play
+From Here**, **Run > Save Replay** and **Open Replay…**. A replay is exact
+on the same machine and engine version; a script that reads the
+computer's clock or depends on the order of `pairs` can differ.
+
+## Keeping or rejecting what a client changed
+
+At a client's first change (or its `start_task`), the editor copies the
+game folder into its own config folder, with the open scene as it is on
+screen. A chip in the top bar then reads **claude: 3 changes**; it (or
+**Run > Review AI Changes**) opens the list: files added, changed and
+removed, changed lines, changed nodes.
+
+- **Keep** accepts them.
+- **Reject All**, or **Reject** on one file, puts the copy back. **Restore**
+  undoes that until the next task starts.
+- A file you saved during the task too is marked, and **Reject All** leaves
+  it. Only saves made in the editor are seen: a file you edit in another
+  program is put back with the rest.
+
+No tool keeps or rejects. A client reads its changes with
+`review_changes` (or `editor.changes()`), and hears your answer in a later
+reply. Files it writes with its own tools are compared too, if written
+after the task began, so it should call `start_task` first. The task does
+not outlive the editor: closing it keeps the changes.
 
 ## Safety
 
@@ -76,7 +144,7 @@ plays, editing tools are refused, as the editor's panels are.
   scene or project file names: only the Luau the client sends, in the same
   sandbox as the editor's console (no `os`, `io`, `require`, network).
   Play runs the game's own scripts, as the Play button does, and so does
-  `measure_game`, in a process of its own: the editor's own program, with
+  `test_game` and `measure_game`, each in a process of its own: the editor's own program, with
   no window, playing the game folder as saved (an input script it is given
   must be a file of that folder).
 - **Seen and undone.** While a client is connected the chip says so. Every

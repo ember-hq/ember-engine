@@ -750,7 +750,7 @@ fn classes_list_properties_signals_and_methods() {
     );
     assert!(text.contains("  filter: string = \"Linear\"  [Linear, Nearest]\n"));
     assert!(text.contains("  signal timeout → —\n"));
-    assert!(text.contains("  method timer:start(seconds?)\n"));
+    assert!(text.contains("  method timer:start(seconds: number?)\n"));
     let json_text = classes_json(&classes);
     assert!(json_text.starts_with("{\n  \"classes\": ["));
     assert!(json_text.contains("{ \"name\": \"filter\", \"kind\": \"string\", \"default\": \"\\\"Linear\\\"\", \"description\": "));

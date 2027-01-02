@@ -39,7 +39,10 @@ pub use splitter::{
     GRIP_LENGTH, GRIP_THICKNESS, SPLITTER_GRAB, Splitter, SplitterEdge, SplitterMoved,
 };
 pub use switch::{SWITCH_SIZE, Switch, Toggled};
-pub use text_edit::{INDENT, TEXT_EDIT_PADDING, TextEdit, Token, next_indent, tokens};
+pub use text_edit::{
+    CodeLook, CompletionItem, INDENT, TEXT_EDIT_PADDING, TextEdit, TextEditState, TextMark, Token,
+    next_indent, tokens,
+};
 pub use text_input::{
     PREFIX_W, TEXT_INPUT_PADDING, TEXT_INPUT_PADDING_H, TEXT_INPUT_WIDTH, TextInput,
 };

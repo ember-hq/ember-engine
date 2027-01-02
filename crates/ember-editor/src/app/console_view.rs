@@ -23,8 +23,8 @@
 //! Each row of the transcript has a narrow column for its mark, as the
 //! Output's rows have one for the time: `›` before a line typed on the
 //! scene, `▶` before one run in the game, `…` before a chunk's next
-//! lines, `×` before an error (in the error colour). Code (what was
-//! typed, values, the names Tab lists) is in the monospace font.
+//! lines, `×` before an error (in the error colour). It is all in the
+//! monospace font, as the Output's log.
 //!
 //! Tab completes the word before the caret (ADR-106): the common part of
 //! the names that fit, and the names listed in the transcript when there
@@ -36,7 +36,10 @@
 use std::sync::Mutex;
 
 use super::atlas::editor_control;
+use super::atoms;
+use super::molecules::empty_state;
 use super::shell_view::{StripTabs, bottom_rect, dock_frame, head_button, head_icons};
+use super::style::Tone;
 use super::style::{self, CONTROL_H, ROW_H, space};
 use super::{
     BottomTab, CommandRequested, DockPlace, EditorCommand, EditorLayout, add, pin_panel,
@@ -73,6 +76,8 @@ pub fn columns(layout: &EditorLayout) -> usize {
 /// can; rows after the first keep the first's indent, so a reply reads
 /// as one block. `cols` 0 (not placed yet) keeps it whole.
 pub fn wrap(text: &str, cols: usize) -> Vec<String> {
+    // The font has no tab.
+    let text = &text.replace('\t', "    ");
     if cols == 0 || text.chars().count() <= cols {
         return vec![text.to_string()];
     }
@@ -162,8 +167,8 @@ pub fn rows_of(line: &ConsoleLine) -> Vec<(String, RowLook)> {
             })
             .collect(),
         ConsoleLine::Value(t) => vec![(t.clone(), look("", p.text_muted, p.console_value, true))],
-        ConsoleLine::Print(t) => vec![(t.clone(), look("", p.text_muted, p.text, false))],
-        ConsoleLine::Error(t) => vec![(t.clone(), look("×", p.error, p.error, false))],
+        ConsoleLine::Print(t) => vec![(t.clone(), look("", p.text_muted, p.text, true))],
+        ConsoleLine::Error(t) => vec![(t.clone(), look("×", p.error, p.error, true))],
         ConsoleLine::Choices(t) => {
             vec![(t.clone(), look("", p.text_muted, p.text_secondary, true))]
         }
@@ -263,50 +268,15 @@ impl ConsolePanel {
         let p = style::palette();
         // The transcript, or a quiet page while there is none.
         let room = add(tree, column, Panel::transparent().expanding());
-        let empty = add(
-            tree,
-            room,
-            VBox::new()
-                .with_spacing(space::STACK_GAP)
-                .with_anchors(Anchors::FULL_RECT),
-        );
-        style::spacer(tree, empty);
-        let empty_icon = add(
-            tree,
-            empty,
-            ember_ui::Icon::default()
-                .with_size(28.0)
-                .with_tint(p.text_disabled)
-                .with_min_size(Vec2::new(0.0, 36.0)),
-        );
-        let empty_title = add(
-            tree,
-            empty,
-            Label::new("")
-                .with_align(Alignment::Center)
-                .with_color(p.text_secondary),
-        );
-        let empty_note = add(
-            tree,
-            empty,
-            Label::new("")
-                .with_align(Alignment::Center)
-                .with_size(text_size())
-                .with_color(p.text_muted),
-        );
-        // The lines to try, centred, a little under the note.
-        add(
-            tree,
-            empty,
-            Panel::transparent().with_min_size(Vec2::new(0.0, space::XS)),
-        );
-        let tries = add(tree, empty, HBox::new().with_spacing(space::SM));
-        style::spacer(tree, tries);
+        let page = empty_state(tree, room, "", "");
+        let (empty, empty_icon) = (page.page, page.icon);
+        let (empty_title, empty_note) = (page.title, page.note);
+        // The lines to try, under the note.
         let examples = (0..2)
             .map(|_| {
                 add(
                     tree,
-                    tries,
+                    page.actions,
                     Button::new("")
                         .with_font(FontRole::Mono)
                         .with_size(style::theme().font_size_small)
@@ -316,8 +286,6 @@ impl ConsolePanel {
                 )
             })
             .collect();
-        style::spacer(tree, tries);
-        style::spacer(tree, empty);
         let scroll = add(
             tree,
             room,
@@ -586,9 +554,6 @@ pub struct ModeChip {
     playing: bool,
 }
 
-/// The chip's height, inside the head's row.
-const CHIP_H: f32 = 20.0;
-
 impl ModeChip {
     pub fn new() -> Self {
         let mut chip = Self {
@@ -612,14 +577,15 @@ impl ModeChip {
         }
     }
 
-    /// The text's colour and the dot's, over the head's strip.
+    /// The text's colour and the dot's, as it is drawn.
     pub fn colors(&self) -> (Color, Color) {
-        let p = style::palette();
-        if self.playing {
-            (p.playing_text, p.playing_frame)
+        let tone = if self.playing {
+            Tone::Live
         } else {
-            (p.text_secondary, p.text_muted)
-        }
+            Tone::Plain
+        };
+        let ink = style::palette().tone(tone).ink;
+        (ink, ink)
     }
 }
 
@@ -631,10 +597,6 @@ impl Default for ModeChip {
 
 editor_control!(ModeChip, "EditorConsoleMode");
 
-/// Room in the chip: the ends, the dot and the gap after it.
-const CHIP_PAD: f32 = space::SM;
-const DOT: f32 = 6.0;
-
 impl Control for ModeChip {
     fn base(&self) -> &ControlBase {
         &self.base
@@ -644,29 +606,16 @@ impl Control for ModeChip {
     }
 
     fn measure(&self, _available: Vec2, m: &Measure) -> Vec2 {
-        let w = m.text(self.text(), style::theme().font_size_small).x;
-        Vec2::new(2.0 * CHIP_PAD + DOT + space::XS + w, CHIP_H)
+        Vec2::new(atoms::chip_width(m, self.text(), true), atoms::CHIP_H)
     }
 
     fn draw_control(&self, ui: &mut UiDrawContext) {
-        let r = self.rect();
-        let p = style::palette();
-        let size = ui.theme().font_size_small;
-        let pill = Rect::new(r.x, r.y + ((r.h - CHIP_H) / 2.0).round(), r.w, CHIP_H);
-        let (text, dot) = self.colors();
-        let border = if self.playing {
-            Color::new(dot.r, dot.g, dot.b, 0.55)
+        let tone = if self.playing {
+            Tone::Live
         } else {
-            p.line
+            Tone::Plain
         };
-        ui.draw_border_rounded(pill, CHIP_H / 2.0, 1.0, border);
-        let mid = pill.y + pill.h / 2.0;
-        let d = Rect::new(pill.x + CHIP_PAD, mid - DOT / 2.0, DOT, DOT);
-        ui.draw_background_rounded(d, DOT / 2.0, dot);
-        let m = ui.render().measure_line(None, self.text(), size);
-        let x = d.x + DOT + space::XS;
-        let y = (mid - m.height / 2.0 + m.offset_y).round();
-        ui.draw_text(self.text(), Vec2::new(x, y), size, text);
+        atoms::paint_chip(ui, self.rect(), self.text(), tone, true);
     }
 }
 
@@ -1125,7 +1074,7 @@ impl super::EditorApp {
     /// Escape in the console: the keys go back to the editor, or the game.
     pub(super) fn blur_console(&mut self, ctx: &mut NodeContext) {
         self.focus_console(ctx, false);
-        if self.play.is_some() {
+        if self.game_here() {
             self.status = "The keys are the game's again — F5 stops".into();
         }
     }
@@ -1160,7 +1109,12 @@ impl super::EditorApp {
         rendering: &mut dyn ember_servers::RenderingServer,
     ) -> ember_scene::ConsoleReply {
         let line = line.trim();
-        let playing = self.play.is_some();
+        if self.debug.paused() {
+            let reply = self.console_in_stop(line, rendering);
+            self.console.record(line, true, &reply);
+            return reply;
+        }
+        let playing = self.game_here();
         let reply = match self.play.as_mut() {
             Some(play) => {
                 let reply = play.console(line, rendering, self.doc.classes());
@@ -1178,6 +1132,23 @@ impl super::EditorApp {
         };
         self.console.record(line, playing, &reply);
         reply
+    }
+
+    /// A console line while stopped in a script (ADR-163): run as the
+    /// stack frame the Debug panel shows would see it.
+    fn console_in_stop(
+        &mut self,
+        line: &str,
+        rendering: &mut dyn ember_servers::RenderingServer,
+    ) -> ember_scene::ConsoleReply {
+        match self.debug_eval(self.debug_level(), line, rendering) {
+            Ok(answer) => ember_scene::ConsoleReply {
+                printed: Vec::new(),
+                value: (answer.value.kind != "nil").then_some(answer.value.value),
+                error: None,
+            },
+            Err(e) => ember_scene::ConsoleReply::failed(e),
+        }
     }
 
     /// A console line on the open scene: the document is lent to the
@@ -1199,7 +1170,24 @@ impl super::EditorApp {
         let scene = self.doc.path().and_then(|p| crate::scene_rel_path(&dir, p));
         let from = self.doc.path().map(std::path::Path::to_path_buf);
         let doc = std::mem::replace(&mut self.doc, crate::console::stand_in(classes.clone()));
-        let run = crate::console::run_on_document(&dir, classes, doc, scene, line);
+        let report = self.review_report();
+        let ((run, asked), shapes) = super::running_view::asking_shapes(|| {
+            crate::debugging::asking(|| {
+                crate::review::with_report(report, || {
+                    crate::console::run_on_document(&dir, classes, doc, scene, line)
+                })
+            })
+        });
+        if let Some(on) = shapes {
+            self.set_show_shapes(on);
+        }
+        for (path, lines) in asked {
+            let breakpoint = |line| ember_script::debug::Breakpoint {
+                line,
+                condition: None,
+            };
+            self.set_breakpoints(&path, lines.into_iter().map(breakpoint).collect());
+        }
         self.doc = run.doc;
         self.scene_given_back(run.replaced, from, rendering);
         run.reply
@@ -1221,6 +1209,8 @@ impl super::EditorApp {
             self.hover = None;
             self.last_cell = None;
             self.swap_scene_view(from);
+            self.lock_nodes = None;
+            self.review_scene_swapped();
             self.status = format!(
                 "Opened {}",
                 self.doc
@@ -1317,9 +1307,10 @@ mod look_tests {
             (look.mark, look.mark_color, look.color),
             ("×", p.error, p.error)
         );
-        assert!(!look.code);
+        // All in mono, as the Output's log.
+        assert!(look.code);
         assert!(rows_of(&ConsoleLine::Value("2".into()))[0].1.code);
-        assert!(!rows_of(&ConsoleLine::Print("hi".into()))[0].1.code);
+        assert!(rows_of(&ConsoleLine::Print("hi".into()))[0].1.code);
     }
 
     #[test]

@@ -133,6 +133,14 @@ const CASES: &[Case] = &[
         hands: None,
         max_differing: None,
     },
+    // Day turning into night by a wipe, keyed on the timeline (ADR-158).
+    Case {
+        name: "dissolvecheck-wipe",
+        game: "crates/ember-player/dissolvecheck",
+        frame: 390,
+        hands: None,
+        max_differing: None,
+    },
     // The procgen check (G1): the forest of the default seed, then a new
     // world (N) walked 40 frames to the right.
     Case {

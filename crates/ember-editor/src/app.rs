@@ -11,7 +11,7 @@
 //! └── UiRoot                every panel's Control subtree
 //! ```
 //!
-//! The look (compact dark theme, Noto Sans, row heights) is in
+//! The look (compact dark theme, Inter, row heights) is in
 //! [`style`]; where each area goes for a window size is in [`layout`].
 //!
 //! Each panel node builds its own `Control` subtree under the `UiRoot`
@@ -38,15 +38,18 @@
 pub mod add_node;
 pub mod alert;
 pub mod atlas;
+pub mod atoms;
 pub mod autosave;
 mod bones;
 pub mod bridge_view;
 pub mod console_view;
+mod debug_view;
 pub mod dev_parts;
 pub mod dialog;
 pub mod docks;
 pub mod editor_settings;
 pub mod flame;
+mod frame;
 pub mod gizmo;
 pub mod help_view;
 pub mod image_view;
@@ -56,10 +59,12 @@ pub mod live_view;
 mod machine;
 pub mod machine_view;
 pub mod menu;
+pub mod molecules;
 pub mod outline;
 pub mod output;
 pub mod pace;
 pub mod palette;
+mod play_control;
 pub mod plugin_rows;
 pub mod plugins_view;
 pub mod preview;
@@ -67,6 +72,10 @@ pub mod procgen_view;
 pub mod profiler_view;
 pub mod project_tab;
 pub mod prop_row;
+mod replay_view;
+mod review_view;
+pub(crate) mod running_view;
+mod script_assist;
 pub mod script_view;
 pub mod setting_row;
 pub mod settings_panel;
@@ -116,7 +125,7 @@ pub use script_view::ScriptPanel;
 pub use settings_panel::{ActionEdit, Listen, SettingsPage, SettingsPanel};
 pub use shell_view::{OpenShell, ShellPanel, ShellTabs, TerminalView, shell_rect};
 pub use sound::Sound;
-pub use sound_view::{SoundCommand, SoundPanel, Strips};
+pub use sound_view::{Knob, SoundCommand, SoundPanel, Strips};
 pub use sprite_view::{FramePreview, SpriteField, SpritePanel, SpriteShow};
 pub use tile_view::{AutotileGrid, SlotPicked, TileField, TilePanel, TileShow};
 pub use timeline::Timeline;
@@ -133,6 +142,7 @@ use ember_assets::AssetServer;
 use ember_assets::project::Project;
 use ember_assets::storage::{Storage, write_file};
 use ember_core::Variant;
+use ember_core::main_loop::FIXED_DT;
 use ember_core::math::Rect;
 use ember_input::{ActionMap, Input, Key};
 use ember_scene::{
@@ -475,6 +485,13 @@ pub type MapCell = (NodeId, (usize, usize));
 /// What `EditorApp` queued from the editor signals.
 #[derive(Debug, Clone, PartialEq)]
 enum Request {
+    /// A Run menu entry of `play_control`.
+    Play(play_control::PlayEntry),
+    /// A button of the AI review.
+    Replay(replay_view::ReplayAction),
+    Debug(debug_view::DebugAction),
+    Look(running_view::LookAction),
+    Review(review_view::ReviewAction),
     Select(NodeId),
     Edit {
         node: NodeId,
@@ -731,6 +748,9 @@ pub struct EditorApp {
     pub autosave: autosave::Autosave,
     /// Nodes locked in the scene view, per scene (editor-only, D7.5).
     pub locks: crate::locks::SceneLocks,
+    /// The locked nodes of the scene file named, the ones an undo may
+    /// bring back included.
+    lock_nodes: Option<(String, std::collections::HashSet<NodeId>)>,
     /// The Project tab lists the files again on the next sync.
     files_stale: bool,
     /// A scene or image row being dragged towards the preview.
@@ -773,10 +793,14 @@ pub struct EditorApp {
     /// The Script tab is shown while playing (U2): the game holds, the
     /// keys are the editor's, and saving reloads the script into it.
     play_script: bool,
+    /// Shapes and the free camera over the running game (ADR-164).
+    running_view: running_view::RunningView,
     /// The shown script's first compile error, and the text it was
     /// found in.
     pub script_error: String,
     script_checked: Option<(String, String)>,
+    /// The checker behind the script view (ADR-162).
+    assist: script_assist::Assist,
     /// A heading of the rendered note to scroll to once laid out.
     note_anchor: Option<String>,
     /// A shader file was saved: the edit view reads it again (L2).
@@ -792,6 +816,8 @@ pub struct EditorApp {
     scripts_warned: Vec<(String, String)>,
     /// Project Settings, while open.
     pub settings: Option<SettingsDraft>,
+    /// The settings window to open once it is closed.
+    settings_next: Option<EditorCommand>,
     /// What the game printed and its errors, since the last Play (E7).
     pub output: Vec<OutputLine>,
     /// Errors of the Output panel seen on screen (the rest are counted
@@ -801,10 +827,18 @@ pub struct EditorApp {
     layout_saved: Option<serde_json::Value>,
     /// The layout the panels were last placed for.
     placed: Option<EditorLayout>,
+    /// The bottom tab scrolled into its strip, and the strip's width then.
+    chip_shown: Option<(BottomTab, f32)>,
+    /// The open scripts not in the box: their caret, scroll and undo.
+    edits: std::collections::HashMap<String, ember_ui::widgets::TextEditState>,
+    /// The script whose text is in the box.
+    box_path: Option<String>,
     /// The console's lines and history (kept across Play), D2.
     pub console: crate::console::Console,
     /// Frames the console's line waits for the focus it asked for.
     console_focus_pending: u8,
+    /// The game was there last frame: what tells that Play starts.
+    played: bool,
     /// The Profiler tab turned the game's profiling on (D3).
     profiling_by_tab: bool,
     /// The last frames, for the Profiler tab's graph (ADR-106).
@@ -847,6 +881,11 @@ pub struct EditorApp {
     /// one step (F8).
     pub paused: bool,
     step_once: bool,
+    control: play_control::PlayControl,
+    review: review_view::ReviewState,
+    frame: frame::FrameState,
+    debug: debug_view::DebugView,
+    replay: replay_view::ReplayView,
     /// A frame of the game ran since the last of the editor's.
     ran_play: bool,
     /// The Scene tab paused the game (it goes on with the Game tab).
@@ -914,12 +953,14 @@ impl EditorApp {
             pending_leave: None,
             project: None,
             storage: None,
+            settings_next: None,
             prefs: editor_settings::PrefsState::default(),
             plugins: plugins_view::PluginsState::default(),
             plugins_ui: plugin_rows::PluginsUi::default(),
             plugin_job: None,
             autosave: Default::default(),
             locks: Default::default(),
+            lock_nodes: None,
             files_stale: true,
             dragging: None,
             mode: gizmo::Mode::Move,
@@ -940,9 +981,11 @@ impl EditorApp {
             script_current: 0,
             script_view: false,
             play_script: false,
+            running_view: Default::default(),
             script_error: String::new(),
             note_anchor: None,
             script_checked: None,
+            assist: Default::default(),
             shaders_saved: false,
             ase_watch_in: 0.0,
             script_poll: 1.0,
@@ -952,8 +995,12 @@ impl EditorApp {
             output_errors_seen: 0,
             layout_saved: None,
             placed: None,
+            chip_shown: None,
+            edits: Default::default(),
+            box_path: None,
             console: crate::console::Console::default(),
             console_focus_pending: 0,
+            played: false,
             profiling_by_tab: false,
             profile_history: profiler_view::FrameHistory::default(),
             shells: Vec::new(),
@@ -977,6 +1024,11 @@ impl EditorApp {
             backstage: None,
             paused: false,
             step_once: false,
+            control: Default::default(),
+            review: Default::default(),
+            frame: Default::default(),
+            debug: Default::default(),
+            replay: Default::default(),
             scene_paused: false,
             ran_play: false,
             play_window: None,
@@ -1104,13 +1156,13 @@ impl EditorApp {
 
     /// A game runs, here or in a window (D7.6).
     pub fn running(&self) -> bool {
-        self.play.is_some() || self.backstage.is_some() || self.play_window.is_some()
+        self.game_here() || self.backstage.is_some() || self.play_window.is_some()
     }
 
     /// The running game's picture is in front (the Game tab), not the
     /// scene: editing is off.
     pub fn game_front(&self) -> bool {
-        self.play.is_some()
+        self.game_here()
     }
 
     /// The game runs in its own window (⇧F5).
@@ -1167,8 +1219,8 @@ impl EditorApp {
         let main = if current { None } else { self.main_scene() };
         let what = main.clone().unwrap_or_else(|| self.play_name());
         self.begin_play_output(&what);
-        let canvas = game_canvas(self.viewport, &self.layout);
-        let rendering = &mut ember_servers::Canvas::new(rendering, canvas);
+        let debugging = self.debug.begin();
+        let debugger = debugging.debugger().clone();
         let started = match &main {
             Some(rel) => {
                 let (dir, _) = self.project.clone().expect("a main scene has a project");
@@ -1178,11 +1230,18 @@ impl EditorApp {
                         Document::open_with(dir.join(rel), self.doc.shared_classes(), assets)
                     })
                     .and_then(|doc| {
-                        PlaySession::start_with(&doc, self.action_map.as_ref(), rendering, unsaved)
+                        self.replay.starts(&doc);
+                        PlaySession::start_prepared(
+                            &doc,
+                            self.action_map.as_ref(),
+                            unsaved,
+                            &debugger,
+                        )
                     })
             }
             None => {
-                PlaySession::start_with(&self.doc, self.action_map.as_ref(), rendering, unsaved)
+                self.replay.starts(&self.doc);
+                PlaySession::start_prepared(&self.doc, self.action_map.as_ref(), unsaved, &debugger)
             }
         };
         match started {
@@ -1198,8 +1257,10 @@ impl EditorApp {
                 self.paused = false;
                 self.scene_paused = false;
                 self.step_once = false;
+                self.control.reset();
                 self.fps = 0.0;
                 self.last_play = Some((crate::prefs::PlayDefault::Editor, current));
+                self.game_turn(0.0, true, rendering);
             }
             Err(e) => {
                 self.output
@@ -1225,7 +1286,7 @@ impl EditorApp {
             .collect();
         for i in dirty {
             let s = &mut self.scripts[i];
-            if let Err(e) = write_file(&dir.join(&s.path), s.text.as_bytes()) {
+            if let Err(e) = write_code(&dir.join(&s.path), &s.text) {
                 self.status = format!("Cannot export: {}: {e}", s.path);
                 return;
             }
@@ -1277,6 +1338,18 @@ impl EditorApp {
     /// Stop Play: drop the play tree (in front or held on the Scene tab)
     /// or end the game's window; the document is as it was.
     pub fn stop(&mut self, why: &str) {
+        self.finish_drive(Some(why));
+        if self.play.is_none()
+            && self.play_window.is_none()
+            && let Some((play, lines)) = self.debug.unwind()
+        {
+            self.output.extend(lines);
+            self.play = Some(play);
+        }
+        self.debug.end();
+        self.running_view.end();
+        self.control.reset();
+        self.replay.reset();
         self.play_script = false;
         self.paused = false;
         self.scene_paused = false;
@@ -1329,7 +1402,7 @@ impl EditorApp {
                 continue;
             }
             let s = &mut self.scripts[i];
-            if let Err(e) = write_file(&dir.join(&s.path), s.text.as_bytes()) {
+            if let Err(e) = write_code(&dir.join(&s.path), &s.text) {
                 self.status = format!("Cannot play in a window: {}: {e}", s.path);
                 self.output.push(OutputLine::Error(self.status.clone()));
                 return;
@@ -1355,7 +1428,13 @@ impl EditorApp {
         let player = crate::export::player_dir()
             .map(|d| crate::play_window::player_in(&d))
             .unwrap_or_else(|| crate::play_window::player_in(std::path::Path::new(".")));
-        match crate::play_window::PlayWindow::start(&player, &dir, scene.as_deref()) {
+        match crate::play_window::PlayWindow::start_debugged(
+            &player,
+            &dir,
+            scene.as_deref(),
+            &self.debug.breakpoints(),
+            self.debug.stops_on_error(),
+        ) {
             Ok(window) => {
                 self.status = "Playing in a window — F5 or Stop ends it".into();
                 self.play_window = Some(window);
@@ -1428,12 +1507,15 @@ impl EditorApp {
             return;
         };
         let lines = window.take_output();
+        let said = window.take_debug();
         let state = window.poll();
         self.output.extend(lines);
+        self.window_debug(said);
         self.sync_profiling();
         self.record_window_profiles();
         if let crate::play_window::WindowState::Exited(code) = state {
             let mut window = self.play_window.take().expect("polled");
+            self.debug.end();
             self.output.extend(window.finish());
             match code {
                 Some(0) => {
@@ -1496,7 +1578,11 @@ impl EditorApp {
         self.sprite_view = false;
         self.tile_view = false;
         self.inspector_stale = true;
-        self.status = "Playing — F5 stops".into();
+        self.status = if self.paused {
+            "The game holds: F7 goes on, F8 steps one frame".into()
+        } else {
+            "Playing — F5 stops".into()
+        };
     }
 
     /// One frame of the game held aside, when the Scene tab does not
@@ -1538,6 +1624,19 @@ impl EditorApp {
         if !self.play_script {
             return false;
         }
+        // Escape in the Find field goes back to the code first.
+        let find = self.panels.and_then(|p| {
+            let v = panel_of::<ScriptPanel>(ctx.tree(), p.script).map(|v| (v.editor, v.find));
+            v.map(|(editor, find)| (p.ui_root, editor, find))
+        });
+        let mut escape = escape;
+        if let (true, Some((root, editor, find))) = (escape, find)
+            && let Some(r) = node_mut::<UiRoot>(ctx.tree(), root)
+            && r.focused() == Some(find)
+        {
+            r.request_focus(Some(editor));
+            escape = false;
+        }
         let back = escape || self.pending.contains(&Request::Command(C::ViewGame));
         if toggle || quit || back || ctx.input().close_requested {
             self.store_script_text(ctx.tree());
@@ -1557,6 +1656,32 @@ impl EditorApp {
             ) = request
             {
                 self.script_command(c, ctx);
+            } else if let Request::Command(C::SaveScript) = request {
+                if self.save_script(ctx.tree()) {
+                    self.push_scripts_to_play(false);
+                }
+            } else if let Request::Command(
+                c @ (C::FindInScript(_)
+                | C::CloseScript(_)
+                | C::ReloadScript
+                | C::ExternalScript
+                | C::ToggleNoteText
+                | C::FollowNoteLink(_)),
+            ) = request
+            {
+                self.script_command(c, ctx);
+                // The last one closed: back to the game.
+                self.play_script = !self.scripts.is_empty();
+            } else if self.debug.paused()
+                && let Some(panels) = self.panels
+                && match &request {
+                    Request::Command(c) => is_strip_command(c),
+                    Request::Debug(_) => true,
+                    _ => false,
+                }
+            {
+                // Stopped at a line: its panel and the console are heard.
+                self.apply(request, ctx, panels);
             }
         }
         let input = ctx.input().clone();
@@ -1576,8 +1701,12 @@ impl EditorApp {
         self.store_script_text(tree);
         self.check_script(tree);
         let code = panel_of::<ScriptPanel>(tree, panels.script).map(|v| (v.editor, v.find));
+        let focused = node_mut::<UiRoot>(tree, panels.ui_root).and_then(|r| r.focused());
+        let in_field = focused.is_some_and(|f| tree.get_as::<TextInput>(f).is_some());
         if let Some((editor, find)) = code {
-            if let Some(e) = node_mut::<TextEdit>(tree, editor) {
+            if let Some(e) = node_mut::<TextEdit>(tree, editor)
+                && !in_field
+            {
                 if ctrl && pressed(Key::Z) && !shift {
                     e.undo();
                 }
@@ -1602,6 +1731,7 @@ impl EditorApp {
     /// Give the running game the open scripts' texts (the unsaved ones;
     /// the saved ones from their files) and reload what changed.
     fn push_scripts_to_play(&mut self, quiet_status: bool) {
+        self.tell_breakpoints();
         let Some(play) = self.play.as_mut() else {
             return;
         };
@@ -1625,10 +1755,9 @@ impl EditorApp {
         input: &Input,
         rendering: &mut dyn ember_servers::RenderingServer,
     ) {
-        self.sync_profiling();
-        let Some(play) = self.play.as_mut() else {
+        if !self.game_here() {
             return;
-        };
+        }
         if dt > 0.0 {
             let now = 1.0 / dt;
             self.fps = if self.fps <= 0.0 {
@@ -1637,28 +1766,55 @@ impl EditorApp {
                 self.fps + (now - self.fps) * 0.1
             };
         }
-        play.set_input(canvas_input(input, self.viewport, &self.layout));
-        // The game lays out and centres its camera on its own canvas,
-        // not the editor's window.
-        let canvas = game_canvas(self.viewport, &self.layout);
-        // The pretend phone's safe area (v0.5 H2), in canvas units.
-        let phone = {
-            let (preview, window) = self.safe_area_preview;
-            (!preview.is_off() && self.viewport.is_some()).then(|| {
-                preview
-                    .insets((canvas.w, canvas.h), (window.x, window.y))
-                    .shrink(canvas)
-            })
+        let input = canvas_input(input, self.viewport, &self.layout);
+        self.step_play(dt, Some(input), rendering);
+    }
+
+    /// `play_frame` with the input already the game's own, or none new.
+    fn step_play(
+        &mut self,
+        dt: f32,
+        input: Option<Input>,
+        rendering: &mut dyn ember_servers::RenderingServer,
+    ) {
+        self.sync_profiling();
+        let phone = self.phone();
+        let Some(play) = self.play.as_mut() else {
+            return;
         };
+        if let Some(input) = input {
+            play.set_input(input);
+        }
         play.set_safe_area(phone);
         self.ran_play = true;
-        let step = play.frame(
-            dt,
-            &mut ember_servers::Canvas::new(rendering, canvas),
-            self.doc.classes(),
-        );
+        self.game_turn(dt, false, rendering);
+    }
+
+    /// The pretend phone's safe area (v0.5 H2), in units of the game's
+    /// own canvas.
+    fn phone(&self) -> Option<Rect> {
+        let (preview, window) = self.safe_area_preview;
+        let canvas = game_canvas(self.viewport, &self.layout);
+        (!preview.is_off() && self.viewport.is_some()).then(|| {
+            preview
+                .insets((canvas.w, canvas.h), (window.x, window.y))
+                .shrink(canvas)
+        })
+    }
+
+    /// What follows a turn of the game: a reload, its output, its end.
+    fn finish_frame(
+        &mut self,
+        dt: f32,
+        step: PlayStep,
+        rendering: &mut dyn ember_servers::RenderingServer,
+    ) {
+        let Some(play) = self.play.as_mut() else {
+            return;
+        };
         let scene = play.watch(dt, rendering);
         let lines = play.take_output();
+        self.control.collect(&lines);
         self.record_profile();
         self.output.extend(lines);
         if self.output.len() > output::OUTPUT_KEEP {
@@ -1691,6 +1847,11 @@ impl EditorApp {
             .is_some_and(|p| p.display().to_string() == scene);
         if current && own_file {
             self.status = format!("{scene} changed outside: Play runs the editor's copy");
+            return;
+        }
+        // Another scene was opened since (F6): this one is not its copy.
+        if current && self.doc.path() != self.replay.played_path() {
+            self.status = format!("{scene} changed: play again to see it");
             return;
         }
         let kept = std::mem::take(&mut self.output);
@@ -1885,7 +2046,7 @@ impl EditorApp {
     /// there. What did not change is kept, so idle frames and pans cost
     /// next to nothing.
     fn preview_procgen(&mut self) {
-        if self.play.is_some() {
+        if self.game_here() {
             return;
         }
         let view = self.edit_view_rect();
@@ -2606,6 +2767,7 @@ impl EditorApp {
                 let Some(d) = self.sprites.as_mut() else {
                     return;
                 };
+                let was = d.frames.texture.clone();
                 let (from, to) = if command == C::UndoSprites {
                     (&mut d.undo, &mut d.redo)
                 } else {
@@ -2617,7 +2779,10 @@ impl EditorApp {
                     d.note.clear();
                 }
                 let texture = d.frames.texture.clone();
-                if d.texture.is_some() != !texture.is_empty() || d.texture_handle.is_none() {
+                if texture != was
+                    || d.texture.is_some() != !texture.is_empty()
+                    || d.texture_handle.is_none()
+                {
                     self.load_sprite_texture(ctx.render());
                 }
             }
@@ -3278,7 +3443,7 @@ impl EditorApp {
                         let project = draft.project.clone();
                         self.settings = Some(draft);
                         with_panel::<SettingsPanel>(ctx, p.settings, |sp, ctx| {
-                            sp.open(ctx.tree(), &project)
+                            sp.open(ctx.tree(), &project);
                         });
                     }
                     Err(e) => self.status = format!("Cannot read the settings: {e}"),
@@ -3473,7 +3638,7 @@ impl EditorApp {
         let read = if picture {
             image_view::Picture::load(&file).map(|p| (String::new(), Some(p)))
         } else {
-            std::fs::read_to_string(&file)
+            read_code(&file)
                 .map(|t| (t, None))
                 .map_err(|e| e.to_string())
         };
@@ -3537,12 +3702,23 @@ impl EditorApp {
     /// The current script's text, put in the text box: what the box
     /// holds is taken back as that script's text
     /// ([`Self::store_script_text`]), so the two must agree.
-    pub(super) fn fill_script_box(&self, tree: &mut NodeTree) {
+    pub(super) fn fill_script_box(&mut self, tree: &mut NodeTree) {
         if let (Some(p), Some(s)) = (self.panels, self.scripts.get(self.script_current))
             && let Some(editor) = node_mut::<ScriptPanel>(tree, p.script).map(|v| v.editor)
             && let Some(e) = node_mut::<TextEdit>(tree, editor)
         {
-            e.set_text(&s.text);
+            // Another script's caret and undo steps wait for it.
+            let here = self.box_path.as_ref() == Some(&s.path) && e.text() == s.text;
+            if !here {
+                let state = e.take_state();
+                if let Some(left) = self.box_path.replace(s.path.clone()) {
+                    self.edits.insert(left, state);
+                }
+                match self.edits.remove(&s.path) {
+                    Some(state) if state.text() == s.text => e.put_state(state),
+                    _ => e.set_text(&s.text),
+                }
+            }
             e.plain = s.view() != script_view::DocView::Code;
             e.errors.clear();
         }
@@ -3681,6 +3857,7 @@ impl EditorApp {
         ) {
             let text = e.text();
             if s.text != text {
+                self.debug.follow_edit(&s.path, &s.text, &text);
                 s.text = text;
             }
         }
@@ -3736,7 +3913,10 @@ impl EditorApp {
             Ok(_) => None,
             Err(e) => Some(e.lines().next().unwrap_or("").to_string()),
         };
-        let line = error.as_deref().and_then(error_line);
+        // In this file, or in one it requires.
+        let place = error.as_deref().and_then(error_place);
+        let here = place.is_none_or(|(file, _)| file == path);
+        let line = error.as_deref().filter(|_| here).and_then(error_line);
         self.script_error = error.unwrap_or_default();
         if let Some(p) = self.panels
             && let Some(editor) = panel_of::<ScriptPanel>(tree, p.script).map(|v| v.editor)
@@ -3745,6 +3925,27 @@ impl EditorApp {
             e.errors = line
                 .map(|l| vec![(l, self.script_error.clone())])
                 .unwrap_or_default();
+        }
+    }
+
+    /// Underlines, completion and signatures in the shown script.
+    fn assist_script(&mut self, tree: &mut NodeTree, pointer: Vec2, dt: f32) {
+        let root = self.files_root();
+        let (Some(root), Some(p), Some(s)) =
+            (root, self.panels, self.scripts.get(self.script_current))
+        else {
+            return;
+        };
+        if s.view() != script_view::DocView::Code || !s.path.ends_with(".luau") {
+            self.assist.listed.clear();
+            return;
+        }
+        let Some(editor) = panel_of::<ScriptPanel>(tree, p.script).map(|v| v.editor) else {
+            return;
+        };
+        if let Some(e) = node_mut::<TextEdit>(tree, editor) {
+            let classes = self.doc.classes();
+            self.assist.frame(e, &root, classes, &s.path, pointer, dt);
         }
     }
 
@@ -3758,11 +3959,15 @@ impl EditorApp {
             return false;
         };
         let file = root.join(&s.path);
-        match write_file(&file, s.text.as_bytes()) {
+        match write_code(&file, &s.text) {
             Ok(()) => {
                 s.saved = s.text.clone();
                 s.stamp = std::fs::metadata(&file).and_then(|m| m.modified()).ok();
                 let path = s.path.clone();
+                if self.play_window.is_some() {
+                    self.tell_breakpoints();
+                }
+                self.assist.forget();
                 self.shaders_saved |= path.ends_with(".eshader");
                 self.script_infos.remove(&path);
                 self.inspector_stale = true;
@@ -3809,19 +4014,21 @@ impl EditorApp {
                 }
                 continue;
             }
-            let Ok(text) = std::fs::read_to_string(&file) else {
+            let Ok(text) = read_code(&file) else {
                 continue;
             };
             if text == s.saved {
                 continue;
             }
             self.script_infos.remove(&s.path);
+            self.assist.forget();
             if s.is_dirty() {
                 self.status = format!(
                     "{} changed outside: Reload takes it, Save keeps yours",
                     s.path
                 );
             } else {
+                self.debug.follow_edit(&s.path, &s.text, &text);
                 s.text = text.clone();
                 s.saved = text;
                 self.status = format!("{} changed outside: reloaded", s.path);
@@ -3903,6 +4110,11 @@ impl EditorApp {
                     return;
                 }
                 let path = self.scripts.remove(i).path;
+                // Its undo steps go with it.
+                self.edits.remove(&path);
+                if self.box_path.as_ref() == Some(&path) {
+                    self.box_path = None;
+                }
                 self.status = format!("Closed {path}");
                 if self.scripts.is_empty() {
                     self.script_view = false;
@@ -3928,8 +4140,9 @@ impl EditorApp {
                     return;
                 };
                 let file = root.join(&s.path);
-                match std::fs::read_to_string(&file) {
+                match read_code(&file) {
                     Ok(text) => {
+                        self.debug.follow_edit(&s.path, &s.text, &text);
                         s.text = text.clone();
                         s.saved = text;
                         s.stamp = std::fs::metadata(&file).and_then(|m| m.modified()).ok();
@@ -3965,7 +4178,11 @@ impl EditorApp {
                 let found =
                     node_mut::<TextEdit>(tree, editor).is_some_and(|e| e.find_next(&needle));
                 if found {
-                    if let Some(r) = node_mut::<UiRoot>(tree, p.ui_root) {
+                    // Enter again in the field finds the next one.
+                    let find = panel_of::<ScriptPanel>(tree, p.script).map(|v| v.find);
+                    if let Some(r) = node_mut::<UiRoot>(tree, p.ui_root)
+                        && r.focused() != find
+                    {
                         r.request_focus(Some(editor));
                     }
                     self.status.clear();
@@ -4329,6 +4546,7 @@ impl EditorApp {
     pub(crate) fn install_doc(&mut self, doc: Document, ctx: &mut NodeContext) {
         let from = self.doc.path().map(Path::to_path_buf);
         self.doc = doc;
+        self.lock_nodes = None;
         self.ready_doc(ctx.render());
         self.swap_scene_view(from);
         self.selected = None;
@@ -4341,6 +4559,7 @@ impl EditorApp {
         self.outline_stale = true;
         self.inspector_stale = true;
         self.show_dock(ctx, DockTab::Scene);
+        self.review_scene_opened();
     }
 
     /// Arm placing: the next click in the preview places `rel`.
@@ -4480,6 +4699,8 @@ impl EditorApp {
         };
         let r = self.doc.rename_node(id, name.trim());
         self.report(&format!("Renamed to {}", name.trim()), r);
+        // Its name field shows the name it has, if this one was refused.
+        self.inspector_stale = true;
     }
 
     fn shift_selected(&mut self, shift: Shift) {
@@ -4539,6 +4760,20 @@ impl EditorApp {
 
     /// Apply one request; `false` means quit.
     fn apply(&mut self, request: Request, ctx: &mut NodeContext, panels: Panels) -> bool {
+        // What the user's own command saves during an AI's task is
+        // theirs too (ADR-160).
+        let before = match request {
+            Request::Play(_) | Request::Review(_) | Request::Debug(_) | Request::Look(_) => None,
+            _ => self.before_user_command(),
+        };
+        let more = self.apply_request(request, ctx, panels);
+        if let Some(before) = before {
+            self.after_user_command(before);
+        }
+        more
+    }
+
+    fn apply_request(&mut self, request: Request, ctx: &mut NodeContext, panels: Panels) -> bool {
         // A command (save, play, copy) works on the scene, not on the pose
         // the timeline shows.
         if let Request::Command(c) = &request
@@ -4552,12 +4787,21 @@ impl EditorApp {
                 self.status = "Edit a value, then press Enter".into();
             }
             Request::Edit { node, key, edit } => self.edit(node, key, edit),
+            Request::Play(entry) => self.play_entry(entry, ctx.tree()),
+            Request::Review(action) => self.review_act(action, ctx),
+            Request::Debug(action) => self.debug_action(action, ctx),
+            Request::Look(action) => self.look_action(action, ctx.tree()),
+            Request::Replay(action) => {
+                let (tree, render) = ctx.tree_and_render();
+                self.replay_act(action, tree, render);
+            }
             Request::Command(command) => match command {
                 EditorCommand::Timeline(command) => self.timeline_command(command),
                 EditorCommand::Sound(command) => self.sound_command(command),
                 EditorCommand::Save => {
                     self.save();
                 }
+                _ if self.leave_settings(&command, ctx, panels) => {}
                 EditorCommand::Undo if self.paint_undo(false) => {}
                 EditorCommand::Undo => self.undo(),
                 EditorCommand::Redo if self.paint_undo(true) => {}
@@ -4758,7 +5002,15 @@ impl EditorApp {
                 | EditorCommand::ListenAction(..)
                 | EditorCommand::ClearAction(_)
                 | EditorCommand::RemoveAction(_)
-                | EditorCommand::AddAction(_) => self.settings_command(command, ctx),
+                | EditorCommand::AddAction(_) => {
+                    let saving = command == EditorCommand::SaveSettings;
+                    self.settings_command(command, ctx);
+                    // The window that waited opens in the same frame: one
+                    // without either shows the bare editor, a flash.
+                    if let Some(next) = self.settings_left(saving) {
+                        return self.apply_request(Request::Command(next), ctx, panels);
+                    }
+                }
                 EditorCommand::OpenEditorSettings { page } => {
                     self.open_editor_settings(page, ctx.tree(), panels);
                 }
@@ -4804,6 +5056,7 @@ impl EditorApp {
                     self.quit_armed = false;
                     self.pending_open = None;
                     self.pending_leave = None;
+                    self.settings_next = None;
                     hide_alert(ctx.tree(), panels);
                     self.status = "Kept editing".into();
                 }
@@ -4928,7 +5181,7 @@ impl EditorApp {
         };
         // The edit view's zoom shows in its control and the status bar;
         // the game's, over the Game tab.
-        let view_info = match (self.viewport, self.play.is_some()) {
+        let view_info = match (self.viewport, self.game_here()) {
             (Some(v), true) => format!(
                 "{} × {} · {}",
                 v.x,
@@ -4938,7 +5191,7 @@ impl EditorApp {
             (Some(v), false) => format!("{} × {}", v.x, v.y),
             (None, _) => String::new(),
         };
-        let summary = if self.play.is_some() {
+        let summary = if self.game_here() {
             summary
         } else {
             format!("{summary} · {}", zoom::percent(self.scene_zoom()))
@@ -4950,7 +5203,7 @@ impl EditorApp {
             script_view: self.script_view
                 && !self.sprite_view
                 && !self.tile_view
-                && (self.play.is_none() || self.play_script),
+                && (!self.game_here() || self.play_script),
             scripts_open: !self.scripts.is_empty(),
             sprite_view: self.sprite_view,
             sprites_open: self.sprites.is_some(),
@@ -4959,7 +5212,7 @@ impl EditorApp {
             picking: self.picking(),
             run: if self.play_window.is_some() {
                 RunState::Window
-            } else if self.play.is_some() || self.backstage.is_some() {
+            } else if self.game_here() || self.backstage.is_some() {
                 RunState::InEditor {
                     paused: self.paused || (self.backstage.is_some() && self.scene_paused),
                     fps: self.fps,
@@ -4967,7 +5220,7 @@ impl EditorApp {
             } else {
                 RunState::Editing
             },
-            game_front: self.play.is_some(),
+            game_front: self.game_here(),
             play_default: self.play_default(),
         }
     }
@@ -4978,7 +5231,7 @@ impl EditorApp {
             can_undo: self.doc.can_undo(),
             can_redo: self.doc.can_redo(),
             has_selection: self.selected.is_some(),
-            playing: self.play.is_some(),
+            playing: self.game_here(),
             running: self.running(),
             paused: self.paused,
             map_selected: self.brush_map().is_some(),
@@ -5047,6 +5300,23 @@ impl EditorApp {
     fn sync(&mut self, ctx: &mut NodeContext) {
         let Some(p) = self.panels else { return };
         self.show_cursor(ctx);
+        // A name typed for a node is its own, whatever took the
+        // selection away.
+        if let Some((node, name)) = panel_of::<Inspector>(ctx.tree(), p.inspector)
+            .filter(|i| i.node != self.selected)
+            .cloned()
+            .and_then(|i| i.typed_name(ctx.tree()))
+            && self.doc.is_live(node)
+        {
+            let r = self.doc.rename_node(node, name.trim());
+            self.report(&format!("Renamed to {}", name.trim()), r);
+            self.outline_stale = true;
+        }
+        if self.outline_stale {
+            self.follow_locks();
+        }
+        let rebuild = std::mem::take(&mut self.outline_stale);
+        let locked = self.locked_nodes();
         // The scene's UI, laid out on the game's canvas (U4).
         let canvas = match self.viewport {
             Some(v) => Rect::new(0.0, 0.0, v.x, v.y),
@@ -5064,10 +5334,21 @@ impl EditorApp {
         // While playing, the keys are the game's: the panels must not
         // move focus or activate a button with them. The console's
         // line, once clicked, takes them (D2).
-        let playing = self.play.is_some() && !self.play_script;
+        let playing = self.game_here() && !self.play_script;
+        // Play starts with the keys in the game, even when a field of the
+        // editor had them; a click in one takes them after that.
+        let here = self.game_here();
+        let starts = here && !std::mem::replace(&mut self.played, here);
+        if starts
+            && self.field_focused(ctx.tree())
+            && !self.console_focused(ctx.tree())
+            && let Some(root) = node_mut::<UiRoot>(ctx.tree(), p.ui_root)
+        {
+            root.request_focus(None);
+        }
         let consoling = self.console_focused(ctx.tree())
             || self.console_focus_pending > 0
-            || self.live_focused(ctx.tree());
+            || self.field_focused(ctx.tree());
         self.console_focus_pending = self.console_focus_pending.saturating_sub(1);
         let game_keys = playing && !consoling;
         if let Some(root) = node_mut::<UiRoot>(ctx.tree(), p.ui_root)
@@ -5113,7 +5394,8 @@ impl EditorApp {
         if let Some(m) = node_mut::<MenuBar>(tree, p.menu).cloned() {
             m.sync(tree, state, &file);
         }
-        let scene_front = self.play.is_none()
+        let scene_front = !self.game_here()
+            && !self.reviewing()
             && self.settings.is_none()
             && !text.script_view
             && !text.sprite_view
@@ -5125,6 +5407,7 @@ impl EditorApp {
         );
         if let Some(z) = node_mut::<ZoomBar>(tree, p.zoom).cloned() {
             z.sync(tree, scene_front, area, zoom, fitted);
+            z.show_grid(tree, self.show_grid);
         }
         // The gizmo's tools; a tile brush tool hides them, leaving the
         // whole view to paint in.
@@ -5132,9 +5415,7 @@ impl EditorApp {
         if let Some(t) = node_mut::<ToolStrip>(tree, p.tools).cloned() {
             t.sync(tree, scene_front && !brushing, area, mode);
         }
-        let rebuild = std::mem::take(&mut self.outline_stale);
         let files = std::mem::take(&mut self.files_stale);
-        let locked = self.locked_nodes();
         with_panel::<Outline>(ctx, p.outline, |o, ctx| {
             o.locked = locked;
             if files {
@@ -5169,14 +5450,25 @@ impl EditorApp {
         let shown = self.script_view
             && !self.sprite_view
             && !self.tile_view
-            && (self.play.is_none() || self.play_script)
+            && (!self.game_here() || self.play_script)
             && !self.scripts.is_empty();
-        let error = self.script_error.clone();
+        // What does not compile, else what the checker finds.
+        let (error, tone) = if self.script_error.is_empty() {
+            let first = self.assist.listed.first().cloned();
+            first.unwrap_or((String::new(), style::Tone::Error))
+        } else {
+            (self.script_error.clone(), style::Tone::Error)
+        };
         let view = self
             .scripts
             .get(self.script_current)
             .map(OpenScript::view)
             .unwrap_or_default();
+        if let Some(first) = panel_of::<ScriptPanel>(ctx.tree(), p.script).map(|v| v.error) {
+            let listing =
+                shown && view == script_view::DocView::Code && self.script_error.is_empty();
+            self.assist.list_rest(ctx.tree(), first, listing);
+        }
         let pointer = self.pointer;
         let zoom = if view == script_view::DocView::Picture {
             self.dev_picture_zoom.take()
@@ -5184,7 +5476,7 @@ impl EditorApp {
             None
         };
         with_panel::<ScriptPanel>(ctx, p.script, |v, ctx| {
-            v.show(ctx, shown, &tabs, &error, view);
+            v.show(ctx, shown, &tabs, (&error, tone), view);
             if let Some(z) = zoom
                 && let Some(img) = node_mut::<image_view::PixelImage>(ctx.tree(), v.picture)
             {
@@ -5197,7 +5489,7 @@ impl EditorApp {
         if shown {
             Self::scroll_note_anchor(&mut self.note_anchor, self.panels, ctx.tree());
         }
-        let sprites_shown = self.sprite_view && self.play.is_none() && self.sprites.is_some();
+        let sprites_shown = self.sprite_view && !self.game_here() && self.sprites.is_some();
         let show = self.sprites.as_ref().map(|d| SpriteShow {
             title: if d.is_dirty() {
                 format!("{} •", d.path)
@@ -5216,7 +5508,7 @@ impl EditorApp {
         with_panel::<SpritePanel>(ctx, p.sprites, |sp, ctx| {
             sp.sync(ctx, sprites_shown, show.as_ref())
         });
-        let tiles_shown = self.tile_view && self.play.is_none() && self.tiles.is_some();
+        let tiles_shown = self.tile_view && !self.game_here() && self.tiles.is_some();
         let show = self.tiles.as_ref().map(|d| TileShow {
             title: if d.is_dirty() {
                 format!("{} •", d.path)
@@ -5262,12 +5554,12 @@ impl EditorApp {
         with_panel::<ShellPanel>(ctx, p.shell, |s, ctx| {
             s.sync(ctx, shown, &tabs, &note, screen, font)
         });
-        let (shown, game) = (self.console_shown(), self.play.is_some());
+        let (shown, game) = (self.console_shown(), self.game_here());
         let (lines, history) = (self.console.lines.clone(), self.console.history.clone());
         with_panel::<ConsolePanel>(ctx, p.console, |c, ctx| {
             c.sync(ctx, shown, game, &lines, &history)
         });
-        let (shown, playing) = (self.profiler_shown(), self.play.is_some());
+        let (shown, playing) = (self.profiler_shown(), self.game_here());
         let history = &self.profile_history;
         with_panel::<ProfilerPanel>(ctx, p.profiler, |panel, ctx| {
             panel.sync(ctx, shown, playing, history)
@@ -5280,7 +5572,22 @@ impl EditorApp {
             self.profile_history.paused = true;
         }
         let show = self.timeline_shown().then(|| self.timeline_show());
-        with_panel::<TimelinePanel>(ctx, p.timeline, |panel, ctx| panel.sync(ctx, show.as_ref()));
+        let (states, keys) = if show.is_some() {
+            (self.states_more(), self.keys_more())
+        } else {
+            Default::default()
+        };
+        let layout = self.layout;
+        with_panel::<TimelinePanel>(ctx, p.timeline, |panel, ctx| {
+            let graph = show.as_ref().and_then(|s| s.graph.as_ref());
+            panel.show_more(ctx, graph, &states, keys);
+            panel.sync(ctx, show.as_ref());
+            panel.place(ctx.tree(), &layout);
+        });
+        let graph = panel_of::<TimelinePanel>(ctx.tree(), p.timeline).map(|t| t.graph);
+        if let Some(g) = graph.and_then(|g| panel_of::<machine_view::Graph>(ctx.tree(), g)) {
+            self.timeline.places = g.places();
+        }
         if let Some(d) = self.settings.clone() {
             with_panel::<SettingsPanel>(ctx, p.settings, |sp, ctx| sp.sync(ctx, &d));
         }
@@ -5740,6 +6047,14 @@ impl EditorApp {
         for s in &mut self.scripts {
             follow(&mut s.path);
         }
+        if let Some(path) = self.box_path.as_mut() {
+            follow(path);
+        }
+        for (mut path, state) in std::mem::take(&mut self.edits) {
+            follow(&mut path);
+            self.edits.insert(path, state);
+        }
+        self.debug.follow_rename(follow);
         if let Some(d) = self.sprites.as_mut() {
             follow(&mut d.path);
             follow(&mut d.saved.texture);
@@ -5791,7 +6106,7 @@ impl EditorApp {
             .filter(|c| *c != ember_core::CursorIcon::Default);
         let want = if let Some(ui) = ui {
             ui
-        } else if self.play.is_some() {
+        } else if self.game_here() {
             ember_core::CursorIcon::Default
         } else {
             let camera = preview_camera(self.viewport, &self.layout);
@@ -5991,6 +6306,57 @@ impl Node for EditorApp {
         ctx.connect::<CommandRequested>(me, |ctx, ev| {
             queue(ctx, Request::Command(ev.command.clone()));
         });
+        self.add_play_entries(ctx.tree());
+        self.add_review_buttons(ctx.tree());
+        self.add_frame_buttons(ctx.tree());
+        self.add_replay_controls(ctx.tree());
+        ctx.connect::<ember_ui::TextSubmitted>(me, |ctx, ev| {
+            let me = ctx.current_id();
+            if let Some(app) = node_mut::<EditorApp>(ctx.tree(), me)
+                && app.debug.takes(ev.input)
+            {
+                app.add_watch(&ev.text);
+            }
+        });
+        ctx.connect::<ember_ui::Toggled>(me, |ctx, ev| {
+            let me = ctx.current_id();
+            if node_mut::<EditorApp>(ctx.tree(), me).is_some_and(|a| a.debug_switch(ev.switch)) {
+                queue(ctx, Request::Debug(debug_view::DebugAction::StopOnErrors));
+            }
+        });
+        ctx.connect::<ember_ui::ButtonClicked>(me, |ctx, ev| {
+            let me = ctx.current_id();
+            let entry =
+                node_mut::<EditorApp>(ctx.tree(), me).and_then(|app| app.control.entry(ev.button));
+            if let Some(entry) = entry {
+                queue(ctx, Request::Play(entry));
+            }
+            let request =
+                node_mut::<EditorApp>(ctx.tree(), me).and_then(|app| app.frame_request(ev.button));
+            if let Some(request) = request {
+                queue(ctx, request);
+            }
+            let action =
+                node_mut::<EditorApp>(ctx.tree(), me).and_then(|app| app.review.action(ev.button));
+            if let Some(action) = action {
+                queue(ctx, Request::Review(action));
+            }
+            let action =
+                node_mut::<EditorApp>(ctx.tree(), me).and_then(|app| app.debug.action(ev.button));
+            if let Some(action) = action {
+                queue(ctx, Request::Debug(action));
+            }
+            let action = node_mut::<EditorApp>(ctx.tree(), me)
+                .and_then(|app| app.running_view.action(ev.button));
+            if let Some(action) = action {
+                queue(ctx, running_view::request(action));
+            }
+            let action =
+                node_mut::<EditorApp>(ctx.tree(), me).and_then(|app| app.replay.action(ev.button));
+            if let Some(action) = action {
+                queue(ctx, Request::Replay(action));
+            }
+        });
         self.ready_doc(ctx.render());
         self.sync(ctx);
     }
@@ -6011,7 +6377,7 @@ impl Node for EditorApp {
             play.hearing().hush(!ran || self.sound.quiet);
         }
         // Draw less while nothing moves; a game playing here keeps it up.
-        let busy = self.play.is_some() || self.backstage.is_some();
+        let busy = self.game_here() || self.backstage.is_some();
         if let Some(cap) = self.pace.step(dt, ctx.input(), self.output.len(), busy) {
             ctx.set_frame_cap(cap);
         }
@@ -6027,6 +6393,10 @@ impl Node for EditorApp {
         self.fit_preview(ctx.tree(), panels);
         self.poll_shells();
         self.poll_bridge(ctx);
+        self.poll_play_control(ctx.tree());
+        self.poll_review(ctx.tree());
+        self.poll_debug(ctx);
+        self.poll_running(ctx);
         self.poll_window();
         self.write_dev_parts(ctx.tree());
         let input = ctx.input().clone();
@@ -6055,14 +6425,46 @@ impl Node for EditorApp {
             Key::LeftSuper,
             Key::RightSuper,
         ]);
-        let f5 = input.is_key_pressed(Key::F5);
+        // A dialog in front keeps the game from starting behind it.
+        let covered = !self.running()
+            && (self.settings.is_some()
+                || self.prefs.open
+                || self.plugins.open
+                || self.replay_listing()
+                || self.add_node_open(ctx.tree(), panels)
+                || self.help_open(ctx.tree(), panels)
+                || node_mut::<UnsavedAlert>(ctx.tree(), panels.alert)
+                    .cloned()
+                    .is_some_and(|a| a.is_open(ctx.tree())));
+        let mut f5 = input.is_key_pressed(Key::F5) && !covered;
+        // A stopped game takes the debugger's keys: F5 goes on.
+        if self.debug.paused() {
+            use ember_script::debug::Resume;
+            let shift = input.is_key_down(Key::LeftShift) || input.is_key_down(Key::RightShift);
+            // With Shift, F5 stops Play as ever.
+            let resume = if f5 && !shift {
+                f5 = false;
+                Some(Resume::Continue)
+            } else if input.is_key_pressed(Key::F10) {
+                Some(Resume::Over)
+            } else if input.is_key_pressed(Key::F11) {
+                Some(if shift { Resume::Out } else { Resume::Into })
+            } else {
+                None
+            };
+            if let Some(resume) = resume {
+                self.debug_go(resume, ctx.render());
+            }
+        }
         let default = self.play_default();
         let start: Option<(PlayDefault, bool)> =
             if asked(EditorCommand::PlayIn(PlayDefault::Editor)) {
                 Some((PlayDefault::Editor, false))
             } else if asked(EditorCommand::PlayIn(PlayDefault::Window)) || (f5 && shift_held) {
                 Some((PlayDefault::Window, false))
-            } else if input.is_key_pressed(Key::F6) || asked(EditorCommand::PlayCurrent) {
+            } else if (input.is_key_pressed(Key::F6) && !covered)
+                || asked(EditorCommand::PlayCurrent)
+            {
                 Some((default, true))
             } else if f5 || asked(EditorCommand::TogglePlay) {
                 Some((default, false))
@@ -6072,23 +6474,39 @@ impl Node for EditorApp {
                 None
             };
         let restart = asked(EditorCommand::RestartGame)
-            || (cmd_held && !shift_held && input.is_key_pressed(Key::R));
+            || (cmd_held && !shift_held && !covered && input.is_key_pressed(Key::R));
         // Hold and step (F7, F8), playing here.
-        if self.play.is_some() || self.backstage.is_some() {
+        if self.game_here() || self.backstage.is_some() {
             if input.is_key_pressed(Key::F7) || asked(EditorCommand::PauseGame) {
-                self.paused = !self.paused;
+                // F7 during a client's frames takes the game back, held.
+                if self.control.driving() {
+                    self.finish_drive(Some("the user pressed F7"));
+                } else {
+                    // On the Scene tab it may hold for that alone.
+                    let aside = self.backstage.is_some() && std::mem::take(&mut self.scene_paused);
+                    self.paused = !self.paused && !aside;
+                }
                 self.status = if self.paused {
                     "The game holds: F7 goes on, F8 steps one frame".into()
                 } else {
                     "Playing — F5 stops".into()
                 };
             }
-            if self.paused && (input.is_key_pressed(Key::F8) || asked(EditorCommand::StepGame)) {
-                self.step_once = true;
+            if self.paused
+                && self.play.is_some()
+                && (input.is_key_pressed(Key::F8) || asked(EditorCommand::StepGame))
+            {
+                // With Shift, ten.
+                let shift = input.is_key_down(Key::LeftShift) || input.is_key_down(Key::RightShift);
+                if shift {
+                    self.control.steps = 10;
+                } else {
+                    self.step_once = true;
+                }
             }
         }
         // The Scene and Game tabs while the game plays here: no Stop.
-        if self.play.is_some() && asked(EditorCommand::ViewScene) && start.is_none() {
+        if self.game_here() && asked(EditorCommand::ViewScene) && start.is_none() {
             self.show_scene_tab(ctx);
         } else if self.backstage.is_some() && asked(EditorCommand::ViewGame) {
             self.show_game_tab();
@@ -6101,7 +6519,7 @@ impl Node for EditorApp {
             self.sync(ctx);
             return;
         }
-        let playing = self.play.is_some();
+        let playing = self.game_here();
         let toggle = start.is_some();
         let quit_asked = asked(EditorCommand::Quit);
         // Escape first closes an open menu.
@@ -6110,7 +6528,8 @@ impl Node for EditorApp {
         let shelling = !playing && self.shell_focused(ctx.tree());
         // The console's line takes the keys while focused (D2): Escape
         // gives them back (to the game while playing).
-        let consoling = self.console_focused(ctx.tree()) || self.live_focused(ctx.tree());
+        let consoling =
+            self.console_focused(ctx.tree()) || (playing && self.field_focused(ctx.tree()));
         // A click on the running game gives it the keys back, as Escape
         // does: a person clicks what they want to play.
         if playing
@@ -6175,11 +6594,31 @@ impl Node for EditorApp {
             || input.is_key_down(Key::LeftSuper)
             || input.is_key_down(Key::RightSuper);
         if command && input.is_key_pressed(Key::Comma) && !modal && !prefs_open && !alerting {
+            if menu_open {
+                close_menu(ctx.tree(), panels);
+            }
             self.request(EditorCommand::OpenEditorSettings {
                 page: EditorPage::General,
             });
         }
-        let modal = modal || alerting || prefs_open || adding || helping;
+        if self.reviewing() && !alerting && escape {
+            self.pending
+                .push(Request::Review(review_view::ReviewAction::Close));
+        }
+        if self.replay_listing() && !alerting && escape {
+            self.dismiss_replays(ctx.tree());
+        }
+        // An open menu takes the keys too.
+        let menu_up = menu_open
+            || node_mut::<Toolbar>(ctx.tree(), panels.toolbar).is_some_and(|t| t.play_menu_open);
+        let modal = modal
+            || menu_up
+            || alerting
+            || prefs_open
+            || adding
+            || helping
+            || self.reviewing()
+            || self.replay_listing();
         let escape = escape && !modal;
         if menu_open && input.is_key_pressed(Key::Escape) {
             close_menu(ctx.tree(), panels);
@@ -6200,7 +6639,17 @@ impl Node for EditorApp {
             // (D2).
             let strip: Vec<Request> = std::mem::take(&mut self.pending)
                 .into_iter()
-                .filter(|r| matches!(r, Request::Command(c) if is_strip_command(c)))
+                .filter(|r| match r {
+                    Request::Command(c) => is_strip_command(c),
+                    r => matches!(
+                        r,
+                        Request::Play(_)
+                            | Request::Review(_)
+                            | Request::Replay(_)
+                            | Request::Debug(_)
+                            | Request::Look(_)
+                    ),
+                })
                 .collect();
             for request in strip {
                 self.apply(request, ctx, panels);
@@ -6216,13 +6665,64 @@ impl Node for EditorApp {
                 } else {
                     input.clone()
                 };
-                if self.pick_frame(&input, ctx.render()) {
+                // The time bar lies over the game; the free camera takes
+                // the mouse whole.
+                let mouse = input.clone();
+                if self.on_time_bar(ctx.tree(), input.mouse_pos)
+                    || self.look_frame(&input, ctx.render())
+                {
+                    input = without_buttons(&input);
+                    input.mouse_wheel = Vec2::ZERO;
+                } else if self.pick_frame(&input, ctx.render()) {
                     input = without_buttons(&input);
                 }
-                // Held (F7): no frame, unless one step (F8) was asked.
-                if !self.paused || std::mem::take(&mut self.step_once) {
+                // Held (F7): no frame, unless steps were asked; a step is
+                // one fixed step (ADR-159). A client's frames use its
+                // input alone.
+                self.time_bar(ctx.tree(), Some(&mouse));
+                self.poll_seek(ctx.render());
+                if self.control.driving() {
+                    self.drive_play(dt, ctx.render());
+                } else if !self.paused {
                     self.play_frame(dt, &input, ctx.render());
+                    if self
+                        .play
+                        .as_ref()
+                        .and_then(PlaySession::replay_position)
+                        .is_some_and(|(at, total)| at >= total)
+                    {
+                        self.paused = true;
+                        self.status = "The replay ends here: Play from here goes on".into();
+                    }
+                } else {
+                    let once = u32::from(std::mem::take(&mut self.step_once));
+                    let steps = std::mem::take(&mut self.control.steps).max(once);
+                    let replaying = self
+                        .play
+                        .as_ref()
+                        .is_some_and(|p| p.replay_position().is_some());
+                    if steps > 0 && replaying {
+                        // A replay steps by its recorded frames.
+                        if let Some((at, _)) = self.replay_at() {
+                            self.seek_replay(at + steps as usize);
+                        }
+                    } else if steps > 0 {
+                        self.play_frame(FIXED_DT, &input, ctx.render());
+                        // A press is seen by the first step alone.
+                        for _ in 1..steps {
+                            self.step_play(FIXED_DT, None, ctx.render());
+                        }
+                        if let Some(play) = &self.play {
+                            self.status = format!(
+                                "The game holds at step {}: F7 goes on, F8 steps, \
+                                 Shift+F8 ten",
+                                play.steps()
+                            );
+                        }
+                    }
                 }
+                self.poll_replay_differs();
+                self.time_bar(ctx.tree(), None);
                 self.live_frame(dt, ctx);
                 // The game's copies and saves go through; going
                 // fullscreen would take the editor's window, so that is
@@ -6276,7 +6776,7 @@ impl Node for EditorApp {
         } else if self.backstage.is_some() {
             if std::mem::take(&mut self.step_once) {
                 std::mem::swap(&mut self.play, &mut self.backstage);
-                self.play_frame(dt, &Input::default(), ctx.render());
+                self.play_frame(FIXED_DT, &Input::default(), ctx.render());
                 std::mem::swap(&mut self.play, &mut self.backstage);
             } else {
                 self.backstage_frame(dt, ctx.render());
@@ -6324,13 +6824,34 @@ impl Node for EditorApp {
         // something is not saved.
         let close = input.close_requested || (ctrl && pressed(Key::Q) && !modal);
         let tree = ctx.tree();
-        let focused = node_mut::<UiRoot>(tree, panels.ui_root).and_then(|r| r.focused());
+        let mut focused = node_mut::<UiRoot>(tree, panels.ui_root).and_then(|r| r.focused());
+        // A press on a list, the lanes or the faders takes the keys from
+        // the field that had them; they take no focus of their own.
+        if input.is_mouse_pressed(ember_input::MouseButton::Left) {
+            let pos = input.mouse_pos;
+            self.sound.focused = self.sound_shown() && self.layout.bottom_dock().contains(pos);
+            let off = focused.is_some_and(|f| {
+                let rect = tree
+                    .get_as::<TextInput>(f)
+                    .map(|t| t.rect())
+                    .or_else(|| tree.get_as::<TextEdit>(f).map(|t| t.rect()));
+                rect.is_some_and(|r| !r.contains(pos))
+            });
+            let listed = self.layout.outline().contains(pos);
+            if off
+                && !modal
+                && (listed || self.sound.focused || self.in_timeline(pos))
+                && let Some(root) = node_mut::<UiRoot>(tree, panels.ui_root)
+            {
+                root.request_focus(None);
+                focused = None;
+            }
+        }
         let in_code =
             focused.is_some_and(|f| tree.get(f).is_some_and(|n| n.as_any().is::<TextEdit>()));
         // The timeline has the keys from a click in it to one elsewhere.
         if input.is_mouse_pressed(ember_input::MouseButton::Left) {
-            self.timeline.focused =
-                self.timeline_shown() && timeline_rect(&self.layout).contains(input.mouse_pos);
+            self.timeline.focused = self.in_timeline(input.mouse_pos);
         }
         let in_field =
             focused.is_some_and(|f| tree.get(f).is_some_and(|n| n.as_any().is::<TextInput>()));
@@ -6366,6 +6887,7 @@ impl Node for EditorApp {
         if scripting {
             self.store_script_text(tree);
             self.check_script(tree);
+            self.assist_script(tree, input.mouse_pos, dt);
         }
         self.poll_scripts(dt, tree);
         self.poll_plugins(dt);
@@ -6409,16 +6931,31 @@ impl Node for EditorApp {
             }
             // Only undo and redo are the timeline's: saving is the scene's.
             (save, false, false)
+        } else if self.sound.focused && self.sound_shown() && !modal && !in_field {
+            for (asked, command) in [(undo, SoundCommand::Undo), (redo, SoundCommand::Redo)] {
+                if asked {
+                    let command = EditorCommand::Sound(command);
+                    self.pending.push(Request::Command(command));
+                }
+            }
+            (save, false, false)
         } else if scripting {
             let code = panel_of::<ScriptPanel>(tree, panels.script).map(|v| (v.editor, v.find));
             if let Some((editor, find)) = code {
-                if let Some(e) = node_mut::<TextEdit>(tree, editor) {
+                if let Some(e) = node_mut::<TextEdit>(tree, editor).filter(|_| !in_field) {
                     if undo {
                         e.undo();
                     }
                     if redo {
                         e.redo();
                     }
+                }
+                // Escape in the Find field goes back to the code.
+                if pressed(Key::Escape)
+                    && focused == Some(find)
+                    && let Some(r) = node_mut::<UiRoot>(tree, panels.ui_root)
+                {
+                    r.request_focus(Some(editor));
                 }
                 if ctrl
                     && !shift
@@ -6455,6 +6992,11 @@ impl Node for EditorApp {
             self.pending
                 .push(Request::Command(EditorCommand::Leave(StartMode::NewGame)));
         }
+        // An open row menu acts on the selection, which the keys would
+        // change under it.
+        let typing = typing
+            || panel_of::<Outline>(tree, panels.outline)
+                .is_some_and(|o| o.menu.is_open() || o.project.menu.is_open());
         let plain = !typing && !ctrl;
         if self.brush_map().is_some() && plain {
             for (key, tool) in [
@@ -6470,14 +7012,14 @@ impl Node for EditorApp {
         // The Project list's keys, while it has them (v0.4 D7), then the
         // Scene tab's, while its rows have them (D7.5).
         let project_keys = !typing
-            && self.play.is_none()
+            && !self.game_here()
             && self.project_keys(&input, tree, panels.outline, panels.ui_root, ctrl);
         let tree_keys = !typing
             && !ctrl
             && !project_keys
-            && self.play.is_none()
+            && !self.game_here()
             && self.tree_keys(&input, tree, panels.outline, panels.ui_root);
-        if plain && self.play.is_none() {
+        if plain && !self.game_here() {
             use gizmo::Mode;
             if pressed(Key::W) {
                 self.set_mode(Mode::Move);
@@ -6551,7 +7093,7 @@ impl Node for EditorApp {
             typing,
         };
         self.gizmo_hover = None;
-        if scripting || modal || spriting || tiling || self.timeline.focused {
+        if scripting || modal || spriting || tiling || self.timeline.focused || self.states_over() {
             // The script or sprite view covers the preview; a dialog
             // takes it.
         } else if self.scene_view_input(&input, keys, tree, panels) {
@@ -6613,7 +7155,7 @@ impl Node for EditorApp {
         // Nodes added, or whose file path was edited, load now.
         self.ready_doc(ctx.render());
         // Endless maps show their chunks around the edit view (v0.5 T1).
-        if self.play.is_none() {
+        if !self.game_here() {
             let area = self.layout.preview();
             let camera = preview_camera(self.viewport, &self.layout);
             let a = camera.screen_to_world(Vec2::new(area.x, area.y));
@@ -6632,15 +7174,29 @@ impl Node for EditorApp {
     }
 
     fn draw(&self, ctx: &mut DrawContext) {
+        // Stopped inside a script: the game's last picture.
+        if self.debug.paused() && self.play_window.is_none() && !self.play_script {
+            preview::draw_held(ctx, self.viewport, &self.layout);
+            return;
+        }
         if let Some(play) = &self.play {
             preview::draw_play(
                 ctx,
                 play,
                 self.viewport,
-                self.sharp_pixels,
+                // Kept in a picture when it may be stopped mid-frame.
+                if self.running_view.free() {
+                    // The free view is not the game's picture.
+                    None
+                } else if self.sharp_pixels {
+                    Some(1)
+                } else {
+                    self.debug.armed().then_some(0)
+                },
                 self.phone_preview(),
                 &self.layout,
             );
+            self.draw_running(ctx, play.tree());
             if let Some(id) = self.live_selected() {
                 preview::draw_live_selection(ctx, play.tree(), id, self.viewport, &self.layout);
             }
@@ -6872,6 +7428,12 @@ pub(crate) fn set_visible(tree: &mut NodeTree, id: NodeId, visible: bool) {
         any.downcast_mut::<TextInput>().map(|c| c.base_mut())
     } else if any.is::<TextEdit>() {
         any.downcast_mut::<TextEdit>().map(|c| c.base_mut())
+    } else if any.is::<OptionButton>() {
+        any.downcast_mut::<OptionButton>().map(|c| c.base_mut())
+    } else if any.is::<Segmented>() {
+        any.downcast_mut::<Segmented>().map(|c| c.base_mut())
+    } else if any.is::<atoms::Chip>() {
+        any.downcast_mut::<atoms::Chip>().map(|c| c.base_mut())
     } else if any.is::<setting_row::SettingRow>() {
         any.downcast_mut::<setting_row::SettingRow>()
             .map(|c| c.base_mut())
@@ -6962,11 +7524,25 @@ pub fn attach_editor(tree: &mut NodeTree, app: EditorApp) -> NodeId {
         root,
         UiRoot::new(style::theme())
             .register::<AtlasView>()
+            .register::<atoms::Slider>()
+            .register::<atoms::Checkbox>()
+            .register::<atoms::Chip>()
+            .register::<atoms::LevelMeter>()
+            .register::<atoms::FileTab>()
+            .register::<molecules::ListRow>()
+            .register::<molecules::ChangeRow>()
+            .register::<molecules::TimeTrack>()
+            .register::<review_view::DiffLines>()
+            .register::<frame::Frame>()
+            .register::<prop_row::LayerBoxes>()
             .register::<flame::FlameMark>()
             .register::<TerminalView>()
             .register::<ConsoleInput>()
             .register::<console_view::ModeChip>()
             .register::<profiler_view::FrameGraph>()
+            .register::<output::LogRow>()
+            .register::<script_view::PathBar>()
+            .register::<script_view::ProblemRow>()
             .register::<Lanes>()
             .register::<Graph>()
             .register::<Strips>()
@@ -6984,6 +7560,9 @@ pub fn attach_editor(tree: &mut NodeTree, app: EditorApp) -> NodeId {
             .register::<project_tab::NameLine>()
             .register::<procgen_view::NoiseThumbView>(),
     );
+    if let Some(r) = node_mut::<UiRoot>(tree, ui_root) {
+        r.set_tooltip_style(Some(style::tooltip_style(&style::palette())));
+    }
     // The editor picks the pointer itself (`show_cursor`): the UI's
     // shape (a splitter's arrows) and the scene view's.
     if let Some(r) = node_mut::<UiRoot>(tree, ui_root) {
@@ -7003,12 +7582,14 @@ pub fn attach_editor(tree: &mut NodeTree, app: EditorApp) -> NodeId {
     let shell = ShellPanel::build(tree, ui_root, &layout);
     let console = ConsolePanel::build(tree, ui_root, &layout);
     let profiler = ProfilerPanel::build(tree, ui_root, &layout);
-    let timeline = TimelinePanel::build(tree, ui_root, &layout);
     let sound = SoundPanel::build(tree, ui_root, &layout);
     let live = LiveInspector::build(tree, ui_root, &layout);
-    let docks = Docks::build(tree, ui_root, &layout);
     let zoom = ZoomBar::build(tree, ui_root);
     let tools = ToolStrip::build(tree, ui_root);
+    // Its state machines open over the scene view and its bars.
+    let timeline = TimelinePanel::build(tree, ui_root, &layout);
+    let cover = add(tree, ui_root, frame::Frame::new(layout));
+    let docks = Docks::build(tree, ui_root, &layout);
     // Popups go last so they draw (and take the pointer) over the panels.
     menu.build_dropdowns(tree, ui_root, &layout);
     toolbar.build_play_menu(tree, ui_root);
@@ -7050,6 +7631,7 @@ pub fn attach_editor(tree: &mut NodeTree, app: EditorApp) -> NodeId {
     if let Some(app) = node_mut::<EditorApp>(tree, root) {
         app.panels = Some(panels);
         app.live.panel = Some(live);
+        app.frame.cover = Some(cover);
     }
     // The saved tabs in front.
     let d = layout.docks;
@@ -7156,6 +7738,30 @@ pub const BUILTIN_SIGNALS: &[(&str, &[&str])] = &[
     ("SurfaceLayer2D", &["surface_needed", "surface_changed"]),
     ("Matter2D", &["matter_needed", "ice_creaked", "ice_broke"]),
 ];
+
+/// A script's text, its lines ended by `\n` whatever the file has.
+pub(super) fn read_code(file: &std::path::Path) -> std::io::Result<String> {
+    std::fs::read_to_string(file).map(|t| t.replace("\r\n", "\n"))
+}
+
+/// Save a script's text with the line ends its file had.
+fn write_code(file: &std::path::Path, text: &str) -> std::io::Result<()> {
+    let windows = std::fs::read(file).is_ok_and(|old| old.windows(2).any(|w| w == b"\r\n"));
+    if windows {
+        write_file(file, text.replace('\n', "\r\n").as_bytes())
+    } else {
+        write_file(file, text.as_bytes())
+    }
+}
+
+/// The file and the line (from 1) `message` names: `scripts/x.luau:12:`.
+pub(super) fn error_place(message: &str) -> Option<(&str, usize)> {
+    message.split_whitespace().find_map(|word| {
+        let (path, line) = word.strip_suffix(':')?.rsplit_once(':')?;
+        let code = path.ends_with(".luau") || path.ends_with(".eshader");
+        code.then_some((path, line.parse().ok()?))
+    })
+}
 
 /// The line (from 0) a Luau error names: `file:12: …` or
 /// `[string "…"]:12: …`.

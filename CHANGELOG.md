@@ -7,6 +7,113 @@ the starter kit.
 
 ## [Unreleased]
 
+## [0.6.4] — 2027-01-02
+
+You and an AI, working on the same game: an editor with a new look, a
+debugger, type checking, replays, and an AI that can play the game and whose
+changes you keep or reject. No game has to change anything.
+
+Rust code that builds or matches the editor's own types may have to: many of
+them have new variants and fields.
+
+### Changed
+
+- **The editor's new look**: every panel redrawn, in Ember Dark and Ember
+  Light. A rail at the left holds Scene, Project, Debug and AI changes, files
+  are tabs over the view, and the bottom dock opens with Cmd+J. One colour
+  has one meaning: orange is yours, green is running, amber is held or
+  changed, violet is an AI's, red is broken, blue is a name. Text is in
+  Inter, values in JetBrains Mono. A `theme.json` still works, and games look
+  the same. An editor demo script now opens the bottom dock with
+  `demo.key("cmd+j")` before it clicks one of its tabs.
+
+### Added
+
+- **For a game's UI, in Rust**: `UiRoot::set_tooltip_style` and
+  `Switch::with_track`.
+- **Collision shapes and a free camera while playing** (ADR-164): two
+  buttons over the Game tab, and in the View menu. See what bumps into what,
+  look away from the game's camera, pick a node and drag it. MCP's
+  `viewport_picture` takes `shapes` and `camera`, and scripts have
+  `editor.show_shapes`.
+- **Debugging** (ADR-163): click a line number to stop the game there; the
+  call stack, variables, watches and stepping (F5, F10, F11), in Play, in a
+  window and in replays. MCP tools `set_breakpoints`, `debug_state`,
+  `debug_step` and `debug_eval`, and `editor.breakpoints()`.
+  `ember-editor debug-adapter` for other editors, with a VS Code extension
+  in `editors/vscode`, and `ember-player --debug` for another computer.
+- **Type checking and completion** (ADR-162): the Script view underlines
+  mistakes as you type, completes names, shows signatures and types. `check`
+  fails on a script's errors, the new `check_scripts` MCP tool and
+  `editor.check()` report them, and `ember-editor types` writes
+  `ember.d.luau` for other editors. Help lists a game's own `---` comments.
+  A script that calls something that does not exist now fails `check`.
+- **Replays** (ADR-161): Play records each run. Hold the game, drag the
+  time bar back, play from there; save a run and open it again. A shipped
+  game can save one (`replay.record()`, `replay.save()`), a test scene can
+  play one (`test.replay`), and MCP has `save_replay`, `open_replay` and
+  `seek`.
+- **Keep or reject an AI's changes** (ADR-160): a chip in the top bar and
+  a window list what changed since its task began. MCP tools `start_task`
+  and `review_changes`, and `editor.changes()`.
+- **An AI can play the game** (ADR-159): the MCP tools `pause_game`,
+  `play_frames` (exact steps with input) and `test_game`, and `held` on
+  `play_game`.
+- **Test scenes press buttons**: `test.press`, `release`, `tap`, `hold`
+  and `click`.
+- **Run > Run Tests** and **Step Ten Frames** (Shift+F8).
+- **Rename and reorder in the Timeline tab**: rename a state, put a
+  transition earlier or later, and rename or delete an animation (**Edit**).
+  Scripts have `editor.rename_animation`.
+- **`skeleton_change`**, an MCP tool: make a bending mesh, paint its
+  weights, save a skin, import from Spine.
+- **A day and night example** for `Dissolve2D`,
+  `crates/ember-player/dissolvecheck`.
+- **Four more demos** in the Help menu and on the start screen: the timeline
+  and states, Aseprite, the sound mixer, and looking inside a running game.
+
+### Fixed
+
+- An animation's keys on a whole-number or true/false shader setting did
+  nothing, with no warning.
+- Stepping a held game (F8) ran however long the screen's last frame
+  took, so on a fast screen it could run no physics at all. A step is now
+  exactly 1/60 s.
+- An animation that a state machine plays can no longer be removed, which
+  left the machine broken.
+- **Editor, AI changes**: Reject no longer undoes what you changed yourself
+  since, puts back a scene opened half-way through a task, and can be
+  restored after a second Reject.
+- **Editor, scene tree and inspector**: folds stay when a scene reloads, the
+  selected node scrolls into view, and a name being typed goes to the node it
+  was typed for.
+- **Editor, animation and sound**: a file that cannot be read is never saved
+  over, a condition's text keeps its quotes, faders keep their places, Cmd+Z
+  in the mixer undoes the mix, and ducking skips a group's own children.
+- **Editor, small windows**: the tile and sprite editors, the States view and
+  the bottom dock's tabs fit at 1100 x 700.
+- **Scripts**: `require` reads a file whose `return` comes first, and a watch
+  in the debugger has two seconds to answer.
+- **Editor, scripts**: "Stop on errors" stops. Undo, caret and scroll stay
+  with each open script, the Script tab's buttons work while a game plays,
+  Find goes on with Enter, a click picks a name from the list, breakpoints
+  follow their lines and their file, an error in a required script is shown
+  as that script's, warnings are amber, and Windows line ends are kept.
+- **Editor, play and replay**: the time bar replays the scene as it was
+  played, saved or not, works with Pick and the free camera on, keeps the
+  phone preview's safe area, and says where a recording ended. Stepping an
+  opened replay prints. A saved instance restarts Play. F7 on the Scene tab
+  lets the game go on.
+- **`ember-editor test`**: `test.replay` runs the recorded steps and canvas
+  of each frame, and the longer of two `test.hold` on one action wins.
+- **Editor, windows**: F5 no longer starts the game behind a dialog, keys no
+  longer reach the scene under an open menu, long file names are cut, an
+  action's keys take as many lines as they need, the code follows a theme
+  change, and Cancel puts `theme.json` back after an import.
+- **Editor, typing**: leaving a value with Tab or a click keeps what was
+  typed, and Escape puts it back. While a game plays, a text field you click
+  takes the keys, such as a new sound group's name; they went to the game.
+
 ## [0.6.3] — 2027-01-01
 
 Living worlds and animation: matter made of live pixels, loose grains, a

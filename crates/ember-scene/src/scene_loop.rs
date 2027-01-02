@@ -50,6 +50,10 @@ pub struct SceneLoop<R: RenderingServer, A: AudioServer> {
     viewport_follows_window: bool,
     /// Fills `Input::actions` in `set_input` (ADR-052).
     actions: Option<ActionResolver>,
+    /// The run so far, kept for `replay.save` (ADR-161), and the
+    /// physics steps since the last frame.
+    recorder: Option<Box<crate::replay::Recorder>>,
+    steps_in_frame: u32,
     /// The project's action map, before a scene's own is laid over it
     /// (v0.5 E1).
     base_actions: Option<ActionMap>,
@@ -113,6 +117,8 @@ impl<R: RenderingServer, A: AudioServer> SceneLoop<R, A> {
             window: Vec2::new(viewport.w, viewport.h),
             viewport_follows_window: false,
             actions: None,
+            recorder: None,
+            steps_in_frame: 0,
             base_actions: None,
             actions_scene: None,
             classes: None,
@@ -162,6 +168,33 @@ impl<R: RenderingServer, A: AudioServer> SceneLoop<R, A> {
     pub fn with_app_life(mut self, settings: crate::AppLifeSettings) -> Self {
         self.tree.app_life_mut().set_settings(settings);
         self
+    }
+
+    /// Keep the run in `recorder` until it is known whether a script
+    /// asked for it (`replay.record()`, from the first frame).
+    pub fn with_recorder(mut self, recorder: crate::replay::Recorder) -> Self {
+        self.recorder = Some(Box::new(recorder));
+        self
+    }
+
+    /// After a frame: record it, and hand a save asked for to the window.
+    fn record_frame(&mut self, dt: f32) {
+        let steps = std::mem::take(&mut self.steps_in_frame);
+        let Some(recorder) = &mut self.recorder else {
+            return;
+        };
+        recorder.frame(dt, steps, self.viewport, &self.tree);
+        if !self.tree.recording_replay() {
+            self.recorder = None;
+            return;
+        }
+        if let Some(name) = self.tree.take_replay_save() {
+            self.tree
+                .request_platform(ember_core::PlatformRequest::SaveFile {
+                    name: format!("{}.ereplay", name.trim_end_matches(".ereplay")),
+                    text: recorder.recording().to_text(),
+                });
+        }
     }
 
     /// Keep the time the game was last seen in `storage` (the game's
@@ -593,6 +626,13 @@ impl<R: RenderingServer, A: AudioServer> SceneLoop<R, A> {
         self
     }
 
+    /// With sharp pixels: the canvas's picture takes this many pixels to
+    /// a unit, each way.
+    pub fn with_picture_scale(mut self, scale: u32) -> Self {
+        self.tree.set_picture_scale(scale);
+        self
+    }
+
     /// The picture behind the canvas, filling the window, loaded through
     /// the loop's `AssetServer`: what the bars show (v0.4 H2).
     pub fn with_backdrop(mut self, path: Option<&str>) -> Self {
@@ -760,6 +800,7 @@ impl<R: RenderingServer, A: AudioServer> MainLoop for SceneLoop<R, A> {
         self.tree.process(&mut servers, dt);
         // The frame boundary: the new scene is readied before `draw`.
         self.apply_scene_change();
+        self.record_frame(dt);
         !(self.quit || self.tree.quit_requested())
     }
 
@@ -792,6 +833,7 @@ impl<R: RenderingServer, A: AudioServer> MainLoop for SceneLoop<R, A> {
         };
         self.tree.physics_process(&mut servers, fixed_dt);
         self.steps.stepped();
+        self.steps_in_frame += 1;
     }
 
     fn draw(&mut self) {
@@ -802,7 +844,12 @@ impl<R: RenderingServer, A: AudioServer> MainLoop for SceneLoop<R, A> {
             self.rendering.set_clear_color(v.bars);
             self.draw_backdrop();
             let (w, h) = (size.x as u32, size.y as u32);
-            if self.sharp_pixels && self.rendering.begin_picture(Picture::Canvas, w, h, v.bars) {
+            let scale = self.tree.picture_scale();
+            if self.sharp_pixels
+                && self
+                    .rendering
+                    .begin_scaled_picture(Picture::Canvas, w, h, scale, v.bars)
+            {
                 // A snapped camera with smooth scrolling: the world's
                 // picture is shown moved by the part of a pixel the snap
                 // took, and the screen space is drawn after it, still.
@@ -901,6 +948,9 @@ impl<R: RenderingServer, A: AudioServer> InputSink for SceneLoop<R, A> {
             for touch in &mut input.touch_points {
                 touch.position = camera.screen_to_world(touch.position);
             }
+        }
+        if let Some(recorder) = &mut self.recorder {
+            recorder.input(&input);
         }
         // Touch controls take their fingers and hold their actions; the
         // other fingers make gestures (v0.5 H1, ADR-115).

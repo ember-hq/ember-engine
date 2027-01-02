@@ -15,7 +15,7 @@ pub const SCROLLBAR_WIDTH: f32 = 10.0;
 /// moved, point for point).
 pub const SCROLL_STEP: f32 = ember_input::NOTCH_POINTS;
 /// Smallest scrollbar thumb, in pixels.
-const MIN_THUMB: f32 = 24.0;
+pub(super) const MIN_THUMB: f32 = 24.0;
 /// The thumb's drawn width at rest, under the pointer and held.
 const THUMB_REST: f32 = 4.0;
 const THUMB_NEAR: f32 = 6.0;
@@ -270,7 +270,7 @@ crate::widgets::ui_object!(ScrollContainer, "ScrollContainer");
 /// A slim pill at rest that widens under the pointer and while held,
 /// over a faint track while it can be grabbed: `thumb` on `track`,
 /// standing (`vertical`) or lying.
-fn draw_bar(
+pub(super) fn draw_bar(
     ui: &mut UiDrawContext,
     thumb: Rect,
     track: Rect,

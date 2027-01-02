@@ -46,24 +46,29 @@ use ember_servers::{LinearPhysics, MockAudio, RenderingServer};
 use std::cell::RefCell;
 use std::collections::HashMap;
 use std::path::PathBuf;
+use std::rc::Rc;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 
 thread_local! {
     /// Each running session's script host, by session.
-    static HOSTS: RefCell<HashMap<u64, ember_script::LuaHost>> = RefCell::new(HashMap::new());
+    static HOSTS: RefCell<HashMap<u64, Rc<ember_script::LuaHost>>> = RefCell::new(HashMap::new());
 }
 static NEXT_SESSION: AtomicU64 = AtomicU64::new(1);
 
 /// Run `f` with session `id`'s script host, if it has one.
 fn with_host<R>(id: Option<u64>, f: impl FnOnce(Option<&dyn ScriptHost>) -> R) -> R {
-    HOSTS.with(|hosts| {
-        let hosts = hosts.borrow();
-        let host = id
-            .and_then(|id| hosts.get(&id))
-            .map(|h| h as &dyn ScriptHost);
-        f(host)
-    })
+    // Not borrowed while `f` runs: a stopped script (ADR-163) is still
+    // inside it while another session starts or ends.
+    let host = HOSTS.with(|hosts| id.and_then(|id| hosts.borrow().get(&id).cloned()));
+    f(host.as_deref().map(|h| h as &dyn ScriptHost))
+}
+
+/// Another run, other numbers; a replay uses its run's again.
+fn new_seed() -> u32 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(1, |d| d.subsec_nanos() ^ d.as_secs() as u32)
 }
 
 /// A line of the Output panel.
@@ -105,6 +110,9 @@ pub enum PlayStep {
     Failed(String),
 }
 
+mod replaying;
+pub(crate) use replaying::Scratch;
+
 /// A running Play: the play tree and the servers it runs against.
 pub struct PlaySession {
     tree: NodeTree,
@@ -113,6 +121,8 @@ pub struct PlaySession {
     base_actions: Option<ActionMap>,
     actions: Option<ActionResolver>,
     accumulator: f32,
+    /// Fixed steps run since Play.
+    stepped: u64,
     /// Where a scene change's tile sets are read from (the scene's folder).
     scene_dir: Option<PathBuf>,
     /// A fresh `AssetServer` on the document's scene folder, so
@@ -130,8 +140,8 @@ pub struct PlaySession {
     unsaved: Arc<Mutex<HashMap<String, String>>>,
     /// Seconds to the next look at the files.
     watch_in: f32,
-    /// The played scene's file and when it last changed.
-    scene_file: Option<(PathBuf, Option<std::time::SystemTime>)>,
+    /// The played scene's file and its instances', and when each last changed.
+    scene_files: Vec<(PathBuf, Option<std::time::SystemTime>)>,
     /// The last draw's time (f64 bits) and requests, when profiling:
     /// `draw` is `&self`, so the next frame closes the profile (D3).
     drawn: Mutex<Option<(f64, u64)>>,
@@ -148,6 +158,29 @@ pub struct PlaySession {
     sound_frames: u32,
     /// This session among those of the editor's life.
     serial: u64,
+    /// The run so far, to replay it (ADR-161).
+    recorder: ember_scene::replay::Recorder,
+    replaying: Option<replaying::Replaying>,
+    /// The volume to put back after seeking.
+    volume: Option<f32>,
+    /// A replay's copy of the saves.
+    _scratch: Option<replaying::Scratch>,
+}
+
+/// Scenes read from `.0`, their paths noted.
+struct Noted<'a>(&'a AssetServer, std::cell::RefCell<Vec<String>>);
+
+impl ember_scene::SceneSource for Noted<'_> {
+    fn load_scene(
+        &self,
+        path: &str,
+    ) -> Result<Arc<ember_scene::PackedScene>, ember_scene::SceneError> {
+        let mut noted = self.1.borrow_mut();
+        if !noted.iter().any(|p| p == path) {
+            noted.push(path.to_string());
+        }
+        self.0.load_scene(path)
+    }
 }
 
 /// How long one script callback may run before Play stops the script: a
@@ -190,6 +223,84 @@ impl PlaySession {
         rendering: &mut dyn RenderingServer,
         unsaved: HashMap<String, String>,
     ) -> Result<Self, EditorError> {
+        Self::start_debugged(doc, action_map, rendering, unsaved, None)
+    }
+
+    /// [`start_with`](Self::start_with), stopping at `debugger`'s
+    /// breakpoints (ADR-163): run it, and every frame after, through
+    /// [`Debugging::run`](crate::debugging::Debugging::run).
+    pub fn start_debugged(
+        doc: &Document,
+        action_map: Option<&ActionMap>,
+        rendering: &mut dyn RenderingServer,
+        unsaved: HashMap<String, String>,
+        debugger: Option<&ember_script::debug::Debugger>,
+    ) -> Result<Self, EditorError> {
+        let seed = new_seed();
+        let mut play = Self::start_seeded(doc, action_map, unsaved, seed, None, debugger)?;
+        play.ready_or_err(rendering, doc.classes())?;
+        Ok(play)
+    }
+
+    /// [`start_debugged`](Self::start_debugged) with no script run yet:
+    /// [`ready`](Self::ready) is next.
+    pub(crate) fn start_prepared(
+        doc: &Document,
+        action_map: Option<&ActionMap>,
+        unsaved: HashMap<String, String>,
+        debugger: &ember_script::debug::Debugger,
+    ) -> Result<Self, EditorError> {
+        let seed = new_seed();
+        Self::start_seeded(doc, action_map, unsaved, seed, None, Some(debugger))
+    }
+
+    /// Run the scene's `ready`, then any scene change asked for there.
+    pub(crate) fn ready(
+        &mut self,
+        rendering: &mut dyn RenderingServer,
+        classes: &ClassDB,
+    ) -> PlayStep {
+        with_host(self.host, |scripts| {
+            self.tree.flush(
+                &mut self
+                    .backends
+                    .servers(rendering, self.resources.as_ref(), scripts),
+            )
+        });
+        self.resolve_tile_sets();
+        let step = self.apply_scene_change(rendering, classes);
+        self.collect_errors();
+        step
+    }
+
+    fn ready_or_err(
+        &mut self,
+        rendering: &mut dyn RenderingServer,
+        classes: &ClassDB,
+    ) -> Result<(), EditorError> {
+        match self.ready(rendering, classes) {
+            PlayStep::Failed(e) => Err(EditorError::Play(e)),
+            PlayStep::Quit | PlayStep::Running => Ok(()),
+        }
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn start_seeded(
+        doc: &Document,
+        action_map: Option<&ActionMap>,
+        unsaved: HashMap<String, String>,
+        seed: u32,
+        scratch: Option<replaying::Scratch>,
+        debugger: Option<&ember_script::debug::Debugger>,
+    ) -> Result<Self, EditorError> {
+        let scene_name = doc.path().map_or_else(String::new, |path| {
+            doc.resource_assets()
+                .and_then(|a| path.strip_prefix(a.root()).ok())
+                .unwrap_or(path)
+                .to_string_lossy()
+                .replace('\\', "/")
+        });
+        let recorder = ember_scene::replay::Recorder::new(&scene_name, seed);
         let scene = doc.to_scene()?;
         let assets = match doc.assets() {
             Some(a) => {
@@ -204,8 +315,23 @@ impl PlaySession {
             None => None,
         };
         let mut tree = NodeTree::new();
+        // The scene's file, then those of the instances in it.
+        let mut scene_files: Vec<_> = doc
+            .path()
+            .map(|p| (p.to_path_buf(), stamp(p)))
+            .into_iter()
+            .collect();
         let root = match &assets {
-            Some(a) => scene.instantiate_with(doc.classes(), a, &mut tree)?,
+            Some(a) => {
+                let from = Noted(a, Default::default());
+                let root = scene.instantiate_with(doc.classes(), &from, &mut tree)?;
+                let used = from.1.into_inner();
+                scene_files.extend(used.iter().map(|p| a.root().join(p)).map(|p| {
+                    let at = stamp(&p);
+                    (p, at)
+                }));
+                root
+            }
             None => scene.instantiate(doc.classes(), &mut tree)?,
         };
         tree.set_root(root);
@@ -240,7 +366,10 @@ impl PlaySession {
             if let Some(p) = &project {
                 tree.set_physics_settings((&p.physics).into());
             }
-            let store = project.map(|p| ember_assets::storage::Storage::for_game(&p.slug));
+            let store = project.map(|p| match &scratch {
+                Some(copy) => ember_assets::storage::Storage::in_dir("replay", &copy.0),
+                None => ember_assets::storage::Storage::for_game(&p.slug),
+            });
             let sink = output.clone();
             let made = ember_script::LuaHost::new(move |p| {
                 let held = texts.lock().ok().and_then(|t| t.get(p).cloned());
@@ -250,20 +379,25 @@ impl PlaySession {
             match made {
                 Ok(host) => {
                     let host = match store {
-                        Some(s) => host.with_storage(s),
+                        Some(s) => host.with_storage(s).with_save_log(recorder.save_log()),
                         None => host,
                     };
                     let host = host
+                        .with_random_seed(seed)
                         .with_classes(doc.shared_classes())
                         .with_plugins(plugins.clone())
                         .with_time_limit(SCRIPT_LIMIT)
                         .with_print(move |line| {
                             if let Ok(mut out) = sink.lock() {
-                                out.push(OutputLine::Print(line.to_string()));
+                                out.extend(line.split('\n').map(|l| OutputLine::Print(l.into())));
                             }
                         });
+                    let host = match debugger {
+                        Some(debugger) => host.with_debugger(debugger),
+                        None => host,
+                    };
                     let id = NEXT_SESSION.fetch_add(1, Ordering::Relaxed);
-                    HOSTS.with(|h| h.borrow_mut().insert(id, host));
+                    HOSTS.with(|h| h.borrow_mut().insert(id, Rc::new(host)));
                     Some(id)
                 }
                 Err(e) => {
@@ -285,6 +419,7 @@ impl PlaySession {
             base_actions: action_map.cloned(),
             actions: action_map.cloned().map(ActionResolver::new),
             accumulator: 0.0,
+            stepped: 0,
             scene_dir: doc.scene_dir(),
             assets,
             resources,
@@ -292,13 +427,17 @@ impl PlaySession {
             output,
             unsaved,
             watch_in: WATCH_EVERY,
-            scene_file: doc.path().map(|p| (p.to_path_buf(), stamp(p))),
+            scene_files,
             drawn: Mutex::new(None),
             origins,
             running_file: doc.path().map(canonical),
             scene_changes: 0,
             sound_frames: 0,
             serial: NEXT_SESSION.fetch_add(1, Ordering::Relaxed),
+            recorder,
+            replaying: None,
+            volume: None,
+            _scratch: scratch,
         };
         play.tree.set_action_map(play.base_actions.clone());
         play.sync_scene_actions();
@@ -310,20 +449,12 @@ impl PlaySession {
         // Sets found next to the scene, for maps the project's paths
         // missed, before `ready` loads their atlas.
         play.resolve_tile_sets();
-        with_host(play.host, |scripts| {
-            play.tree.flush(
-                &mut play
-                    .backends
-                    .servers(rendering, play.resources.as_ref(), scripts),
-            )
-        });
-        play.resolve_tile_sets();
-        let step = play.apply_scene_change(rendering, doc.classes());
-        play.collect_errors();
-        match step {
-            PlayStep::Failed(e) => Err(EditorError::Play(e)),
-            PlayStep::Quit | PlayStep::Running => Ok(play),
-        }
+        Ok(play)
+    }
+
+    /// Draw the world through `camera`, not the game's (ADR-164).
+    pub(crate) fn look_from(&mut self, camera: Option<ember_servers::Camera2d>) {
+        self.tree.set_seen_from(camera);
     }
 
     /// The play tree (read-only: the editor shows, never edits it).
@@ -386,10 +517,28 @@ impl PlaySession {
         self.tree.touch_controls_mut().set_mouse_touch(on);
     }
 
+    /// Fixed steps run since Play.
+    pub(crate) fn steps(&self) -> u64 {
+        self.stepped
+    }
+
+    /// The running scene's action map.
+    pub(crate) fn action_map(&self) -> Option<&ActionMap> {
+        self.actions.as_ref().map(ActionResolver::map)
+    }
+
     /// The input the next frame sees, in canvas units. With an action
     /// map, its actions are resolved here (edges across frames), after
     /// the touch controls took their fingers.
-    pub fn set_input(&mut self, mut input: Input) {
+    pub fn set_input(&mut self, input: Input) {
+        // A replay is given its own.
+        if self.replaying.is_none() {
+            self.apply_input(input);
+        }
+    }
+
+    fn apply_input(&mut self, mut input: Input) {
+        self.recorder.input(&input);
         // Touch controls and gestures first (v0.5 H1, ADR-115).
         ember_scene::route_touch_input(
             self.tree.touch_controls_mut(),
@@ -411,18 +560,38 @@ impl PlaySession {
         rendering: &mut dyn RenderingServer,
         classes: &ClassDB,
     ) -> PlayStep {
+        if self.replaying.is_some() {
+            return self.replay_for(dt, rendering, classes);
+        }
+        self.run_frame(dt, None, rendering, classes)
+    }
+
+    /// [`frame`](Self::frame); `steps` physics steps, or as many as `dt`
+    /// has made due.
+    fn run_frame(
+        &mut self,
+        dt: f32,
+        steps: Option<u32>,
+        rendering: &mut dyn RenderingServer,
+        classes: &ClassDB,
+    ) -> PlayStep {
         let dt = if dt > 0.0 { dt.min(MAX_FRAME_DT) } else { 0.0 };
         self.close_profile();
         self.tree.touch_controls_mut().advance(dt);
         self.accumulator += dt;
+        let before = self.stepped;
+        let canvas = rendering.viewport();
         with_host(self.host, |scripts| {
-            while self.accumulator >= FIXED_DT {
+            while steps.map_or(self.accumulator >= FIXED_DT, |n| {
+                self.stepped - before < u64::from(n)
+            }) {
                 let mut servers =
                     self.backends
                         .step_servers(rendering, self.resources.as_ref(), scripts);
                 self.tree.physics_process(&mut servers, FIXED_DT);
                 self.backends.steps.stepped();
                 self.accumulator -= FIXED_DT;
+                self.stepped += 1;
             }
             let mut servers = self
                 .backends
@@ -435,7 +604,17 @@ impl PlaySession {
         self.sound_frames = self.sound_frames.wrapping_add(1);
         self.backends.audio.tick(self.sound_frames);
         self.backends.audio.flush();
-        match self.apply_scene_change(rendering, classes) {
+        let step = self.apply_scene_change(rendering, classes);
+        let ran = (self.stepped - before) as u32;
+        self.recorder.frame(dt, ran, canvas, &self.tree);
+        if let Some(name) = self.tree.take_replay_save() {
+            self.tree
+                .request_platform(ember_core::PlatformRequest::SaveFile {
+                    name: format!("{}.ereplay", name.trim_end_matches(".ereplay")),
+                    text: self.recorder.recording().to_text(),
+                });
+        }
+        match step {
             PlayStep::Running if self.tree.quit_requested() => PlayStep::Quit,
             step => step,
         }
@@ -451,6 +630,7 @@ impl PlaySession {
         rendering: &mut dyn RenderingServer,
         classes: &ClassDB,
     ) -> ember_scene::ConsoleReply {
+        self.recorder.stop("a console line ran");
         let mut reply = with_host(self.host, |scripts| {
             let mut servers = self
                 .backends
@@ -500,6 +680,9 @@ impl PlaySession {
             host.map(|h| self.tree.reload_scripts(h))
                 .unwrap_or_default()
         });
+        if !reloaded.is_empty() {
+            self.recorder.stop("a script changed");
+        }
         if let Ok(mut out) = self.output.lock() {
             for r in reloaded.into_iter().filter(|r| r.error.is_none()) {
                 out.push(OutputLine::Info(format!("Reloaded {}", r.path)));
@@ -520,7 +703,7 @@ impl PlaySession {
         self.watch_in = WATCH_EVERY;
         self.reload_scripts();
         let mut scene = None;
-        if let Some((path, at)) = &mut self.scene_file {
+        for (path, at) in &mut self.scene_files {
             let now = stamp(path);
             if now != *at {
                 *at = now;
@@ -699,6 +882,7 @@ impl PlaySession {
         key: &str,
         value: &Variant,
     ) -> Result<Variant, String> {
+        self.recorder.stop("a property was set by hand");
         let node = self
             .tree
             .get_mut(id)
@@ -737,6 +921,7 @@ impl PlaySession {
         key: &str,
         value: &Variant,
     ) -> Result<Variant, String> {
+        self.recorder.stop("a property was set by hand");
         let instance = self
             .tree
             .script(id)

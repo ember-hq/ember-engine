@@ -76,6 +76,9 @@ pub struct NodeTree {
     quit: bool,
     /// What nodes asked of the window, until the loop takes it (ADR-093).
     requests: Vec<ember_core::PlatformRequest>,
+    /// `replay.record()` was called, and the name `replay.save` gave.
+    recording: bool,
+    replay_save: Option<String>,
     signals: SignalTable,
     deferred_emits: Vec<DeferredEmit>,
     /// Members of each group, in join order (ADR-051). A group with no
@@ -94,6 +97,10 @@ pub struct NodeTree {
     /// camera set it again, and on a scene change: a camera that is gone
     /// stops moving the world.
     view: Option<WorldView>,
+    /// A tool's camera in place of the view's, for drawing only.
+    seen_from: Option<ember_servers::Camera2d>,
+    /// Pixels of a sharp-pixel picture to a unit, less one.
+    picture_detail: u32,
     view_set: bool,
     /// The sounds that have a place (ADR-157).
     pub(crate) places: crate::sound_places::Places,
@@ -846,6 +853,30 @@ impl NodeTree {
         self.requests.push(request);
     }
 
+    /// Keep this run's input to save it as a replay (ADR-161). Only
+    /// from the start: `false` once a frame has passed without it.
+    pub fn record_replay(&mut self) -> bool {
+        self.recording |= self.frame == 0;
+        self.recording
+    }
+
+    pub fn recording_replay(&self) -> bool {
+        self.recording
+    }
+
+    /// Save the run after this frame; `false` if it is not recorded.
+    pub fn save_replay(&mut self, name: &str) -> bool {
+        if self.recording {
+            self.replay_save = Some(name.to_string());
+        }
+        self.recording
+    }
+
+    /// The name [`save_replay`](Self::save_replay) was last given.
+    pub fn take_replay_save(&mut self) -> Option<String> {
+        self.replay_save.take()
+    }
+
     /// The window requests made since the last call.
     pub fn take_platform_requests(&mut self) -> Vec<ember_core::PlatformRequest> {
         std::mem::take(&mut self.requests)
@@ -1279,6 +1310,36 @@ impl NodeTree {
         }
     }
 
+    /// How many pixels of a sharp-pixel picture go to one unit, each way
+    /// (`picture_scale` in a project's `window`).
+    pub fn set_picture_scale(&mut self, scale: u32) {
+        self.picture_detail = scale.saturating_sub(1);
+    }
+
+    /// See [`set_picture_scale`](Self::set_picture_scale). 1 by default.
+    pub fn picture_scale(&self) -> u32 {
+        self.picture_detail + 1
+    }
+
+    /// Draw the world through `camera` instead of the game's own view
+    /// (`None`: the game's again), for a tool looking around a running
+    /// game (ADR-164). The game cannot tell: [`view`](Self::view) and
+    /// its scripts are unchanged.
+    pub fn set_seen_from(&mut self, camera: Option<ember_servers::Camera2d>) {
+        self.seen_from = camera;
+    }
+
+    /// The camera [`set_seen_from`](Self::set_seen_from) set.
+    pub fn seen_from(&self) -> Option<ember_servers::Camera2d> {
+        self.seen_from
+    }
+
+    /// The camera the world is drawn through on a canvas `size` big:
+    /// [`set_seen_from`](Self::set_seen_from)'s, else the view's.
+    pub fn world_camera(&self, size: Vec2) -> Option<ember_servers::Camera2d> {
+        self.seen_from.or_else(|| Some(self.view?.camera(size)))
+    }
+
     /// The world view `draw` applies: what the current `Camera2D` set
     /// (ADR-069). `None` draws the world through the renderer's camera
     /// as it is.
@@ -1646,16 +1707,16 @@ impl NodeTree {
         let screen = ctx.camera();
         let mut parallax = None;
         let mut world = screen;
-        if let Some(view) = self.view {
-            let canvas = ctx.viewport();
-            let size = Vec2::new(canvas.w, canvas.h);
-            let camera = view.camera(size);
+        let canvas = ctx.viewport();
+        let size = Vec2::new(canvas.w, canvas.h);
+        if let Some(camera) = self.world_camera(size) {
+            let snap = self.seen_from.is_none() && self.view.is_some_and(|v| v.snap);
             // Where the camera is, for the parallax layers (A6): the
             // top-left of what it shows, snapped as it is.
             parallax = Some(ParallaxView {
                 origin: camera.offset,
                 zoom: camera.zoom,
-                snap: view.snap,
+                snap,
             });
             world = camera.then(screen);
             ctx.set_cameras(screen, world);
@@ -2515,7 +2576,10 @@ impl NodeTree {
         if let Some(script) = self.scripts.get_mut(&id) {
             script.fail();
         }
-        ember_core::log_error!("⚠️  script error: {message}");
+        // A debugger's Stop ends the script: not a mistake to report.
+        if !message.ends_with("stopped by the debugger") {
+            ember_core::log_error!("⚠️  script error: {message}");
+        }
         self.script_errors.push(message);
     }
 

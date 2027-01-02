@@ -10,10 +10,12 @@ use ember_assets::storage::Storage;
 use ember_core::math::Rect;
 use ember_core::{MainLoop, Variant};
 use ember_editor::Document;
-use ember_editor::app::{EditorApp, Inspector, Outline, build_app_tree, panel, preview_camera};
+use ember_editor::app::{
+    EditorApp, EditorCommand, Inspector, Outline, build_app_tree, panel, preview_camera,
+};
 use ember_input::{Input, InputSink, Key};
 use ember_scene::{NodeId, SceneLoop};
-use ember_servers::{MockAudio, MockRenderer};
+use ember_servers::{MockAudio, MockRenderer, RecordedCall};
 use ember_ui::prelude::*;
 use glam::Vec2;
 use std::path::PathBuf;
@@ -126,6 +128,7 @@ fn rect(e: &Editor, id: NodeId) -> Rect {
         .map(|b| b.rect())
         .or_else(|| n.downcast_ref::<OptionButton>().map(|o| o.rect()))
         .or_else(|| n.downcast_ref::<Panel>().map(|p| p.rect()))
+        .or_else(|| n.downcast_ref::<ScrollContainer>().map(|s| s.rect()))
         .or_else(|| n.downcast_ref::<TextInput>().map(|p| p.rect()))
         .unwrap()
 }
@@ -855,4 +858,285 @@ fn a_dialog_keeps_the_pointer_from_the_scene_tree_under_it() {
         step(&mut e, mouse(pos, false, false, false));
     }
     assert_eq!(outline(&e).hovered, Some(coin));
+}
+
+#[test]
+fn a_script_s_icon_sits_by_the_eye_and_a_click_opens_it() {
+    let (mut e, dir) = editor();
+    std::fs::write(dir.join("player.luau"), "export = {}\n").unwrap();
+    std::fs::write(dir.join("game.eproject"), "").unwrap();
+    let player = id(&e, "Player");
+    let doc = &mut app_mut(&mut e).doc;
+    doc.set_script(player, Some("player.luau")).unwrap();
+    idle(&mut e);
+    idle(&mut e);
+    let marks: Vec<(NodeId, Rect)> = e
+        .tree
+        .iter()
+        .filter_map(|(id, n)| {
+            let b = n.as_any().downcast_ref::<Button>()?;
+            (b.text == "Open script" && b.base().visible).then(|| (id, b.rect()))
+        })
+        .collect();
+    assert_eq!(marks.len(), 1, "one node has a script");
+    let (mark, at) = marks[0];
+    let r = row(&e, "Player");
+    let (eye, lock) = (rect(&e, r.eye.unwrap()), rect(&e, r.lock.unwrap()));
+    assert!((eye.x - at.x - at.w).abs() < 0.5, "{at:?} then {eye:?}");
+    assert!((at.x - lock.x - lock.w).abs() < 0.5, "{lock:?} then {at:?}");
+    // Without one, the lock is by the eye.
+    let other = row(&e, "Coin");
+    let (eye, lock) = (rect(&e, other.eye.unwrap()), rect(&e, other.lock.unwrap()));
+    assert!(
+        (eye.x - lock.x - lock.w).abs() < 0.5,
+        "{lock:?} then {eye:?}"
+    );
+
+    click(&mut e, mark);
+    idle(&mut e);
+    idle(&mut e);
+    let open: Vec<&str> = app(&e).scripts.iter().map(|s| s.path.as_str()).collect();
+    assert_eq!(open, ["player.luau"], "{}", app(&e).status);
+}
+/// An edit keeps the rows: on no frame does the one under the pointer
+/// lose its highlight, its class or its lock.
+#[test]
+fn hiding_a_node_never_flickers_its_row() {
+    for select in [false, true] {
+        let (mut e, _d) = editor();
+        if select {
+            let name = row(&e, "Player").button;
+            click(&mut e, name);
+        }
+        let r = row(&e, "Player");
+        let (back, eye) = (rect(&e, r.panel), rect(&e, r.eye.unwrap()));
+        let pos = Vec2::new(eye.x + eye.w / 2.0, eye.y + eye.h / 2.0);
+        let frame = |e: &mut Editor, input: Input| -> Vec<String> {
+            e.rendering_mut().clear_calls();
+            step(e, input);
+            let on_row = |r: &Rect| (r.y - back.y).abs() < 0.5 && r.x >= back.x && r.x < eye.x;
+            let calls = e.rendering().calls().iter();
+            calls
+                .filter_map(|c| match c {
+                    RecordedCall::DrawRectRounded { rect, color, .. } if on_row(rect) => {
+                        Some(format!("{rect:?} {color:?}"))
+                    }
+                    RecordedCall::DrawText { text, pos, .. }
+                        if pos.y > back.y && pos.y < back.y + back.h && pos.x < back.x + back.w =>
+                    {
+                        Some(text.clone())
+                    }
+                    _ => None,
+                })
+                .collect()
+        };
+        let mut before = Vec::new();
+        for _ in 0..40 {
+            before = frame(&mut e, mouse(pos, false, false, false));
+        }
+        assert!(before.len() >= 3, "{before:?}");
+        for shown in [false, true] {
+            for i in 0..12 {
+                let now = frame(&mut e, mouse(pos, i == 0, i == 0, i == 1));
+                assert_eq!(now, before, "frame {i}, selected: {select}");
+            }
+            let node = app(&e).doc.tree().get(r.node).unwrap();
+            assert_eq!(node.get_property("visible"), Some(Variant::Bool(shown)));
+            assert_eq!(row(&e, "Player"), r, "the same row");
+        }
+    }
+}
+
+/// The eye stays where it is under the pointer, however long the name
+/// and the class that shows on a hover.
+#[test]
+fn a_long_name_or_class_never_moves_the_eye() {
+    let dir = dir();
+    let scene = r#"(
+    format: 1,
+    uid: "uid://long",
+    nodes: [
+        (name: "Level", class: "Node2D"),
+        (name: "Hearth", class: "AnimatedSprite", parent: "."),
+        (name: "ThePlatformThatGoesUpAndDownAllDay", class: "Node2D", parent: "."),
+        (name: "Gun", class: "Node2D", parent: "."),
+    ],
+)"#;
+    std::fs::write(dir.join("level.escene"), scene).unwrap();
+    let mut e = editor_in(&dir);
+    for _ in 0..3 {
+        idle(&mut e);
+    }
+    let wanted = rect(&e, row(&e, "Gun").eye.unwrap());
+    for name in ["Hearth", "ThePlatformThatGoesUpAndDownAllDay", "Gun"] {
+        let r = row(&e, name);
+        let eye = rect(&e, r.eye.unwrap());
+        assert_eq!((eye.x, eye.w), (wanted.x, wanted.w), "{name}");
+        let pos = Vec2::new(eye.x + eye.w / 2.0, eye.y + eye.h / 2.0);
+        for _ in 0..5 {
+            step(&mut e, mouse(pos, false, false, false));
+            assert_eq!(rect(&e, r.eye.unwrap()), eye, "{name}, pointed at");
+        }
+    }
+    // The short row still shows its class.
+    let gun = row(&e, "Gun").button;
+    let texts = e.rendering().calls().iter().rev().take(2000);
+    let classes = texts.filter(
+        |c| matches!(c, RecordedCall::DrawText { text, pos, .. } if text == "Node2D" && pos.y > rect(&e, gun).y),
+    );
+    assert!(classes.count() > 0);
+}
+
+/// Folded and filtered rows stay away when the rows are made again: what
+/// is seen, not what the tree believes.
+#[test]
+fn a_new_node_never_brings_folded_or_filtered_rows_back() {
+    let seen = |e: &Editor| -> usize {
+        let rows = outline(e).all_rows;
+        rows.iter()
+            .filter(|r| e.tree.get(r.panel).unwrap().visible())
+            .count()
+    };
+    let (mut e, _d) = editor();
+    let fold = row(&e, "Player").fold.unwrap();
+    click(&mut e, fold);
+    let coin = id(&e, "Coin");
+    app_mut(&mut e).select(Some(coin));
+    key(&mut e, &[Key::LeftControl], Key::D);
+    for _ in 0..3 {
+        idle(&mut e);
+        assert_eq!((seen(&e), shown(&e).len()), (5, 5));
+    }
+    type_filter(&mut e, "coin");
+    app_mut(&mut e).select(Some(coin));
+    app_mut(&mut e).request(EditorCommand::Duplicate);
+    for _ in 0..3 {
+        idle(&mut e);
+    }
+    assert_eq!((seen(&e), shown(&e).len()), (4, 4), "{:?}", shown(&e));
+}
+
+/// A fold and a lock belong to the node, whatever its name becomes.
+#[test]
+fn a_fold_and_a_lock_follow_a_renamed_node() {
+    let (mut e, _d) = editor();
+    let fold = row(&e, "Player").fold.unwrap();
+    click(&mut e, fold);
+    let lock = row(&e, "Player").lock.unwrap();
+    click(&mut e, lock);
+    let (player, coin) = (id(&e, "Player"), id(&e, "Coin"));
+    app_mut(&mut e).select(Some(player));
+    app_mut(&mut e).request(EditorCommand::Rename("Hero".into()));
+    idle(&mut e);
+    idle(&mut e);
+    assert_eq!(shown(&e), ["Level", "Back", "Hero", "Coin"]);
+    assert!(app(&e).is_edit_locked(player));
+    // Another node of the old name is not locked.
+    app_mut(&mut e).select(Some(coin));
+    app_mut(&mut e).request(EditorCommand::Rename("Player".into()));
+    idle(&mut e);
+    idle(&mut e);
+    assert!(!app(&e).is_edit_locked(coin));
+    // Deleted and brought back, it is locked again.
+    app_mut(&mut e).select(Some(player));
+    app_mut(&mut e).request(EditorCommand::Delete);
+    idle(&mut e);
+    idle(&mut e);
+    assert!(app(&e).locked_nodes().is_empty());
+    undo(&mut e);
+    idle(&mut e);
+    assert!(app(&e).is_edit_locked(player));
+}
+
+/// Keys do not change the selection or the scene under an open row menu.
+#[test]
+fn no_key_reaches_the_scene_while_the_row_menu_is_open() {
+    let (mut e, _d) = editor();
+    let r = rect(&e, row(&e, "Coin").button);
+    let at = Input {
+        mouse_pos: Vec2::new(r.x + 30.0, r.y + r.h / 2.0),
+        mouse_right_pressed: true,
+        mouse_right_down: true,
+        ..Input::default()
+    };
+    step(&mut e, at);
+    idle(&mut e);
+    let coin = id(&e, "Coin");
+    for k in [Key::Up, Key::Backspace, Key::Delete, Key::F2] {
+        key(&mut e, &[], k);
+        assert_eq!(app(&e).selected, Some(coin), "{k:?}");
+    }
+    assert_eq!(names(&e).len(), 6);
+    assert!(outline(&e).menu.is_open());
+}
+
+/// A typed name is kept when a click in the scene view selects another
+/// node, and a refused one does not stay in the field.
+#[test]
+fn a_typed_name_is_kept_or_put_back() {
+    let (mut e, _d) = editor();
+    let (back, gun) = (id(&e, "Back"), id(&e, "Player/Gun"));
+    let field = |e: &Editor| {
+        let f = inspector(e).name_input;
+        e.tree.get_as::<TextInput>(f).unwrap().text().to_string()
+    };
+    let typed = |e: &mut Editor, text: &str| {
+        key(e, &[], Key::F2);
+        idle(e);
+        idle(e);
+        let name = inspector(e).name_input;
+        e.tree.get_as_mut::<TextInput>(name).unwrap().set_text(text);
+        idle(e);
+    };
+    app_mut(&mut e).select(Some(gun));
+    idle(&mut e);
+    typed(&mut e, "Cannon");
+    let camera = preview_camera(app(&e).viewport, &app(&e).layout);
+    click_at(&mut e, camera.world_to_screen(Vec2::new(105.0, 105.0)));
+    idle(&mut e);
+    assert_eq!(app(&e).selected, Some(back));
+    assert_eq!(app(&e).node_path(gun), "Player/Cannon");
+    assert_eq!(field(&e), "Back");
+    // Taken by a sibling.
+    typed(&mut e, "Coin");
+    key(&mut e, &[], Key::Enter);
+    idle(&mut e);
+    idle(&mut e);
+    assert_eq!(app(&e).node_path(back), "Back", "{}", app(&e).status);
+    assert_eq!(field(&e), "Back");
+}
+
+#[test]
+fn the_tree_scrolls_to_a_node_selected_elsewhere() {
+    let dir = dir();
+    let mut scene = String::from(
+        "(format: 1, uid: \"uid://many\", nodes: [(name: \"Level\", class: \"Node2D\"),",
+    );
+    for i in 0..80 {
+        scene += &format!("(name: \"N{i}\", class: \"Node2D\", parent: \".\"),");
+    }
+    std::fs::write(dir.join("level.escene"), scene + "])").unwrap();
+    let mut e = editor_in(&dir);
+    for _ in 0..3 {
+        idle(&mut e);
+    }
+    let in_view = |e: &Editor, path: &str| {
+        let (r, v) = (rect(e, row(e, path).panel), rect(e, outline(e).scroll));
+        r.y >= v.y - 0.5 && r.y + r.h <= v.y + v.h + 0.5
+    };
+    for path in ["N70", "N2"] {
+        let node = id(&e, path);
+        app_mut(&mut e).select(Some(node));
+        for _ in 0..5 {
+            idle(&mut e);
+        }
+        assert!(in_view(&e, path), "{path}");
+    }
+    // A new one, last.
+    app_mut(&mut e).request(EditorCommand::Duplicate);
+    for _ in 0..6 {
+        idle(&mut e);
+    }
+    let new = app(&e).node_path(app(&e).selected.unwrap());
+    assert!(in_view(&e, &new), "{new}");
 }

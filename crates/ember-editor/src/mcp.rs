@@ -227,7 +227,17 @@ fn tools() -> Vec<Tool> {
                 .into(),
             schema: json!({
                 "type": "object",
-                "properties": { "max_side": { "type": "integer", "minimum": 64, "maximum": 4096, "description": "Longest side in pixels. Default 1024." } },
+                "properties": {
+                    "max_side": { "type": "integer", "minimum": 64, "maximum": 4096, "description": "Longest side in pixels. Default 1024." },
+                    "shapes": { "type": "boolean", "description": "While the game plays: draw its collision shapes over it." },
+                    "camera": {
+                        "type": "object",
+                        "description": "While the game plays: look from here instead of the game's camera, for this picture only.",
+                        "properties": { "x": { "type": "number" }, "y": { "type": "number" }, "zoom": { "type": "number", "exclusiveMinimum": 0 } },
+                        "required": ["x", "y"],
+                        "additionalProperties": false
+                    }
+                },
                 "additionalProperties": false
             }),
         },
@@ -258,12 +268,14 @@ fn tools() -> Vec<Tool> {
                 `current` plays the open scene as edited, unsaved changes included, as F6. \
                 The game runs its own scripts, sandboxed as in the player. While it plays, \
                 editing tools are refused; use game_console, viewport_picture and read_output, \
-                then stop_game. Output is cleared when it starts. Returns the status; fails with \
+                then stop_game. held true starts it held, for play_frames. Output is cleared when \
+                it starts. Returns the status; fails with \
                 the reason if the game cannot start."
                 .into(),
             schema: json!({
                 "type": "object",
-                "properties": { "scene": { "type": "string", "enum": ["main", "current"], "description": "Default main." } },
+                "properties": { "held": { "type": "boolean", "description": "Start held at step 0." },
+                    "scene": { "type": "string", "enum": ["main", "current"], "description": "Default main." } },
                 "additionalProperties": false
             }),
         },
@@ -276,6 +288,229 @@ fn tools() -> Vec<Tool> {
                 (what the game changed while running is dropped). Returns the status."
                 .into(),
             schema: no_args(),
+        },
+        Tool {
+            name: "start_task",
+            title: "Start a task",
+            op: "start_task",
+            read_only: false,
+            description: "Say what you are about to do, before your first change, editing \
+                files with your own tools included. The editor copies the game then, so the \
+                user can see what you changed and keep or reject it; without this the copy is \
+                made at your first change through the editor. Only the user ends a task: you \
+                hear the outcome in a later reply, as `review`."
+                .into(),
+            schema: json!({
+                "type": "object",
+                "properties": { "reason": { "type": "string", "description": "A short line, e.g. `make the jump higher`." } },
+                "required": ["reason"],
+                "additionalProperties": false
+            }),
+        },
+        Tool {
+            name: "review_changes",
+            title: "Changes to be reviewed",
+            op: "review",
+            read_only: true,
+            description: "What has changed in your task so far, as the user will see it: files \
+                (path, change, changed lines), the nodes of a changed scene, and whether the \
+                user saved a file too. task is null with no task. You cannot keep or reject: \
+                only the user does."
+                .into(),
+            schema: no_args(),
+        },
+        Tool {
+            name: "check_scripts",
+            title: "Type check scripts",
+            op: "check_scripts",
+            read_only: true,
+            description: "Type check the game's Luau scripts as saved: a function the engine \
+                does not have, a wrong argument, an unknown name. Each problem has its file, \
+                line, column, severity and message. Without a path, every script. Run it after \
+                writing or changing a script."
+                .into(),
+            schema: json!({
+                "type": "object",
+                "properties": { "path": { "type": "string", "description": "e.g. `scripts/player.luau`." } },
+                "additionalProperties": false
+            }),
+        },
+        Tool {
+            name: "set_breakpoints",
+            title: "Set breakpoints",
+            op: "set_breakpoints",
+            read_only: false,
+            description: "Stop the game where a script reaches a line. Gives the breakpoints \
+                of `path`, in place of those it had (an empty list removes them), and turns \
+                stop_on_error on or off. Then play_game or play_frames, and debug_state."
+                .into(),
+            schema: json!({
+                "type": "object",
+                "properties": {
+                    "path": { "type": "string", "description": "e.g. `scripts/player.luau`." },
+                    "breakpoints": {
+                        "type": "array",
+                        "description": "Line numbers from 1, or { line, condition }.",
+                        "items": { "oneOf": [
+                            { "type": "integer" },
+                            { "type": "object",
+                              "properties": { "line": { "type": "integer" }, "condition": { "type": "string" } },
+                              "required": ["line"] }
+                        ] }
+                    },
+                    "stop_on_error": { "type": "boolean" }
+                },
+                "additionalProperties": false
+            }),
+        },
+        Tool {
+            name: "debug_state",
+            title: "Where the game is stopped",
+            op: "debug_state",
+            read_only: true,
+            description: "Whether the game is stopped in a script, and if so why, the call \
+                stack with each frame's locals and upvalues, and what the script keeps on \
+                self. Also the breakpoints."
+                .into(),
+            schema: no_args(),
+        },
+        Tool {
+            name: "debug_step",
+            title: "Go on",
+            op: "debug_step",
+            read_only: false,
+            description: "Go on from a stop: continue, over (the next line), into (a \
+                function), out (to the caller), or stop (end the game). Returns debug_state."
+                .into(),
+            schema: json!({
+                "type": "object",
+                "properties": { "action": { "type": "string", "enum": ["continue", "over", "into", "out", "stop"] } },
+                "additionalProperties": false
+            }),
+        },
+        Tool {
+            name: "debug_eval",
+            title: "Ask the stopped script",
+            op: "debug_eval",
+            read_only: false,
+            description: "Run a Luau expression or statement as a stopped stack frame would \
+                see it (frame 0 is where it stopped). A table or self comes with its \
+                entries. Locals are copies: assigning one changes nothing."
+                .into(),
+            schema: json!({
+                "type": "object",
+                "properties": { "expression": { "type": "string" }, "frame": { "type": "integer" } },
+                "required": ["expression"],
+                "additionalProperties": false
+            }),
+        },
+        Tool {
+            name: "save_replay",
+            title: "Save the run",
+            op: "save_replay",
+            read_only: false,
+            description: "Save the run being played (its input, seed and saves) as a replay \
+                in the game's replays folder, to look at again or to make a test of \
+                (test.replay). Returns its path."
+                .into(),
+            schema: json!({
+                "type": "object",
+                "properties": { "name": { "type": "string" } },
+                "additionalProperties": false
+            }),
+        },
+        Tool {
+            name: "open_replay",
+            title: "Open a replay",
+            op: "open_replay",
+            read_only: false,
+            description: "Replay a saved run on the game as it is now, held at its start; \
+                without a name, list the replays. Use seek to move in it, then \
+                game_console to look. differs_at_seconds says when it first went another \
+                way than recorded."
+                .into(),
+            schema: json!({
+                "type": "object",
+                "properties": { "name": { "type": "string" } },
+                "additionalProperties": false
+            }),
+        },
+        Tool {
+            name: "seek",
+            title: "Go to a step",
+            op: "seek",
+            read_only: false,
+            description: "Hold the running game or replay at a physics step (60 a second, \
+                from 0), back or forward. Going back runs the game again from its start, so \
+                it takes a while in a long run."
+                .into(),
+            schema: json!({
+                "type": "object",
+                "properties": { "step": { "type": "integer", "minimum": 0 } },
+                "required": ["step"],
+                "additionalProperties": false
+            }),
+        },
+        Tool {
+            name: "pause_game",
+            title: "Hold the game",
+            op: "pause",
+            read_only: false,
+            description: "Hold the running game (paused true, the default) or let it go on \
+                (false), as F7 does. A held game moves only by play_frames. Returns the status."
+                .into(),
+            schema: json!({
+                "type": "object",
+                "properties": { "paused": { "type": "boolean" } },
+                "additionalProperties": false
+            }),
+        },
+        Tool {
+            name: "play_frames",
+            title: "Play some frames",
+            op: "frames",
+            read_only: false,
+            description: "Play the running game for exactly `frames` steps of 1/60 s with the \
+                input you give, then hold it. Call play_game with held true first, and the same \
+                input from there does the same thing each time (unless the game draws random \
+                numbers). `input` is the lines of an .input file, frames counted from 1 at this call: \
+                `1 hold right 60`, `10 tap jump`, `20 press Space`, `40 release Space`, \
+                `5 click 120 80` (the game's pixels). A name is an action of the game or a key. \
+                What is pressed stays down across calls until released. The user's keys do not \
+                reach the game meanwhile; they can interrupt with F7. Played at game speed so \
+                they can watch; fast true plays as quickly as the editor draws. Returns ran, \
+                step (steps since Play), held, interrupted (why, or null), printed, errors. Use \
+                game_console to read positions and state."
+                .into(),
+            schema: json!({
+                "type": "object",
+                "properties": {
+                    "frames": { "type": "integer", "minimum": 1, "maximum": 600 },
+                    "input": { "type": "string", "description": "Lines `<frame> <verb> <name> …`, newline separated." },
+                    "fast": { "type": "boolean" }
+                },
+                "required": ["frames"],
+                "additionalProperties": false
+            }),
+        },
+        Tool {
+            name: "test_game",
+            title: "Run the game's tests",
+            op: "test",
+            read_only: true,
+            description: "Run the game's tests (*.test.luau and *.test.escene, as `ember-editor \
+                test` does) on the saved files, in a process of its own. A test scene presses \
+                input with test.press, release, tap, hold, click. Returns passed, failed and \
+                tests (path, name, ok, error, output)."
+                .into(),
+            schema: json!({
+                "type": "object",
+                "properties": {
+                    "filter": { "type": "string", "description": "Only tests whose `path › name` has this." },
+                    "frames": { "type": "integer", "minimum": 1, "description": "Frames a test scene may play. Default 600." }
+                },
+                "additionalProperties": false
+            }),
         },
         Tool {
             name: "game_console",
@@ -355,6 +590,39 @@ fn tools() -> Vec<Tool> {
             schema: no_args(),
         },
         Tool {
+            name: "skeleton_change",
+            title: "Rig a character",
+            op: "skeleton_change",
+            read_only: false,
+            description: "Bones work that setting properties cannot do. Bones themselves are \
+                nodes (Skeleton2D, Bone2D): add and move them with run_luau. op: make_mesh (turn \
+                the Sprite at node into a mesh that bends; spacing in pixels, smaller bends \
+                more smoothly), paint_weight (give or take a bone's hold on the mesh's corners \
+                within radius of x, y in picture pixels; amount -1 to 1), save_skin (write the \
+                pictures of the Skeleton2D at node as the skin name), import_spine (make a \
+                scene from a Spine JSON export in the game). One undo step. Refused while the \
+                game plays."
+                .into(),
+            schema: json!({
+                "type": "object",
+                "properties": {
+                    "op": { "type": "string", "enum": ["make_mesh", "paint_weight", "save_skin", "import_spine"] },
+                    "node": { "type": "string", "description": "The node's path. Not for import_spine." },
+                    "spacing": { "type": "number", "description": "make_mesh." },
+                    "bone": { "type": "string", "description": "paint_weight: the bone." },
+                    "x": { "type": "number" },
+                    "y": { "type": "number" },
+                    "radius": { "type": "number" },
+                    "amount": { "type": "number" },
+                    "name": { "type": "string", "description": "save_skin: the skin's name." },
+                    "json": { "type": "string", "description": "import_spine: the export, from the game folder." },
+                    "folder": { "type": "string", "description": "import_spine: where to write." },
+                },
+                "required": ["op"],
+                "additionalProperties": false,
+            }),
+        },
+        Tool {
             name: "animation_read",
             title: "Read animations",
             op: "animation_read",
@@ -382,7 +650,7 @@ fn tools() -> Vec<Tool> {
             read_only: false,
             description: "Change one animation of a .eanim file, written at once; the timeline \
                 panel shows it and its Undo takes it back. op: set (make the animation, and the \
-                file, or change length/repeat), remove, set_key, remove_key, move_key. A key with \
+                file, or change length/repeat), remove, rename (to: the new name), set_key, remove_key, move_key. A key with \
                 node and property moves that property (value: a number, true/false, text, [x, y] \
                 or [r, g, b, a]); with method it calls a script method; with clip it plays a \
                 sound. For remove_key and move_key, node and property name the track, node alone \
@@ -393,7 +661,7 @@ fn tools() -> Vec<Tool> {
                 "type": "object",
                 "properties": {
                     "file": { "type": "string", "description": "From the game folder, ending in .eanim." },
-                    "op": { "type": "string", "enum": ["set", "remove", "set_key", "remove_key", "move_key", "set_machine", "remove_machine"] },
+                    "op": { "type": "string", "enum": ["set", "remove", "rename", "set_key", "remove_key", "move_key", "set_machine", "remove_machine"] },
                     "name": { "type": "string", "description": "The animation, or the machine." },
                     "start": { "type": "string", "description": "set_machine: the first state." },
                     "states": { "type": "object", "description": "set_machine: name to an animation, or to {animation, speed}." },
@@ -402,7 +670,7 @@ fn tools() -> Vec<Tool> {
                     "repeat": { "type": "string", "enum": ["Once", "Loop", "PingPong"] },
                     "at": { "type": "number", "description": "set_key, remove_key: seconds." },
                     "from": { "type": "number", "description": "move_key: the key's time now." },
-                    "to": { "type": "number", "description": "move_key: its new time." },
+                    "to": { "description": "move_key: its new time, a number. rename: the new name." },
                     "node": { "type": "string", "description": "From the player's root; `.` is the root." },
                     "property": { "type": "string" },
                     "value": { "description": "set_key on a property." },

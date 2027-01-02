@@ -197,6 +197,7 @@ fn the_index_lists_the_demo() {
             "art/fox_parts.png",
             "art/fox_paw.png",
             "art/fox_tail.png",
+            "art/spark.aseprite",
             "art/spark.png",
             "art/tiles.png",
             "fox_paw.emesh",
@@ -206,6 +207,8 @@ fn the_index_lists_the_demo() {
             "scenes/main.escene",
             "scripts/coin.luau",
             "scripts/flame.luau",
+            "sounds/coin.wav",
+            "sounds/night.wav",
             "sprites/spark.esprites",
             "tiles/ember.etileset",
             "uid_registry.ron"

@@ -22,12 +22,13 @@ members = [
     "crates/ember",
     "crates/ember-player",
     "crates/ember-script",
+    "crates/ember-luau-analysis",
     "xtask",
 ]
 
 [workspace.package]
 edition = "2024"
-version = "0.6.3"
+version = "0.6.4"
 license = "MIT OR Apache-2.0"
 repository = "https://github.com/ember-hq/ember-engine"
 publish = false
@@ -52,6 +53,7 @@ ember-assets           = { path = "crates/ember-assets" }
 ember-aseprite         = { path = "crates/ember-aseprite" }
 ember-script           = { path = "crates/ember-script" }
 ember                  = { path = "crates/ember" }
+ember-luau-analysis    = { path = "crates/ember-luau-analysis" }
 
 # New for ember-macros (its Cargo.toml uses *.workspace = true):
 syn         = { version = "2", features = ["full"] }

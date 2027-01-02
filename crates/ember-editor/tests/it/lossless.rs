@@ -18,6 +18,10 @@ const FIXTURE: &str = "assets/test_fixtures/player.escene";
 /// here. Game scenes are covered by their game: see
 /// `every_game_with_scenes_has_an_editor_test`.
 const COVERED: &[(&str, &str)] = &[
+    (
+        "crates/ember-player/dissolvecheck/scenes/main.escene",
+        "crates/ember-editor/tests/it/lossless.rs",
+    ),
     (FIXTURE, "crates/ember-editor/tests/it/lossless.rs"),
     (
         "crates/ember-editor/tests/fixtures/brush/board.escene",
@@ -398,6 +402,22 @@ fn the_hourglass_demo_saves_unchanged() {
         doc.save().unwrap();
         assert_eq!(std::fs::read_to_string(&path).unwrap(), text, "{name}");
     }
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
+/// The day and night example (ADR-158) opens and saves byte for byte.
+#[test]
+fn the_dissolve_check_game_saves_unchanged() {
+    let game = repo().join("crates/ember-player/dissolvecheck");
+    let dir = std::env::temp_dir().join(format!("ember-dissolvecheck-{}", std::process::id()));
+    std::fs::create_dir_all(dir.join("scenes")).unwrap();
+    std::fs::copy(game.join("game.eproject"), dir.join("game.eproject")).unwrap();
+    let path = dir.join("scenes/main.escene");
+    std::fs::copy(game.join("scenes/main.escene"), &path).unwrap();
+    let text = std::fs::read_to_string(&path).unwrap();
+    let mut doc = Document::open(&path, ember_scene::builtin_classes()).unwrap();
+    doc.save().unwrap();
+    assert_eq!(std::fs::read_to_string(&path).unwrap(), text);
     std::fs::remove_dir_all(&dir).unwrap();
 }
 

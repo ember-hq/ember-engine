@@ -14,6 +14,15 @@
 //! | `check.near(actual, expected, within?, msg?)` | numbers or vectors at most `within` apart (`1e-6`) |
 //! | `check.fails(fn, part?)` | `fn` raises an error (whose message has `part`); returns the message |
 //!
+//! In a test scene, a test also has hands: `test.press(name)`,
+//! `test.release(name)`, `test.tap(name)`, `test.hold(name, frames)` and
+//! `test.click(x, y)`, applied from the next frame (ADR-159).
+//!
+//! `test.replay(file)` plays a recording in the test scene (ADR-161):
+//! the scene starts again with the recording's random seed and saves,
+//! then takes its input frame by frame. `test.replayed()` is true once
+//! it has all been played.
+//!
 //! A failed check is an error at the line that called it:
 //! `tests/forest.test.luau:12: expected 3, got 4`. The rest of the engine
 //! API is the game's (`require`, `storage` in memory, `procgen`, `vec2`,
@@ -36,7 +45,7 @@ pub(crate) const GLOBALS: &[&str] = &["test", "check"];
 /// The checks and `test`'s table, in Luau: they find what to say, and
 /// the engine's functions passed in raise it at the caller's line.
 const PRELUDE: &str = r#"
-local register, raise, scene_pass, scene_fail = ...
+local register, raise, scene_pass, scene_fail, send, replay, replayed = ...
 
 local function show(v, depth)
     depth = depth or 0
@@ -183,6 +192,54 @@ function test.fail(msg)
     scene_fail(if msg ~= nil then tostring(msg) else "test.fail()")
 end
 
+local function word(what, name)
+    if type(name) ~= "string" or name == "" or string.find(name, "[%s#]") then
+        raise(what .. " takes an action or a key (\"jump\", \"Space\")")
+    end
+    return name
+end
+
+local function whole(n)
+    return type(n) == "number" and n >= 1 and n % 1 == 0
+end
+
+function test.press(name)
+    send("press " .. word("test.press(name)", name))
+end
+
+function test.release(name)
+    send("release " .. word("test.release(name)", name))
+end
+
+function test.tap(name)
+    send("tap " .. word("test.tap(name)", name))
+end
+
+function test.hold(name, frames)
+    if not whole(frames) then
+        raise("test.hold(name, frames) holds for 1 frame or more")
+    end
+    send("hold " .. word("test.hold(name, frames)", name) .. " " .. tostring(frames))
+end
+
+function test.click(x, y)
+    if type(x) ~= "number" or type(y) ~= "number" then
+        raise("test.click(x, y) takes a point in the game's pixels")
+    end
+    send("click " .. tostring(x) .. " " .. tostring(y))
+end
+
+function test.replay(file)
+    if type(file) ~= "string" or file == "" then
+        raise("test.replay(file) takes a replay of the game (\"replays/stuck.ereplay\")")
+    end
+    replay(file)
+end
+
+function test.replayed()
+    return replayed()
+end
+
 return test, check
 "#;
 
@@ -199,6 +256,12 @@ pub(crate) struct TestState {
     scene: Cell<bool>,
     /// How the scene ended, first call wins: `Ok` passed, `Err` failed.
     outcome: RefCell<Option<Result<(), String>>>,
+    /// Input lines a test scene asked for and the runner has not taken.
+    input: RefCell<Vec<String>>,
+    /// The recording a test scene asked for (`test.replay`).
+    replay: RefCell<Option<String>>,
+    /// The runner has played all of it.
+    replayed: Cell<bool>,
 }
 
 /// Add `test` and `check` to the VM (before it is sealed).
@@ -243,9 +306,33 @@ pub(crate) fn register(lua: &Lua, state: &Rc<TestState>) -> mlua::Result<(Table,
         }
         Err::<(), _>(error)
     })?;
-    lua.load(PRELUDE)
-        .set_name("=test")
-        .call((register, raise, scene_pass, scene_fail))
+    let s = state.clone();
+    let send = lua.create_function(move |lua, line: String| {
+        if !s.scene.get() {
+            return Err(located(
+                lua,
+                "a test scene plays the game: test files have no input".into(),
+            ));
+        }
+        s.input.borrow_mut().push(line);
+        Ok(())
+    })?;
+    let s = state.clone();
+    let replay = lua.create_function(move |lua, file: String| {
+        if !s.scene.get() {
+            return Err(located(
+                lua,
+                "a test scene plays a replay: test files run no game".into(),
+            ));
+        }
+        s.replay.borrow_mut().get_or_insert(file);
+        Ok(())
+    })?;
+    let s = state.clone();
+    let replayed = lua.create_function(move |_, ()| Ok(s.replayed.get()))?;
+    lua.load(PRELUDE).set_name("=test").call((
+        register, raise, scene_pass, scene_fail, send, replay, replayed,
+    ))
 }
 
 /// One test's result.
@@ -326,6 +413,22 @@ impl Tests {
     pub fn start_scene(&self) {
         self.state.scene.set(true);
         self.state.outcome.borrow_mut().take();
+        self.state.input.borrow_mut().clear();
+    }
+
+    /// The input lines a test scene asked for since the last call, in the
+    /// form of an `.input` file's lines without their frame.
+    pub fn take_replay(&self) -> Option<String> {
+        self.state.replay.borrow_mut().take()
+    }
+
+    /// Tell the scripts the replay has all been played.
+    pub fn set_replayed(&self) {
+        self.state.replayed.set(true);
+    }
+
+    pub fn take_input(&self) -> Vec<String> {
+        std::mem::take(&mut self.state.input.borrow_mut())
     }
 
     /// How the test scene ended, once a script called `test.pass()`

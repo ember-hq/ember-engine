@@ -31,6 +31,7 @@
 //! | `audio.set_master_volume(v)` / `audio.master_volume()` | every sound, 0..1 |
 //! | `audio.set_group_volume(g, v)` / `audio.group_volume(g)` | one volume group |
 //! | `physics.ray(from, to, mask?)` | the first body on a line, where and on which side |
+//! | `replay.record()` / `replay.save(name?)` | keep the run's input, then save it as a replay (ADR-161) |
 //! | `time.now()` / `time.delta()` / `time.frame()` | the tree's clock |
 //! | `time.real_delta()` / `time.real_now()` | real seconds, the time scale aside (v0.5 E1) |
 //! | `perf.frame()` / `perf.scripts(n?)` / `perf.slowest()` / `perf.stop()` / `perf.clock()` | the profiler (v0.4 D3) |
@@ -88,6 +89,7 @@ pub(crate) const GLOBALS: &[&str] = &[
     "files",
     "storage",
     "saves",
+    "replay",
     "procgen",
     "assets",
     "plugins",
@@ -127,6 +129,7 @@ pub(crate) fn register(vm: &ScriptVm, shared: &Rc<Shared>) -> crate::Result<()> 
     vm.set_global("files", files(lua, shared)?)?;
     vm.set_global("storage", crate::storage::table(lua, &shared.saves)?)?;
     vm.set_global("saves", crate::save_kit::table(lua, &shared.saves)?)?;
+    vm.set_global("replay", replay(lua, shared)?)?;
     vm.set_global("procgen", crate::procgen::table(lua)?)?;
     vm.set_global("assets", assets(lua, shared)?)?;
     vm.set_global("plugins", plugins(lua, shared)?)?;
@@ -1348,6 +1351,25 @@ fn time(lua: &Lua, shared: &Rc<Shared>) -> mlua::Result<Table> {
     Ok(t)
 }
 
+/// `replay`: keep the run, and save it (ADR-161).
+fn replay(lua: &Lua, shared: &Rc<Shared>) -> mlua::Result<Table> {
+    let t = lua.create_table()?;
+    let s = shared.clone();
+    t.raw_set(
+        "record",
+        lua.create_function(move |_, ()| s.with_ctx(|ctx, _| ctx.tree().record_replay()))?,
+    )?;
+    let s = shared.clone();
+    t.raw_set(
+        "save",
+        lua.create_function(move |_, name: Option<String>| {
+            let name = name.unwrap_or_else(|| "replay".into());
+            s.with_ctx(|ctx, _| ctx.tree().save_replay(&name))
+        })?,
+    )?;
+    Ok(t)
+}
+
 /// `perf`: the profiler's last frame (v0.4 D3, ADR-099). Reading it turns
 /// the profiler on; the first frame reads as zeros until one closes.
 fn perf(lua: &Lua, shared: &Rc<Shared>) -> mlua::Result<Table> {
@@ -1543,11 +1565,24 @@ fn require(lua: &Lua, shared: &Rc<Shared>) -> mlua::Result<mlua::Function> {
         s.module_texts
             .borrow_mut()
             .insert(path.clone(), text.clone());
-        let result = lua
-            .load(text)
-            .set_name(format!("@{path}"))
-            .set_environment(env)
-            .eval::<Value>();
+        // Not borrowed while the module runs: it may require another.
+        let debugger = s.debugger.borrow().clone();
+        let load = |text: &str| {
+            lua.load(text)
+                .set_name(format!("@{path}"))
+                .set_environment(env.clone())
+                .into_function()
+        };
+        // A module may be one expression, without its `return`.
+        let result = load(&format!("return {text}"))
+            .or_else(|_| load(&text))
+            .and_then(|function| {
+                if let Some(debugger) = &debugger {
+                    debugger.loaded(lua, &path, &text, &function);
+                    return debugger.call(&function, mlua::MultiValue::new());
+                }
+                function.call::<Value>(())
+            });
         s.requiring.borrow_mut().pop();
         let value = match result? {
             Value::Nil => Value::Boolean(true),

@@ -579,6 +579,9 @@ fn enum_named<T: serde::de::DeserializeOwned>(name: &str) -> Option<T> {
 enum Change {
     Down(Control),
     Up(Control),
+    /// Down until as many [`Change::Lapse`]: a tap or a hold.
+    Hold(Control),
+    Lapse(Control),
     MouseTo(Vec2),
     Type(String),
     Finger(u64, FingerChange),
@@ -608,6 +611,8 @@ pub struct Hands {
     changes: BTreeMap<u32, Vec<Change>>,
     /// Held now, oldest first.
     held: Vec<Control>,
+    /// The holds on it that have not ended, one entry each.
+    holds: Vec<Control>,
     mouse: Vec2,
     /// Fingers down now, first down first.
     fingers: Vec<Finger>,
@@ -631,13 +636,13 @@ impl Hands {
                 InputEvent::Release(n) => add(f, Change::Up(named(line, n)?)),
                 InputEvent::Tap(n) => {
                     let c = named(line, n)?;
-                    add(f, Change::Down(c));
-                    add(f + 1, Change::Up(c));
+                    add(f, Change::Hold(c));
+                    add(f + 1, Change::Lapse(c));
                 }
                 InputEvent::Hold(n, frames) => {
                     let c = named(line, n)?;
-                    add(f, Change::Down(c));
-                    add(f.saturating_add(*frames), Change::Up(c));
+                    add(f, Change::Hold(c));
+                    add(f.saturating_add(*frames), Change::Lapse(c));
                 }
                 InputEvent::Mouse(at) => add(f, Change::MouseTo(*at)),
                 InputEvent::Click(at) => {
@@ -677,6 +682,35 @@ impl Hands {
             changes,
             ..Self::default()
         })
+    }
+
+    /// Take in `more`'s lines, its frames counted after frame `at` here.
+    pub fn add_at(&mut self, at: u32, more: Hands) {
+        for (frame, changes) in more.changes {
+            self.changes
+                .entry(at.saturating_add(frame))
+                .or_default()
+                .extend(changes);
+        }
+    }
+
+    /// Start counting frames again from 1, after `played` frames. What is
+    /// held stays held; a tap or hold that had not let go yet lets go on
+    /// the first frame.
+    pub fn restart(&mut self, played: u32) {
+        let later = std::mem::take(&mut self.changes);
+        let ups: Vec<Change> = later
+            .into_iter()
+            .filter(|(frame, _)| *frame > played)
+            .flat_map(|(_, changes)| changes)
+            .filter_map(|c| match c {
+                Change::Up(c) | Change::Lapse(c) => Some(Change::Up(c)),
+                _ => None,
+            })
+            .collect();
+        if !ups.is_empty() {
+            self.changes.insert(1, ups);
+        }
     }
 
     /// Frame `frame`'s input (call once per frame, in order): what is
@@ -734,13 +768,28 @@ impl Hands {
                         _ => {}
                     }
                 }
-                Change::Down(c) => {
+                Change::Down(c) | Change::Hold(c) => {
+                    if matches!(change, Change::Hold(_)) {
+                        self.holds.push(*c);
+                    }
                     if !self.held.contains(c) {
                         self.held.push(*c);
                         pressed.push(*c);
                     }
                 }
-                Change::Up(c) => {
+                Change::Up(c) | Change::Lapse(c) => {
+                    if *change == Change::Up(*c) {
+                        self.holds.retain(|h| h != c);
+                    } else {
+                        // Let go since, or another hold goes on.
+                        let Some(i) = self.holds.iter().position(|h| h == c) else {
+                            continue;
+                        };
+                        self.holds.remove(i);
+                        if self.holds.contains(c) {
+                            continue;
+                        }
+                    }
                     if let Some(i) = self.held.iter().position(|h| h == c) {
                         self.held.remove(i);
                         released.push(*c);
@@ -1274,6 +1323,8 @@ where
     let mut game = SceneLoop::new(tree, renderer, audio, Rect::new(0.0, 0.0, vw, vh))
         .with_class_db(setup.classes.clone())
         .with_project(setup.project);
+    let file = std::fs::read_to_string(setup.dir.join(PROJECT_FILE)).map_err(|e| e.to_string())?;
+    game = game.with_picture_scale(Project::picture_scale(&file).map_err(|e| e.to_string())?);
     if let Some(map) = setup.actions.cloned() {
         game = game.with_action_map(map);
     }

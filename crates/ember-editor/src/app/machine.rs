@@ -2,12 +2,65 @@
 //! `.eanim` file at once, as the timeline's do.
 
 use super::EditorApp;
-use super::machine_view::{Arrow, GraphCommand, GraphShow, Picked, StateBox};
+use super::machine_view::{Arrow, GraphCommand, GraphShow, Picked, StateBox, StatesMore};
 use super::timeline::Timeline;
+use crate::animations;
 use ember_core::Variant;
 use ember_scene::AnimationPlayer;
 use ember_scene::animation::{AnimationFile, Condition, Machine, MachineState, Transition};
+use std::collections::BTreeMap;
 use std::path::Path;
+
+/// The places in `text` that are not between quotes.
+fn bare(text: &str) -> impl Iterator<Item = (usize, char)> + '_ {
+    let (mut quoted, mut escaped) = (false, false);
+    text.char_indices().filter(move |&(_, c)| {
+        let was = quoted;
+        if escaped {
+            escaped = false;
+        } else if c == '\\' && quoted {
+            escaped = true;
+        } else if c == '"' {
+            quoted = !quoted;
+        }
+        !was && c != '"'
+    })
+}
+
+/// The conditions of `text`, each as it is written.
+pub(super) fn split_conditions(text: &str) -> Vec<&str> {
+    let mut parts = Vec::new();
+    let mut from = 0;
+    for (i, _) in bare(text).filter(|(_, c)| *c == ',') {
+        parts.push(&text[from..i]);
+        from = i + 1;
+    }
+    parts.push(&text[from..]);
+    let parts = parts.into_iter().map(str::trim);
+    parts.filter(|p| !p.is_empty()).collect()
+}
+
+/// `speed > 10`: the parameter, how it is compared, and with what.
+/// `None` for a trigger.
+pub(super) fn split_compare(one: &str) -> Option<(&str, &str, &str)> {
+    let (at, c) = bare(one).find(|(_, c)| "!=<>".contains(*c))?;
+    let long = one[at + c.len_utf8()..].starts_with('=');
+    let end = at + 1 + usize::from(long);
+    let op = match &one[at..end] {
+        "==" => "=",
+        op => op,
+    };
+    Some((one[..at].trim(), op, one[end..].trim()))
+}
+
+/// A text written without quotes reads back as itself.
+fn plain(s: &str) -> bool {
+    !s.is_empty()
+        && s.trim() == s
+        && !s.contains([',', '"', '\\', '=', '!', '<', '>'])
+        && !matches!(s, "true" | "false")
+        && s.parse::<f64>().is_err()
+}
 
 /// `speed > 10, jump, on = true`: conditions as a person writes them.
 pub fn write_conditions(when: &[Condition]) -> String {
@@ -16,7 +69,8 @@ pub fn write_conditions(when: &[Condition]) -> String {
         Variant::Int(i) => i.to_string(),
         Variant::Float(f) if f.fract() == 0.0 => format!("{f:.1}"),
         Variant::Float(f) => f.to_string(),
-        Variant::String(s) => s.clone(),
+        Variant::String(s) if plain(s) => s.clone(),
+        Variant::String(s) => format!("\"{}\"", s.replace('\\', "\\\\").replace('"', "\\\"")),
         other => format!("{other:?}"),
     };
     let one = |c: &Condition| match c {
@@ -36,17 +90,28 @@ pub fn read_conditions(text: &str) -> Result<Vec<Condition>, String> {
         ("false", ..) => Variant::Bool(false),
         (_, Ok(i), _) => Variant::Int(i),
         (_, _, Ok(f)) => Variant::Float(f),
-        _ => Variant::String(v.trim_matches('"').to_string()),
+        _ => Variant::String(
+            match v.strip_prefix('"').and_then(|v| v.strip_suffix('"')) {
+                Some(inner) => {
+                    let mut out = String::new();
+                    let mut chars = inner.chars();
+                    while let Some(c) = chars.next() {
+                        out.push(if c == '\\' {
+                            chars.next().unwrap_or(c)
+                        } else {
+                            c
+                        });
+                    }
+                    out
+                }
+                None => v.to_string(),
+            },
+        ),
     };
     let one = |part: &str| {
         let wrong =
             || format!("{part:?} is not a condition: `jump`, `speed > 10`, `on = true`, `a != 2`");
-        // `!=` before `=`.
-        for op in ["!=", "=", ">", "<"] {
-            let Some((name, v)) = part.split_once(op) else {
-                continue;
-            };
-            let (name, v) = (name.trim(), v.trim());
+        if let Some((name, op, v)) = split_compare(part) {
             if name.is_empty() || v.is_empty() {
                 return Err(wrong());
             }
@@ -56,7 +121,11 @@ pub fn read_conditions(text: &str) -> Result<Vec<Condition>, String> {
                 "!=" => Condition::Not(name, value(v)),
                 "=" => Condition::Is(name, value(v)),
                 ">" => Condition::Above(name, limit()?),
-                _ => Condition::Below(name, limit()?),
+                "<" => Condition::Below(name, limit()?),
+                ">=" | "<=" => {
+                    return Err(format!("{part:?}: only `>` and `<`, there is no `{op}`"));
+                }
+                _ => return Err(wrong()),
             });
         }
         if part.contains(char::is_whitespace) {
@@ -64,11 +133,17 @@ pub fn read_conditions(text: &str) -> Result<Vec<Condition>, String> {
         }
         Ok(Condition::Trigger(part.to_string()))
     };
-    text.split(',')
-        .map(str::trim)
-        .filter(|p| !p.is_empty())
-        .map(one)
-        .collect()
+    split_conditions(text).into_iter().map(one).collect()
+}
+
+/// Write down where each state is shown, before the states change: one
+/// without a place of its own goes by its rank among the names.
+fn keep_places(machine: &mut Machine, places: &BTreeMap<String, (f32, f32)>) {
+    for (name, state) in &mut machine.states {
+        if state.at.is_none() {
+            state.at = places.get(name).copied();
+        }
+    }
 }
 
 impl Timeline {
@@ -106,8 +181,10 @@ impl Timeline {
 
     /// Take away the selected state, with its arrows, or transition.
     pub(super) fn remove_picked(&mut self, root: &Path) {
+        let places = self.places.clone();
         match self.picked.take() {
             Some(Picked::State(name)) => self.change_machine(root, |m, _| {
+                keep_places(m, &places);
                 m.states.remove(&name);
                 m.transitions.retain(|t| t.from != name && t.to != name);
                 if m.start == name {
@@ -127,6 +204,7 @@ impl Timeline {
 
     pub(super) fn graph_command(&mut self, root: &Path, command: GraphCommand) {
         use GraphCommand as C;
+        let places = self.places.clone();
         let state = match &self.picked {
             Some(Picked::State(s)) => s.clone(),
             _ => String::new(),
@@ -156,6 +234,18 @@ impl Timeline {
                     self.picked = None;
                 }
             }
+            C::Pick(name) => {
+                if self.data.machines.contains_key(&name) {
+                    self.machine = name;
+                    self.picked = None;
+                }
+            }
+            C::Plays(name) => self.change_machine(root, |m, _| {
+                let s = m.states.get_mut(&state).ok_or("Select a state first")?;
+                s.animation = name;
+                Ok(())
+            }),
+            C::Fill => self.small = !self.small,
             C::New(name) => {
                 let name = name.trim().to_string();
                 if name.is_empty() {
@@ -188,6 +278,7 @@ impl Timeline {
             C::NewState(x, y) => {
                 let mut made = String::new();
                 self.change_machine(root, |m, file| {
+                    keep_places(m, &places);
                     // Named after an animation no state is called by.
                     let free = |n: &str| !m.states.contains_key(n);
                     let animation = file
@@ -219,6 +310,7 @@ impl Timeline {
             }
             C::SelectTransition(i) => self.picked = Some(Picked::Transition(i)),
             C::MoveState(name, x, y) => self.change_machine(root, |m, _| {
+                keep_places(m, &places);
                 if let Some(s) = m.states.get_mut(&name) {
                     s.at = Some((x, y));
                 }
@@ -260,6 +352,84 @@ impl Timeline {
                 }
                 _ => self.note = format!("{text:?} is not a speed"),
             },
+            C::RenameState(to) => {
+                let to = to.trim().to_string();
+                if to.is_empty() || to == state {
+                    return;
+                }
+                let mut done = false;
+                self.change_machine(root, |m, _| {
+                    if to == "*" || m.states.contains_key(&to) {
+                        return Err(format!("there is already a state {to:?}"));
+                    }
+                    keep_places(m, &places);
+                    let s = m.states.remove(&state).ok_or("Select a state first")?;
+                    m.states.insert(to.clone(), s);
+                    if m.start == state {
+                        m.start.clone_from(&to);
+                    }
+                    for t in &mut m.transitions {
+                        if t.from == state {
+                            t.from.clone_from(&to);
+                        }
+                        if t.to == state {
+                            t.to.clone_from(&to);
+                        }
+                    }
+                    done = true;
+                    Ok(())
+                });
+                if done {
+                    self.picked = Some(Picked::State(to));
+                }
+            }
+            C::Order(by) => {
+                let mut now = None;
+                self.change_machine(root, |m, _| {
+                    let i = transition.ok_or("Select an arrow first")?;
+                    let to = i as i32 + by;
+                    if i < m.transitions.len() && (0..m.transitions.len() as i32).contains(&to) {
+                        m.transitions.swap(i, to as usize);
+                        now = Some(to as usize);
+                    }
+                    Ok(())
+                });
+                if let Some(i) = now {
+                    self.picked = Some(Picked::Transition(i));
+                }
+            }
+            C::RenameAnimation(to) => {
+                let to = to.trim().to_string();
+                let from = self.animation.clone();
+                if to.is_empty() || to == from {
+                    return;
+                }
+                let args = [("to".to_string(), Variant::String(to.clone()))].into();
+                self.change(root, |file| {
+                    animations::change(file, "rename", &from, &args)
+                });
+                if self.data.animations.contains_key(&to) {
+                    self.animation = to;
+                    self.selected = None;
+                    self.note = "Scenes and scripts still say the old name".into();
+                }
+            }
+            C::DeleteAnimation => {
+                let name = self.animation.clone();
+                self.change(root, |file| {
+                    animations::change(file, "remove", &name, &Default::default())
+                });
+                if !self.data.animations.contains_key(&name) {
+                    self.animation = self
+                        .data
+                        .animations
+                        .keys()
+                        .next()
+                        .cloned()
+                        .unwrap_or_default();
+                    (self.time, self.selected, self.playing) = (0.0, None, false);
+                }
+            }
             C::Start => self.change_machine(root, |m, _| {
                 if m.states.contains_key(&state) {
                     m.start.clone_from(&state);
@@ -291,23 +461,85 @@ impl Timeline {
 }
 
 impl EditorApp {
+    /// A running game's player of this file.
+    fn live_player(&self) -> Option<&AnimationPlayer> {
+        let play = self.play.as_ref().or(self.backstage.as_ref())?;
+        let tree = self.doc.tree();
+        let path = super::timeline::path_from(tree, tree.root()?, self.timeline.player?)?;
+        let running = play.tree();
+        running.get_as(running.find(running.root()?, &path)?)
+    }
+
     /// The state a running game's player of this file is in.
     fn live_state(&self) -> String {
-        let (Some(play), Some(player)) = (
-            self.play.as_ref().or(self.backstage.as_ref()),
-            self.timeline.player,
-        ) else {
-            return String::new();
-        };
-        let tree = self.doc.tree();
-        let path = tree
-            .root()
-            .and_then(|root| super::timeline::path_from(tree, root, player));
-        let running = play.tree();
-        path.and_then(|path| running.find(running.root()?, &path))
-            .and_then(|id| running.get_as::<AnimationPlayer>(id))
+        self.live_player()
             .map(|p| p.state().to_string())
             .unwrap_or_default()
+    }
+
+    /// The state machines are over the centre: nothing there is the
+    /// scene view's.
+    pub(super) fn states_over(&self) -> bool {
+        self.timeline_shown() && self.timeline.states && !self.timeline.small
+    }
+
+    /// `pos` is in the Timeline tab, or in the state view.
+    pub(super) fn in_timeline(&self, pos: glam::Vec2) -> bool {
+        let t = &self.timeline;
+        let (view, side) = super::machine_view::states_rects(&self.layout, t.small);
+        self.timeline_shown()
+            && (super::timeline_rect(&self.layout).contains(pos)
+                || t.states && (view.contains(pos) || side.contains(pos)))
+    }
+
+    /// What the state view shows beside the machine.
+    pub(super) fn states_more(&self) -> StatesMore {
+        let t = &self.timeline;
+        let player = self.live_player();
+        let mut parameters: Vec<(String, String)> = Vec::new();
+        let when = t
+            .shown_machine()
+            .into_iter()
+            .flat_map(|(_, m)| &m.transitions)
+            .flat_map(|t| &t.when);
+        for c in when {
+            let (name, kind) = match c {
+                Condition::Trigger(p) => (p, "trigger"),
+                Condition::Is(p, v) | Condition::Not(p, v) => (
+                    p,
+                    match v {
+                        Variant::Bool(_) => "yes or no",
+                        Variant::Int(_) | Variant::Float(_) => "number",
+                        _ => "text",
+                    },
+                ),
+                Condition::Above(p, _) | Condition::Below(p, _) => (p, "number"),
+            };
+            if parameters.iter().any(|(n, _)| n == name) {
+                continue;
+            }
+            let held = player.and_then(|p| p.param(name)).map(|v| match v {
+                Variant::Float(f) => format!("{f:.2}"),
+                Variant::Bool(b) => b.to_string(),
+                Variant::Int(i) => i.to_string(),
+                Variant::String(s) => s.clone(),
+                other => format!("{other:?}"),
+            });
+            parameters.push((name.clone(), held.unwrap_or_else(|| kind.into())));
+        }
+        let progress = player.and_then(|p| {
+            let length = t.data.animations.get(p.current())?.length;
+            (length > 0.0 && !p.state().is_empty()).then(|| p.time() / length)
+        });
+        StatesMore {
+            machines: t.data.machines.keys().cloned().collect(),
+            animations: t.data.animations.keys().cloned().collect(),
+            parameters,
+            live: player.is_some(),
+            progress,
+            small: t.small,
+            note: t.note.clone(),
+        }
     }
 
     pub(super) fn graph_show(&self) -> Option<GraphShow> {
@@ -319,7 +551,7 @@ impl EditorApp {
             (None, ..) => "Add an AnimationPlayer node to the scene to animate it",
             (_, true, _) => "Set the player's File, for example anims/door.eanim",
             (_, _, true) => "Make an animation in Keys first",
-            _ => "Name a new machine above",
+            _ => "Name a new machine above, to play one animation or another as the game goes",
         };
         let Some((name, machine)) = t.shown_machine() else {
             return Some(GraphShow {

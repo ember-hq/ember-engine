@@ -313,6 +313,16 @@ impl PackedScene {
         Self::ron_of(&self.file)
     }
 
+    /// Each node's path with what the file says of it, as text: two
+    /// scenes compare node by node.
+    pub fn node_texts(&self) -> Vec<(String, String)> {
+        self.paths
+            .iter()
+            .zip(&self.file.nodes)
+            .map(|(path, node)| (path.clone(), ron::to_string(node).unwrap_or_default()))
+            .collect()
+    }
+
     pub fn uid(&self) -> &str {
         &self.file.uid
     }

@@ -17,6 +17,7 @@ mod carved_bodies;
 mod catch_up;
 mod chunked_tiles;
 mod class_db_nodes;
+mod collision_view;
 mod derive_works;
 mod dissolve;
 mod draw_after_children;
