@@ -757,13 +757,13 @@ fn removing_a_game_keeps_the_list_in_place_and_names_it() {
     idle(&mut w);
     let s = screen(&w).unwrap();
     assert_eq!(s.rows.len(), 2);
-    for r in &s.rows {
-        assert_eq!(
-            button(&w, r.open).rect().x,
-            x,
-            "the list stays where it was"
-        );
-    }
+    let (a, b) = (
+        button(&w, s.rows[0].open).rect(),
+        button(&w, s.rows[1].open).rect(),
+    );
+    assert_eq!(a.x, x, "the list stays where it was");
+    assert_eq!((a.y, a.w), (b.y, b.w), "the next card takes its place");
+    assert!(b.x > a.x + a.w);
     assert_eq!(s.status, "Removed Gone from the list");
 }
 
@@ -885,4 +885,40 @@ fn a_bare_project_file_names_the_current_folder() {
         .unwrap();
     let said = String::from_utf8_lossy(&out.stdout);
     assert!(said.contains("ok: 1 scenes"), "{said}");
+}
+
+#[test]
+fn the_find_field_keeps_the_games_it_names() {
+    let home = temp_dir("find");
+    let store = Storage::in_dir("ember-editor", &home);
+    let mut recent = RecentGames::default();
+    for (i, n) in ["Coin Run", "Night Garden", "Coin Hop", "Harbour"]
+        .iter()
+        .enumerate()
+    {
+        recent.touch(n, &home.join(n), i as u64);
+    }
+    recent.save(&store);
+    let mut w = open_window(store);
+    let names = |w: &Window| -> Vec<String> {
+        let rows = screen(w).unwrap().rows.iter();
+        rows.filter_map(|r| w.tree.get_as::<Button>(r.open))
+            .map(|b| b.text.clone())
+            .collect()
+    };
+    assert_eq!(names(&w).len(), 4);
+    // Three to a line: the fourth under the first.
+    let rows = screen(&w).unwrap().rows.clone();
+    let at = |i: usize| button(&w, rows[i].open).rect();
+    assert_eq!(at(3).x, at(0).x);
+    assert!(at(3).y > at(0).y);
+
+    let find = screen(&w).unwrap().find_field().unwrap();
+    type_into(&mut w, find, "coin");
+    idle(&mut w);
+    assert_eq!(names(&w), ["Coin Hop", "Coin Run"]);
+    type_into(&mut w, find, "zzz");
+    idle(&mut w);
+    assert!(names(&w).is_empty(), "a line says there is none");
+    assert_eq!(screen(&w).unwrap().rows.len(), 1);
 }

@@ -31,6 +31,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import time
 from pathlib import Path
 
 try:
@@ -146,6 +147,12 @@ def editor_binary():
     return exe
 
 
+# The start screen's games: name, canvas, seconds since it was opened.
+SAMPLE_GAMES = [
+    ("Coin Run", (320, 180), 1200),
+    ("Night Garden", (480, 270), 200_000),
+]
+
 SAMPLE_PLUGINS = {
     "dev-tool": '(name: "Dev Tool", version: "1.0.0", ships: false, description: '
                 '"A menu on F1 with the game\'s numbers, a freeze and a frame step", '
@@ -176,8 +183,16 @@ def shoot(exe, cwd, argv, env_extra, theme, out_png, parts_json, frame):
         }))
         for folder in SAMPLE_HOME:
             (user / folder).mkdir(parents=True, exist_ok=True)
-        (user / "Games" / "Coin Run" / "game.eproject").write_text("")
-        (user / "Games" / "Night Garden" / "game.eproject").write_text("")
+        recent = []
+        for name, (w, h), ago in SAMPLE_GAMES:
+            folder = user / "Games" / name
+            (folder / "game.eproject").write_text(
+                f'(format: 1, name: "{name}", slug: "{name.lower().replace(" ", "-")}", '
+                f'version: "0.1.0", main_scene: "main.escene", '
+                f'window: (width: {w * 3}, height: {h * 3}, virtual_resolution: Some(({w}, {h}))))')
+            recent.append(f'(name: "{name}", path: {json.dumps(str(folder))}, '
+                          f'opened: {int(time.time()) - ago})')
+        (home / "recent-games.ron").write_text(f"(games: [{', '.join(recent)}])")
         env = dict(os.environ)
         for k in [k for k in env if k.startswith("EMBER_EDITOR_")]:
             del env[k]
