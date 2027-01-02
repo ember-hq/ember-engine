@@ -68,6 +68,8 @@ pub(crate) struct Grid {
     seen: Vec<Seen>,
     search: u32,
     heap: BinaryHeap<Reverse<(u64, u64, u32)>>,
+    /// Cells looked at since this was last taken.
+    work: usize,
 }
 
 impl Grid {
@@ -89,7 +91,13 @@ impl Grid {
             seen: Vec::new(),
             search: 0,
             heap: BinaryHeap::new(),
+            work: 0,
         }
+    }
+
+    /// How many cells were looked at since it was last asked.
+    pub fn take_work(&mut self) -> usize {
+        std::mem::take(&mut self.work)
     }
 
     fn inside(&self, x: i64, y: i64) -> Option<usize> {
@@ -258,6 +266,8 @@ impl Grid {
         if !std::mem::take(&mut self.changed) {
             return;
         }
+        // One here costs a tenth of one in a search.
+        self.work += self.state.len() / 10;
         let (mut least, mut most) = (u32::MAX, 0);
         let mut parts = std::mem::take(&mut self.parts);
         parts.clear();
@@ -350,6 +360,7 @@ impl Grid {
         // The nearest to the end first among equals, then by number.
         heap.push(Reverse((left(from), left(from), from as u32)));
         while let Some(Reverse((whole, rest, i))) = heap.pop() {
+            self.work += 1;
             let i = i as usize;
             if i == to {
                 break;
@@ -575,6 +586,19 @@ impl Grid {
     /// `slack` pixels. To a closed cell, or one it cannot get to, there is
     /// none, or with `near` the way to the nearest place.
     pub fn path(&mut self, from: Vec2, to: Vec2, slack: f32, near: bool) -> Option<Vec<Vec2>> {
+        self.way(from, to, slack, near, true)
+    }
+
+    /// As [`path`](Self::path), or not pulled `tight`: it then keeps to the
+    /// middles of the cells, where the whole body has room.
+    pub fn way(
+        &mut self,
+        from: Vec2,
+        to: Vec2,
+        slack: f32,
+        near: bool,
+        tight: bool,
+    ) -> Option<Vec<Vec2>> {
         let (start, goal) = (self.to_cells(from)?, self.to_cells(to)?);
         self.catch_up();
         let (begin, first) = match self.open_under(start) {
@@ -598,7 +622,12 @@ impl Grid {
             None => return None,
         };
         let cells = self.cells(first, last);
-        let way = self.pull(begin, &cells, end);
+        let way = if tight {
+            self.pull(begin, &cells, end)
+        } else {
+            let middles = cells.iter().map(|i| self.middle(*i));
+            std::iter::once(begin).chain(middles).chain([end]).collect()
+        };
         let mut out: Vec<Vec2> = way.iter().map(|p| self.to_world(*p)).collect();
         // The ends as they were given.
         if begin == start {
@@ -612,6 +641,56 @@ impl Grid {
             *last = to;
         }
         Some(out)
+    }
+
+    /// Whether the straight line between two places is free, and with
+    /// `even`, also that no other way could be cheaper.
+    pub fn sees(&mut self, from: Vec2, to: Vec2, even: bool) -> bool {
+        self.catch_up();
+        let ends = self.to_cells(from).zip(self.to_cells(to));
+        (self.even || !even) && ends.is_some_and(|(a, b)| self.line(a, b).is_some())
+    }
+
+    /// Where a step from the open place `from` towards `to` ends: there, or
+    /// where it gets along the closed cells.
+    pub fn slide(&self, from: Vec2, to: Vec2) -> Vec2 {
+        let Some((p, q)) = self.to_cells(from).zip(self.to_cells(to)) else {
+            return from;
+        };
+        if self.line(p, q).is_some() {
+            return to;
+        }
+        let Some(first) = self.open_under(p) else {
+            return from;
+        };
+        // The cells it could get to on the way.
+        let (mid, far) = ((p + q) / 2.0, p.distance(q) / 2.0 + 1e-6);
+        let mut cells = vec![first];
+        let mut best = (f64::INFINITY, p);
+        let mut next = 0;
+        while let Some(&i) = cells.get(next) {
+            next += 1;
+            // A hair inside, so that it is this cell's, but no step back.
+            let middle = self.middle(i);
+            let hair = |v: f64, m: f64, from: f64| {
+                let (low, high) = (m - 31.0 / 64.0, m + 31.0 / 64.0);
+                let inside = (from - m).abs() < 0.5;
+                let (least, most) = if inside { (from, from) } else { (low, high) };
+                v.clamp(low.min(least), high.max(most))
+            };
+            let at = DVec2::new(hair(q.x, middle.x, p.x), hair(q.y, middle.y, p.y));
+            if at.distance_squared(q) < best.0 {
+                best = (at.distance_squared(q), at);
+            }
+            for to in self.ways().filter_map(|way| self.step(i, way)) {
+                let low = self.middle(to) - 0.5;
+                let near = mid.clamp(low, low + 1.0).distance(mid) <= far;
+                if near && cells.len() < 256 && !cells.contains(&to) {
+                    cells.push(to);
+                }
+            }
+        }
+        self.to_world(best.1)
     }
 
     pub fn can_walk(&self, p: Vec2) -> bool {

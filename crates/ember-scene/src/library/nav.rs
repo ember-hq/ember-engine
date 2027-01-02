@@ -295,6 +295,55 @@ impl NavMap2D {
         }
     }
 
+    // --- For a `NavAgent2D` ---
+
+    /// How far from a free place one may be and still get a way: what leans
+    /// on a wall is a little nearer to it than `agent_radius`.
+    pub(crate) fn slack(&self) -> f32 {
+        match (&self.made, &self.from) {
+            (Made::Grid(_), Some(s)) => s.agent_radius + s.cell_size,
+            (Made::Mesh(_), Some(s)) => 2.0 * s.agent_radius,
+            _ => 0.0,
+        }
+    }
+
+    /// As [`path`](Self::path), or with more room round the corners; and
+    /// what it cost to find, in cells.
+    pub(crate) fn way(&mut self, from: Vec2, to: Vec2, tight: bool) -> (Option<Vec<Vec2>>, usize) {
+        let slack = self.slack();
+        match &mut self.made {
+            Made::Nothing => (None, 0),
+            Made::Grid(grid) => {
+                let way = grid.way(from, to, slack, false, tight);
+                (way, grid.take_work())
+            }
+            Made::Mesh(mesh) => (mesh.path(from, to, slack, false), mesh.work()),
+        }
+    }
+
+    /// Whether the straight line between two places is free; with `best`,
+    /// also that it is the way `path` would give.
+    pub(crate) fn sees(&mut self, from: Vec2, to: Vec2, best: bool) -> bool {
+        match &mut self.made {
+            Made::Nothing => false,
+            Made::Grid(grid) => {
+                (!best || self.diagonals != Diagonals::Never) && grid.sees(from, to, best)
+            }
+            Made::Mesh(mesh) => mesh.sees(from, to),
+        }
+    }
+
+    /// Where a step from `from` to `to` ends: no wall lets it through, and
+    /// it slides along. From a closed place it is not held.
+    pub(crate) fn slide(&self, from: Vec2, to: Vec2) -> Vec2 {
+        match &self.made {
+            _ if !self.can_walk(from) => to,
+            Made::Nothing => to,
+            Made::Grid(grid) => grid.slide(from, to),
+            Made::Mesh(mesh) => mesh.slide(from, to),
+        }
+    }
+
     /// Whether one can stand at `point`, in the world.
     pub fn can_walk(&self, point: Vec2) -> bool {
         match &self.made {
@@ -336,7 +385,7 @@ impl NavMap2D {
     }
 
     /// The box round [`corners`](Self::corners).
-    fn extent(&self) -> Aabb {
+    pub(crate) fn extent(&self) -> Aabb {
         let corners = self.corners();
         corners.iter().fold(
             Aabb {
@@ -531,5 +580,74 @@ impl Node for NavMap2D {
         let b = self.extent();
         let size = b.size();
         Some(Rect::new(b.min.x, b.min.y, size.x, size.y))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{CollisionShape2D, Node2D, NodeTree, StaticBody2D};
+    use ember_core::rng::Rng;
+
+    /// What an agent asks each step, against asking point by point.
+    #[test]
+    fn a_step_and_a_look_stay_on_free_ground() {
+        let mut rng = Rng::new(11);
+        for mode in [NavMode::Grid, NavMode::Mesh, NavMode::Grid, NavMode::Mesh] {
+            let mut tree = NodeTree::with_root(Node2D::default());
+            let root = tree.root().unwrap();
+            let mut map = NavMap2D::new();
+            (map.size, map.agent_radius, map.mode) = (Vec2::splat(400.0), 6.0, mode);
+            let map = tree.insert(map);
+            tree.attach(map, root).unwrap();
+            let mut some =
+                |a: f32, b: f32| Vec2::new(rng.next_f32_range(a, b), rng.next_f32_range(a, b));
+            for _ in 0..25 {
+                let wall = tree.insert(StaticBody2D::new().at(some(0.0, 400.0)));
+                tree.attach(wall, root).unwrap();
+                let shape = tree.insert(CollisionShape2D::rect(some(8.0, 80.0)));
+                tree.attach(shape, wall).unwrap();
+            }
+            tree.read_nav_map(map, false);
+            let map = tree.get_as_mut::<NavMap2D>(map).unwrap();
+            let (mut seen, mut hidden, mut held) = (0, 0, 0);
+            for _ in 0..4000 {
+                let from = some(0.0, 400.0);
+                if !map.can_walk(from) {
+                    continue;
+                }
+                let to = from + some(-60.0, 60.0);
+                let free = (0..=200).all(|i| map.can_walk(from.lerp(to, i as f32 / 200.0)));
+                if map.sees(from, to, false) {
+                    seen += 1;
+                    // But for a hair at a corner.
+                    let closed = (0..=200)
+                        .map(|i| from.lerp(to, i as f32 / 200.0))
+                        .filter(|p| !map.can_walk(*p))
+                        .all(|p| map.nearest(p).unwrap().distance(p) < 0.01);
+                    assert!(closed, "{mode:?}: {from} sees {to}");
+                } else {
+                    hidden += 1;
+                    assert!(!free || mode == NavMode::Grid, "{mode:?}: {from} to {to}");
+                }
+                let to = from + (to - from) / 10.0;
+                let end = map.slide(from, to);
+                assert!(map.can_walk(end), "{mode:?}: {from} to {to} ends at {end}");
+                assert!(end.distance(from) <= to.distance(from) * 2.0 + 0.01);
+                assert!(
+                    end.distance(to) <= from.distance(to) + 0.01,
+                    "{mode:?}: {from} to {to} ends at {end}"
+                );
+                if map.can_walk(to) && end.distance(to) > 0.05 {
+                    // On the other side of something.
+                    assert!(!map.sees(from, to, false), "{mode:?}: {from} {to} {end}");
+                }
+                held += usize::from(end != to);
+            }
+            assert!(
+                seen > 300 && hidden > 300 && held > 30,
+                "{seen} {hidden} {held}"
+            );
+        }
     }
 }

@@ -9,6 +9,7 @@
 
 pub(crate) mod grid;
 pub(crate) mod mesh;
+pub(crate) mod steer;
 
 use crate::library::physics::{CollisionShape2D, ShapeOwner, shape_owner};
 use crate::physics_world::carvable_boxes;

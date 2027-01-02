@@ -24,6 +24,7 @@
 //! | [`HingeJoint2D`] | pins two bodies so they turn around it; breaks ([`JointBroken`]) |
 //! | [`WeldJoint2D`] | glues two bodies; breaks ([`JointBroken`]) |
 //! | [`NavMap2D`] | knows where one can walk, and finds the way (ADR-165) |
+//! | [`NavAgent2D`] | walks its parent over a `NavMap2D`, clear of the others ([`AgentArrived`], [`AgentBlocked`]) |
 //! | [`Tween`] | animates one property of a node, then emits [`TweenFinished`] |
 //! | [`AnimationPlayer`] | plays the keyed animations of a `.eanim` file |
 //! | [`Skeleton2D`] | one character made of parts, drawn together |
@@ -64,6 +65,7 @@ mod matter;
 mod matter_glow;
 mod mesh;
 pub(crate) mod nav;
+mod nav_agent;
 mod nine_patch;
 mod parallax;
 mod particles;
@@ -99,6 +101,7 @@ pub use light::{Darkness2D, Light2D, Occluder2D};
 pub use matter::{Matter2D, MatterEvent};
 pub use mesh::{Mesh2D, MeshFile, skeleton_of, to_skeleton};
 pub use nav::{Diagonals, NavMap2D, NavMode};
+pub use nav_agent::{AgentArrived, AgentBlocked, NavAgent2D};
 pub use nine_patch::{NinePatch, SliceFill, SliceMargins, draw_nine_slices, nine_slices};
 pub(crate) use parallax::rect_in_space;
 pub use parallax::{MAX_COPIES, Parallax, ParallaxLayer, ParallaxView};

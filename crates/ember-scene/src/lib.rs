@@ -98,7 +98,7 @@ pub use library::{
     nine_slices,
 };
 // Finding a way (ADR-165).
-pub use library::{Diagonals, NavMap2D, NavMode};
+pub use library::{AgentArrived, AgentBlocked, Diagonals, NavAgent2D, NavMap2D, NavMode};
 // Live pixels (ADR-153).
 pub use library::{Matter2D, MatterEvent};
 pub use matter_touch::{IceBroke, IceCreaked};

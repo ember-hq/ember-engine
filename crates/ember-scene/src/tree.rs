@@ -196,8 +196,9 @@ struct PassLists {
     /// The ones the physics bookkeeping looks at (tile maps, shapes,
     /// areas), and any checked out when the lists were made.
     bodies: Arc<[NodeId]>,
-    /// The `NavMap2D`s (ADR-165).
+    /// The `NavMap2D`s and the `NavAgent2D`s (ADR-165).
     nav_maps: Arc<[NodeId]>,
+    nav_agents: Arc<[NodeId]>,
 }
 
 /// Whether a node processes while the tree is paused (v0.3 U3), or at
@@ -1474,7 +1475,8 @@ impl NodeTree {
     /// `BodyEntered` / `BodyExited` (areas in tree order, bodies in id
     /// order, exits first), then `AreaEntered` / `AreaExited` for the
     /// other areas in the same order, and a last `flush` runs. A
-    /// `NavMap2D` that was told to reads the scene before the pass.
+    /// `NavMap2D` that was told to reads the scene before the pass, and
+    /// every `NavAgent2D` is steered.
     ///
     /// The time scale multiplies `fixed_dt`. While the tree is paused
     /// only `Always` nodes run, and bodies and areas are left as they
@@ -1492,6 +1494,7 @@ impl NodeTree {
         let fixed_dt = fixed_dt * self.time_scale.0;
         if self.paused {
             self.flush(servers);
+            self.steer_agents(servers, fixed_dt);
             let hook = Some(crate::script::Callback::PhysicsProcess(fixed_dt));
             self.run_pass(servers, fixed_dt, hook, |node, ctx| {
                 node.physics_process(fixed_dt, ctx)
@@ -1505,6 +1508,7 @@ impl NodeTree {
         for &id in self.pass_lists().nav_maps.clone().iter() {
             self.read_nav_map(id, true);
         }
+        self.steer_agents(servers, fixed_dt);
         let hook = Some(crate::script::Callback::PhysicsProcess(fixed_dt));
         self.run_pass(servers, fixed_dt, hook, |node, ctx| {
             node.physics_process(fixed_dt, ctx)
@@ -1608,6 +1612,12 @@ impl NodeTree {
         self.pass_lists().bodies.clone()
     }
 
+    /// The `NavAgent2D`s and the `NavMap2D`s, in tree order.
+    pub(crate) fn nav_nodes(&mut self) -> (Arc<[NodeId]>, Arc<[NodeId]>) {
+        let lists = self.pass_lists();
+        (lists.nav_agents.clone(), lists.nav_maps.clone())
+    }
+
     /// Bring the server's body shapes in step with the tree (ADR-070).
     fn sync_physics(&mut self, servers: &mut Servers) {
         let order = self.pass_lists().bodies.clone();
@@ -1706,18 +1716,23 @@ impl NodeTree {
                     || any.is::<crate::library::rigid::HingeJoint2D>()
                     || any.is::<crate::library::rigid::WeldJoint2D>()
             });
-            let nav_maps = (live.iter().copied())
-                .filter(|id| {
-                    let node = self.nodes[*id].node.as_deref();
-                    node.is_none_or(|n| n.as_any().is::<crate::NavMap2D>())
-                })
-                .collect();
+            let only = |is: fn(&dyn std::any::Any) -> bool| -> Arc<[NodeId]> {
+                (live.iter().copied())
+                    .filter(|id| {
+                        let node = self.nodes[*id].node.as_deref();
+                        node.is_none_or(|n| is(n.as_any()))
+                    })
+                    .collect()
+            };
+            let nav_maps = only(|n| n.is::<crate::NavMap2D>());
+            let nav_agents = only(|n| n.is::<crate::NavAgent2D>());
             self.passes = Some(PassLists {
                 shape: self.shape,
                 process,
                 physics,
                 bodies,
                 nav_maps,
+                nav_agents,
             });
         }
         self.passes.as_ref().expect("just made")

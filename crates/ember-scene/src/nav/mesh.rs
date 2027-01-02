@@ -547,6 +547,94 @@ impl Mesh {
         Some(out)
     }
 
+    /// Whether the straight line between two places is free.
+    pub fn sees(&self, from: glam::Vec2, to: glam::Vec2) -> bool {
+        let Some((a, b)) = self.to_mesh(from).zip(self.to_mesh(to)) else {
+            return false;
+        };
+        let within = |i: usize, p: DVec2| self.pieces[i].nearest(p).distance(p) <= NEAR;
+        let d = b - a;
+        if d.y.abs() <= NEAR {
+            // Pieces meet above each other only.
+            return (0..self.pieces.len()).any(|i| {
+                let piece = &self.pieces[i];
+                piece.top - NEAR <= a.y
+                    && piece.bottom + NEAR >= a.y
+                    && within(i, a)
+                    && within(i, b)
+            });
+        }
+        let Some((mut at, _, far)) = self.nearest_piece(a, 0) else {
+            return false;
+        };
+        if far > NEAR {
+            return false;
+        }
+        // Each piece once at most: it goes one way, up or down.
+        loop {
+            if within(at, b) {
+                return true;
+            }
+            let on = self.doors_of[at].iter().find_map(|k| {
+                let door = &self.doors[*k as usize];
+                let (here, there) = if d.y > 0.0 {
+                    (door.above, door.below)
+                } else {
+                    (door.below, door.above)
+                };
+                let x = a.x + d.x * ((door.y - a.y) / d.y).clamp(0.0, 1.0);
+                let through = (door.from - NEAR..=door.to + NEAR).contains(&x);
+                (here as usize == at && through).then_some(there as usize)
+            });
+            match on {
+                Some(next) => at = next,
+                None => return false,
+            }
+        }
+    }
+
+    /// As [`Grid::slide`](super::grid::Grid::slide).
+    pub fn slide(&self, from: glam::Vec2, to: glam::Vec2) -> glam::Vec2 {
+        let Some((p, q)) = self.to_mesh(from).zip(self.to_mesh(to)) else {
+            return from;
+        };
+        let Some((first, ..)) = self.nearest_piece(p, 0).filter(|f| f.2 <= NEAR) else {
+            return from;
+        };
+        let (mid, far) = ((p + q) / 2.0, p.distance(q) / 2.0 + NEAR);
+        let mut pieces = vec![first];
+        let mut best = (f64::INFINITY, p);
+        let mut next = 0;
+        while let Some(&i) = pieces.get(next) {
+            next += 1;
+            let at = self.pieces[i].nearest(q);
+            if at == q {
+                return to;
+            }
+            if at.distance_squared(q) < best.0 {
+                best = (at.distance_squared(q), at);
+            }
+            for k in &self.doors_of[i] {
+                let door = &self.doors[*k as usize];
+                let near = DVec2::new(mid.x.clamp(door.from, door.to), door.y);
+                let other = if door.above as usize == i {
+                    door.below
+                } else {
+                    door.above
+                } as usize;
+                if near.distance(mid) <= far && !pieces.contains(&other) {
+                    pieces.push(other);
+                }
+            }
+        }
+        (best.1 + self.origin).as_vec2()
+    }
+
+    /// What a search costs, in cells of a grid.
+    pub fn work(&self) -> usize {
+        self.pieces.len() * 2
+    }
+
     pub fn can_walk(&self, p: glam::Vec2) -> bool {
         self.to_mesh(p)
             .and_then(|p| self.nearest_piece(p, 0))
