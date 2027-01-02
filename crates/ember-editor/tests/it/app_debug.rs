@@ -295,3 +295,25 @@ fn a_deleted_script_takes_its_breakpoints_with_it() {
     let left: Vec<String> = app(&mut e).breakpoints().into_keys().collect();
     assert_eq!(left, ["scripts_old.luau"]);
 }
+
+#[test]
+fn a_folded_function_opens_when_a_breakpoint_stops_in_it() {
+    let mut e = editor("folded");
+    app(&mut e).request(EditorCommand::OpenScriptFile("scripts/main.luau".into()));
+    frame(&mut e, None);
+    frame(&mut e, None);
+    let root = e.tree.root().unwrap();
+    let code = find::<TextEdit>(&mut e, root).unwrap();
+    let folded = |e: &Editor| e.tree.get_as::<TextEdit>(code).unwrap().folded();
+    for line in [2, 5] {
+        assert!(e.tree.get_as_mut::<TextEdit>(code).unwrap().fold(line));
+    }
+    assert_eq!(folded(&e), [1, 4]);
+    app(&mut e).set_breakpoints("scripts/main.luau", at(7));
+    frame(&mut e, Some(Key::F5));
+    for _ in 0..3 {
+        frame(&mut e, None);
+    }
+    assert_eq!(line(&mut e), Some(7));
+    assert_eq!(folded(&e), [1], "the other stays folded");
+}
