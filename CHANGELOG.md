@@ -7,6 +7,15 @@ the starter kit.
 
 ## [Unreleased]
 
+## [0.6.4] — 2027-01-02
+
+You and an AI, working on the same game: an editor with a new look, a
+debugger, type checking, replays, and an AI that can play the game and whose
+changes you keep or reject. No game has to change anything.
+
+Rust code that builds or matches the editor's own types may have to: many of
+them have new variants and fields.
+
 ### Changed
 
 - **The editor's new look**: every panel redrawn, in Ember Dark and Ember
@@ -72,7 +81,6 @@ the starter kit.
   exactly 1/60 s.
 - An animation that a state machine plays can no longer be removed, which
   left the machine broken.
-
 - **Editor, AI changes**: Reject no longer undoes what you changed yourself
   since, puts back a scene opened half-way through a task, and can be
   restored after a second Reject.
@@ -86,13 +94,11 @@ the starter kit.
   dock's tabs fit at 1100 x 700.
 - **Scripts**: `require` reads a file whose `return` comes first, and a watch
   in the debugger has two seconds to answer.
-
 - **Editor, scripts**: "Stop on errors" stops. Undo, caret and scroll stay
   with each open script, the Script tab's buttons work while a game plays,
   Find goes on with Enter, a click picks a name from the list, breakpoints
   follow their lines and their file, an error in a required script is shown
   as that script's, warnings are amber, and Windows line ends are kept.
-
 - **Editor, play and replay**: the time bar replays the scene as it was
   played, saved or not, works with Pick and the free camera on, keeps the
   phone preview's safe area, and says where a recording ended. Stepping an
