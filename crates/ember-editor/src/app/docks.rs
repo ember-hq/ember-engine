@@ -887,11 +887,13 @@ impl super::EditorApp {
             Key::LeftSuper,
             Key::RightSuper,
         ]);
-        if !command || shelling {
+        let alt = down(&[Key::LeftAlt, Key::RightAlt]);
+        // AltGr is Ctrl+Alt on Windows: with it, F is `[` on some keyboards.
+        let typed = alt && !input.chars_typed.is_empty();
+        if !command || shelling || typed {
             return Vec::new();
         }
         let shift = down(&[Key::LeftShift, Key::RightShift]);
-        let alt = down(&[Key::LeftAlt, Key::RightAlt]);
         let mut out = Vec::new();
         if input.is_key_pressed(Key::B) && !shift {
             out.push(EditorCommand::ToggleDock(if alt {

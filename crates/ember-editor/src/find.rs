@@ -8,7 +8,7 @@
 use crate::animations::Args;
 use crate::files::{FileKind, skipped_folder};
 use ember_core::Variant;
-use regex::{Regex, RegexBuilder};
+use regex::{Captures, Regex, RegexBuilder};
 use std::cell::RefCell;
 use std::collections::BTreeMap;
 use std::io::Read;
@@ -46,7 +46,8 @@ pub struct Pattern {
 impl Pattern {
     /// `Err` says what is wrong with the regular expression.
     pub fn new(query: &Query) -> Result<Self, String> {
-        let word = |c: Option<char>| c.is_some_and(|c| c.is_alphanumeric() || c == '_');
+        let word = Regex::new(r"\w").expect("a word's sign");
+        let word = |c: Option<char>| c.is_some_and(|c| word.is_match(c.encode_utf8(&mut [0; 4])));
         let mut source = if query.regex {
             format!("(?:{})", query.find)
         } else {
@@ -71,7 +72,10 @@ impl Pattern {
             .map_err(|e| reason(&e))?;
         Ok(Self {
             regex,
-            replace: query.replace.clone(),
+            replace: match query.regex {
+                true => numbered(&query.replace),
+                false => query.replace.clone(),
+            },
             groups: query.regex,
         })
     }
@@ -95,6 +99,17 @@ impl Pattern {
             }
         }
     }
+}
+
+/// `$1_x` is the first group, then `_x`: as it is, a group named `1_x`,
+/// which there is not, would leave nothing of the match.
+fn numbered(replace: &str) -> String {
+    let group = Regex::new(r"\$(?:\$|(\d+))").expect("a group's number");
+    let whole = |found: &Captures| match found.get(1) {
+        Some(n) => format!("${{{}}}", n.as_str()),
+        None => "$$".into(),
+    };
+    group.replace_all(replace, whole).into_owned()
 }
 
 /// The last line of a regex error says what is wrong.
@@ -132,8 +147,8 @@ pub struct FileHits {
     /// What was searched is not saved yet.
     pub unsaved: bool,
     pub hits: Vec<Hit>,
-    /// Of the text searched.
-    print: u64,
+    /// Of the text searched, whatever its line ends.
+    pub(crate) print: u64,
 }
 
 /// What a search found.
@@ -215,6 +230,15 @@ fn may_be_text(path: &str) -> bool {
     FileKind::of_name(file).is_none_or(FileKind::is_text)
 }
 
+/// Whether `path` is `within`, a file or a folder from the game folder.
+fn inside(path: &str, within: &str) -> bool {
+    let within = within.trim_start_matches("./").trim_end_matches('/');
+    within.is_empty()
+        || path
+            .strip_prefix(within)
+            .is_some_and(|r| r.is_empty() || r.starts_with('/'))
+}
+
 /// The file's text; `None` when it is not text.
 fn read_text(file: &Path) -> Option<String> {
     let mut file = std::fs::File::open(file).ok()?;
@@ -237,18 +261,9 @@ pub fn find(
     within: Option<&str>,
     stop: impl Fn() -> bool,
 ) -> Found {
-    let within = within.map(|w| w.trim_start_matches("./").trim_end_matches('/'));
-    let inside = |path: &str| {
-        within.is_none_or(|w| {
-            w.is_empty()
-                || path
-                    .strip_prefix(w)
-                    .is_some_and(|r| r.is_empty() || r.starts_with('/'))
-        })
-    };
     let mut files: Vec<(bool, String, u64)> = crate::review::files(root)
         .into_iter()
-        .filter(|(path, _)| may_be_text(path) && inside(path))
+        .filter(|(path, _)| may_be_text(path) && within.is_none_or(|w| inside(path, w)))
         .map(|(path, (length, _))| (!rewritable(&path), path, length))
         .collect();
     files.sort();
@@ -283,7 +298,7 @@ pub fn find(
             rewritable: !listed_only,
             unsaved: opened.is_some_and(|o| o.unsaved),
             hits,
-            print: crate::recovery::fingerprint(text),
+            print: crate::recovery::fingerprint(&plain(text)),
             path,
         });
     }
@@ -329,14 +344,19 @@ fn replaced<'a>(text: &str, hits: impl Iterator<Item = &'a Hit>) -> (String, Vec
     let mut out = String::with_capacity(text.len());
     let mut lines = Vec::new();
     for (number, line) in text.split_inclusive('\n').enumerate() {
-        let windows = line.ends_with("\r\n");
+        // The last line goes by the others.
+        let windows = match line.ends_with('\n') {
+            true => line.ends_with("\r\n"),
+            false => text.contains("\r\n"),
+        };
         let (mut at, from) = (0, out.len());
         while let Some(hit) = hits.next_if(|h| h.line == number) {
             out.push_str(&line[at..hit.start]);
-            if windows && hit.new.contains('\n') {
-                out.push_str(&plain(&hit.new).replace('\n', "\r\n"));
+            let new = plain(&hit.new);
+            if windows {
+                out.push_str(&new.replace('\n', "\r\n"));
             } else {
-                out.push_str(&hit.new);
+                out.push_str(&new);
             }
             at = hit.end;
         }
@@ -365,12 +385,15 @@ pub fn changes(
         if hits.is_empty() {
             continue;
         }
+        let disk = || read_text(&root.join(&file.path));
         let text = match open.get(&file.path) {
-            Some(o) => Some(o.text.clone()),
-            None => read_text(&root.join(&file.path)),
+            Some(o) if o.unsaved => Some(o.text.clone()),
+            // As it is on disk: its lines may not all end the same.
+            Some(o) => disk().filter(|t| plain(t) == o.text),
+            None => disk(),
         };
         let text = text
-            .filter(|t| crate::recovery::fingerprint(t) == file.print)
+            .filter(|t| crate::recovery::fingerprint(&plain(t)) == file.print)
             .ok_or_else(|| format!("{} changed since the search: search again", file.path))?;
         let (after, lines) = replaced(&text, hits.into_iter());
         if after != text {
@@ -475,7 +498,7 @@ struct Ask {
     query: Query,
     within: Option<String>,
     limit: usize,
-    /// Files, or places as `path:line`, left as they are.
+    /// Files and folders, or places as `path:line`, left as they are.
     leave_out: Vec<String>,
     apply: bool,
 }
@@ -541,7 +564,8 @@ impl Ask {
 
     fn wants(&self, path: &str, hit: &Hit) -> bool {
         let place = format!("{path}:{}", hit.line + 1);
-        !self.leave_out.iter().any(|l| l == path || *l == place)
+        let kept = |l: &String| inside(path, l) || l.trim_start_matches("./") == place;
+        !self.leave_out.iter().any(kept)
     }
 }
 
@@ -940,10 +964,109 @@ mod tests {
         let (_, list) = replace_report(&root, &mut Open::new(), &args(&asked)).unwrap();
         assert_eq!(list.len(), 2);
         assert_eq!(std::fs::read(root.join("a.luau")).unwrap(), b"two\none");
+        std::fs::write(root.join("sub/b.luau"), "one").unwrap();
+        for kept in ["./a.luau", "./a.luau:2", "sub", "sub/"] {
+            let asked = [
+                ("find", text("one")),
+                ("replace", text("two")),
+                ("leave_out", text(kept)),
+            ];
+            let asked = replace_report(&root, &mut Open::new(), &args(&asked));
+            let Variant::Map(m) = asked.unwrap().0 else {
+                panic!()
+            };
+            assert_eq!(m["replacements"], Variant::Int(1), "{kept}");
+        }
         let inside = [("find", text("o")), ("path", text("sub"))];
         let Variant::Map(m) = find_report(&root, &Open::new(), &args(&inside)).unwrap() else {
             panic!()
         };
         assert_eq!(m["total"], Variant::Int(1));
+    }
+
+    /// Replace, then put back, each on the file as it was on disk.
+    fn there_and_back(bytes: &[u8], query: &Query, opened: bool) -> (String, String) {
+        let root = game(&[("a.luau", bytes)]);
+        let read = || String::from_utf8(std::fs::read(root.join("a.luau")).unwrap()).unwrap();
+        let mut open = Open::new();
+        if opened {
+            let text = plain(&read());
+            let unsaved = false;
+            open.insert("a.luau".into(), OpenText { text, unsaved });
+        }
+        let found = all(&root, &open, query);
+        let list = changes(&root, &open, &found, |_, _| true).unwrap();
+        apply(&root, &mut open, &list).unwrap();
+        let after = read();
+        undo(&root, &mut open, &list).unwrap();
+        (after, read())
+    }
+
+    #[test]
+    fn new_lines_end_as_the_files_do_and_undo_gives_every_byte_back() {
+        for (old, find, new, after) in [
+            ("one\ntwo\n", "one", "1\r\n1", "1\n1\ntwo\n"),
+            ("one\r\ntwo", "two", "2\n2", "one\r\n2\r\n2"),
+            ("one\r\ntwo\n", "two", "2", "one\r\n2\n"),
+            ("\u{feff}one\r\n", "one", "1", "\u{feff}1\r\n"),
+        ] {
+            for opened in [false, true] {
+                let (then, back) = there_and_back(old.as_bytes(), &query(find, new), opened);
+                assert_eq!(then, after, "{old:?}, open: {opened}");
+                assert_eq!(back, old, "{old:?}, open: {opened}");
+            }
+        }
+    }
+
+    #[test]
+    fn a_group_keeps_its_number_beside_a_letter() {
+        let mut q = query(r"(\w+)Speed", "$1_pace");
+        q.regex = true;
+        assert_eq!(made("maxSpeed", &q).0, "max_pace");
+        q.replace = "${1}2 $$1 $1".into();
+        assert_eq!(made("maxSpeed", &q).0, "max2 $1 max");
+        q.find = r"(?<who>\w+)Speed".into();
+        q.replace = "$who!".into();
+        assert_eq!(made("maxSpeed", &q).0, "max!");
+    }
+
+    #[test]
+    fn a_whole_word_may_end_with_a_mark() {
+        let mut q = query("cafe\u{301}", "tea");
+        q.whole_word = true;
+        assert_eq!(made("cafe\u{301} cafe\u{301}s", &q).0, "tea cafe\u{301}s");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_write_that_fails_half_way_puts_the_others_back() {
+        use std::os::unix::fs::PermissionsExt;
+        let root = game(&[
+            ("a.luau", b"one\r\none\n"),
+            ("b.luau", b"one"),
+            ("shut/c.luau", b"one"),
+        ]);
+        let text = "one\none\n".to_string();
+        let unsaved = false;
+        let mut open = Open::from([("a.luau".into(), OpenText { text, unsaved })]);
+        let found = all(&root, &open, &query("one", "two"));
+        let list = changes(&root, &open, &found, |_, _| true).unwrap();
+        let allow = |path: &str, mode| {
+            let to = std::fs::Permissions::from_mode(mode);
+            std::fs::set_permissions(root.join(path), to).unwrap();
+        };
+        allow("shut/c.luau", 0o444);
+        allow("shut", 0o555);
+        let said = apply(&root, &mut open, &list);
+        allow("shut", 0o755);
+        let said = said.unwrap_err();
+        assert!(said.starts_with("cannot write shut/c.luau"), "{said}");
+        let read = |p: &str| std::fs::read(root.join(p)).unwrap();
+        assert_eq!(read("a.luau"), b"one\r\none\n");
+        assert_eq!(
+            (read("b.luau"), read("shut/c.luau")),
+            (b"one".into(), b"one".into())
+        );
+        assert_eq!(open["a.luau"].text, "one\none\n");
     }
 }

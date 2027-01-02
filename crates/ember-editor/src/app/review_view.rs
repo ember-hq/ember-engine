@@ -382,8 +382,12 @@ impl EditorApp {
                 continue;
             }
             if let Some(task) = &mut self.review.task {
-                let new = || (change.before.clone(), String::new());
+                let new = || (change.before.clone(), change.before.clone());
                 let text = task.texts.entry(change.path.clone()).or_insert_with(new);
+                // Not as the client left it, nor as it was: the user typed.
+                if text.1 != change.before && text.0 != change.before {
+                    task.yours.insert(change.path.clone());
+                }
                 text.1.clone_from(&change.after);
             }
         }

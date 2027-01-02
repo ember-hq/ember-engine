@@ -198,10 +198,14 @@ fn rect(e: &Editor, id: NodeId) -> Rect {
 
 /// Everything shown lies in the card, in the window, and apart.
 fn fits(e: &Editor, with: &[NodeId]) {
+    fits_in(e, Vec2::new(1100.0, 700.0), with);
+}
+
+fn fits_in(e: &Editor, size: Vec2, with: &[NodeId]) {
     let w = window(e);
     let card = rect(e, w.card);
     assert!(card.x >= 0.0 && card.y >= 0.0, "{card:?}");
-    assert!(card.x + card.w <= 1100.0 && card.y + card.h <= 700.0);
+    assert!(card.x + card.w <= size.x && card.y + card.h <= size.y);
     let mut all = vec![
         w.find,
         w.match_case,
@@ -434,4 +438,142 @@ fn a_result_inside_a_fold_opens_it() {
     click_at(&mut e, centre(row));
     assert_eq!(code(&e).caret().0, 3);
     assert!(code(&e).folded().is_empty());
+}
+
+/// Search asks for `find` and `replace`, found.
+fn asked(e: &mut Editor, find: &str, replace: &str) {
+    if app(e).search_window().is_none() {
+        open_search(e);
+    }
+    let w = window(e);
+    for (field, text) in [(w.find, find), (w.replace_with, replace)] {
+        e.tree
+            .get_as_mut::<TextInput>(field)
+            .unwrap()
+            .set_text(text);
+    }
+    settle(e);
+    found(e);
+}
+
+/// Press the box of the row that says `text`.
+fn tick(e: &mut Editor, text: &str) {
+    let row = rows(e).iter().position(|r| r.contains(text)).unwrap();
+    let at = centre(list(e).box_rect(row).unwrap());
+    click_at(e, at);
+}
+
+fn press(e: &mut Editor, id: NodeId) {
+    let at = centre(rect(e, id));
+    click_at(e, at);
+    found(e);
+}
+
+#[test]
+fn pressing_replace_again_changes_nothing_more() {
+    let (mut e, dir) = editor();
+    std::fs::write(dir.join("scripts/two.luau"), "return gold, gold\n").unwrap();
+    asked(&mut e, "gold", "coins");
+    tick(&mut e, "return gold, [gold]");
+    let w = window(&e);
+    press(&mut e, w.replace);
+    assert_eq!(read(&dir, "scripts/two.luau"), "return coins, gold\n");
+    // The match left out moved; it is still left out.
+    assert!(button(&e, w.replace).is_disabled());
+    press(&mut e, w.replace);
+    assert_eq!(read(&dir, "scripts/two.luau"), "return coins, gold\n");
+    // Put back, it is left out where it was.
+    press(&mut e, w.undo);
+    assert_eq!(read(&dir, "scripts/two.luau"), "return gold, gold\n");
+    assert_eq!(button(&e, w.replace).text, "Replace 5");
+    press(&mut e, w.replace);
+    assert_eq!(read(&dir, "scripts/two.luau"), "return coins, gold\n");
+
+    // The new text holds the old: a double click does it once.
+    asked(&mut e, "coins", "coins2");
+    press(&mut e, w.replace);
+    press(&mut e, w.replace);
+    assert_eq!(read(&dir, "scripts/two.luau"), "return coins2, gold\n");
+    press(&mut e, w.undo);
+    assert_eq!(read(&dir, "scripts/two.luau"), "return coins, gold\n");
+}
+
+#[test]
+fn a_match_left_out_is_not_taken_for_another_when_its_file_changes() {
+    let (mut e, dir) = editor();
+    let text = "gold(1)\ngold(2)\ngold(3)\n";
+    std::fs::write(dir.join("scripts/three.luau"), text).unwrap();
+    asked(&mut e, "gold", "coins");
+    tick(&mut e, "[gold](2)");
+    // Looked at, a line added above it, and back to Search.
+    let row = rows(&e).iter().position(|r| r.contains("[gold](2)"));
+    let at = centre(list(&e).row_rect(row.unwrap()).unwrap());
+    click_at(&mut e, at);
+    assert_eq!(app(&e).scripts[0].path, "scripts/three.luau");
+    open_search(&mut e);
+    found(&mut e);
+    assert_eq!(button(&e, window(&e).replace).text, "Replace 6", "the same");
+    keys(&mut e, &[], Key::Escape);
+    std::fs::write(
+        dir.join("scripts/three.luau"),
+        text.replace("gold(1)", "gold(0)\ngold(1)"),
+    )
+    .unwrap();
+    for _ in 0..70 {
+        step(&mut e, Input::default());
+    }
+    open_search(&mut e);
+    found(&mut e);
+    let w = window(&e);
+    press(&mut e, w.replace);
+    let now = app(&e).scripts[0].text.clone();
+    assert!(now.contains("gold(2)"), "{now}");
+}
+
+#[test]
+fn the_console_replaces_as_the_window_does() {
+    let (mut e, dir) = editor();
+    let shop = EditorCommand::OpenScriptFile("scripts/shop.luau".into());
+    command(&mut e, shop);
+    type_text(&mut e, "-- gold!");
+    let typed = code(&e).text();
+    let line = "editor.replace_in_project(\"gold\", \"coins\", { apply = true })";
+    command(&mut e, EditorCommand::ConsoleRun(line.into()));
+    assert_eq!(read(&dir, "scripts/shop.luau"), SHOP, "still unsaved");
+    assert_eq!(app(&e).scripts[0].text, typed.replace("gold", "coins"));
+    assert_eq!(read(&dir, "notes/plan.md"), PLAN.replace("gold", "coins"));
+    open_search(&mut e);
+    let w = window(&e);
+    press(&mut e, w.undo);
+    assert_eq!(app(&e).scripts[0].text, typed);
+    assert_eq!(read(&dir, "notes/plan.md"), PLAN);
+}
+
+#[test]
+fn a_sign_typed_with_altgr_is_no_shortcut() {
+    let (mut e, _) = editor();
+    let shown = app(&e).layout.docks.left_shown;
+    let altgr = |typed: &str| Input {
+        keys_down: vec![Key::LeftControl, Key::RightAlt, Key::F],
+        keys_pressed: vec![Key::F],
+        chars_typed: typed.chars().collect(),
+        ..Input::default()
+    };
+    // AltGr+F is `[` on a Hungarian or a Croatian keyboard.
+    step(&mut e, altgr("["));
+    settle(&mut e);
+    assert_eq!(app(&e).layout.docks.left_shown, shown);
+    step(&mut e, altgr(""));
+    settle(&mut e);
+    assert_ne!(app(&e).layout.docks.left_shown, shown);
+}
+
+#[test]
+fn search_fits_the_smallest_window() {
+    let (mut e, _) = editor();
+    let (w, h) = ember_editor::app::SMALLEST_WINDOW;
+    e.set_viewport(Rect::new(0.0, 0.0, w as f32, h as f32));
+    settle(&mut e);
+    asked(&mut e, "gold", "coins");
+    fits_in(&e, Vec2::new(w as f32, h as f32), &[window(&e).scroll]);
 }
