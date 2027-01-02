@@ -13,6 +13,9 @@ What was planned for 0.6.4 and was missing from it: find and replace in the
 whole game, and folding and several cursors in the code editor. No game has
 to change anything.
 
+Rust code that matches every `EditorCommand` of the editor by name has one
+more: `FindInProject`.
+
 ### Added
 
 - **Find and replace in the whole game** (ADR-164): Shift+Cmd+F (Ctrl+Shift+F)
