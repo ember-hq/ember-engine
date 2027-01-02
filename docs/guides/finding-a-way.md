@@ -271,9 +271,9 @@ steps are those in which the map changes):
 
 | | A step on average | 99 of 100 steps are under |
 |---|---|---|
-| Grid 128 × 128 | 0.45 ms | 2.3 ms |
-| Grid 128 × 128, each a `KinematicBody2D` | 0.67 ms | 2.5 ms |
-| Grid 512 × 512 | 1.5 ms | 9.2 ms |
+| Grid 128 × 128 | 0.28 ms | 0.9 ms |
+| Grid 128 × 128, each a `KinematicBody2D` | 0.43 ms | 1.2 ms |
+| Grid 512 × 512 | 0.55 ms | 2.4 ms |
 
 The same map and the same question give the same way, bit for bit, on every
 machine, and the same agents walk the same steps, in a replay too. A game

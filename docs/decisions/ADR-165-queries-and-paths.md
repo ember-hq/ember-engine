@@ -91,7 +91,8 @@ with `moves_parent` on (the default) the agent moves its parent: a
   smallest `agent_radius` it fits in by its `radius`; on none, the nearest. So
   two maps for two sizes need nothing set. `map`, a path, names one.
 - **Searches**: at most 8 a step over all agents, and no new one once about
-  10,000 cells were looked at in the step. Those with no way left to walk come
+  8,000 cells were looked at in the step. A search that needs more goes on
+  in the next step. Those with no way left to walk come
   first, then who waited longest; the others keep their old way. A way that
   the change did not touch is kept without a search. What an agent follows is
   looked after four times a second.
