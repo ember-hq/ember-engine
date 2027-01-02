@@ -82,6 +82,9 @@ def states(args):
         yield ("project-menu", "Project tab: a file's menu",
                {"EMBER_EDITOR_PROJECT": args.file, "EMBER_EDITOR_PROJECT_MENU": "1"},
                ["left-dock"])
+        if args.file.endswith(".luau"):
+            yield ("script", "Script view", {"EMBER_EDITOR_OPEN": args.file},
+                   ["window", "scene-view"])
     yield ("play", "Playing in the editor", {"EMBER_EDITOR_PLAY": "1"},
            ["window", "top-bar", "left-dock", "right-dock"])
     for tab in ["output", "profiler"]:
