@@ -655,3 +655,46 @@ fn idle_at(e: &mut Editor, at: Vec2) {
         },
     );
 }
+
+/// A second click on a rail icon hides what it shows, a third shows it.
+#[test]
+fn a_lit_rail_icon_hides_the_left_dock_and_shows_it_again() {
+    let mut e = editor();
+    let named = |e: &Editor, text: &str| {
+        let is = |n: &dyn ember_scene::Node| {
+            let b = n.as_any().downcast_ref::<Button>();
+            b.is_some_and(|b| b.text == text && b.icon.is_some_and(|i| i.only))
+        };
+        e.tree.iter().find(|(_, n)| is(*n)).map(|(id, _)| id)
+    };
+    let icons = [
+        rail_button(&e, DockPlace::Left(LeftTab::Scene)),
+        rail_button(&e, DockPlace::Left(LeftTab::Project)),
+        named(&e, "Debug").unwrap(),
+        named(&e, "AI").unwrap(),
+    ];
+    let lit = |e: &Editor| {
+        let lit = icons.iter().map(|&b| e.tree.get_as::<Button>(b).unwrap());
+        lit.map(|b| b.selected).collect::<Vec<_>>()
+    };
+    keys(&mut e, &[CMD], Key::B);
+    idle(&mut e);
+    for (i, &icon) in icons.iter().enumerate() {
+        for shown in [true, false, true, false] {
+            click_button(&mut e, icon);
+            idle(&mut e);
+            idle(&mut e);
+            assert_eq!(docks_of(&e).left_shown, shown, "icon {i}");
+            let wanted: Vec<bool> = (0..4).map(|k| k == i && shown).collect();
+            assert_eq!(lit(&e), wanted, "icon {i}");
+        }
+    }
+    // From one to another: it only changes what shows.
+    click_button(&mut e, icons[0]);
+    idle(&mut e);
+    click_button(&mut e, icons[2]);
+    idle(&mut e);
+    idle(&mut e);
+    assert!(docks_of(&e).left_shown);
+    assert_eq!(lit(&e), [false, false, true, false]);
+}

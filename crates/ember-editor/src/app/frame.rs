@@ -7,7 +7,8 @@
 //! ```
 //!
 //! What the rail opens takes the left dock's place: a tab of the
-//! [`Docks`](super::Docks), or a [`SideTool`]. A new list gets a button
+//! [`Docks`](super::Docks), or a [`SideTool`]. A click on the lit icon hides
+//! the dock. A new list gets a button
 //! here, not a floating window.
 
 use super::atlas::editor_control;
@@ -210,7 +211,12 @@ impl EditorApp {
     /// What a click on `button` asks for.
     pub(super) fn frame_request(&self, button: NodeId) -> Option<Request> {
         let (_, action) = self.frame.buttons.iter().find(|(b, _)| *b == button)?;
+        let hide = Request::Command(EditorCommand::ToggleDock(DockSide::Left));
+        let tool = self.frame.tool;
         Some(match action {
+            // A click on the lit icon hides what it shows.
+            FrameAction::Debug if tool == Some(SideTool::Debug) => hide,
+            FrameAction::Review if tool == Some(SideTool::Review) => hide,
             FrameAction::Debug => Request::Debug(debug_view::DebugAction::Show),
             FrameAction::Review => Request::Review(review_view::ReviewAction::Open),
             FrameAction::Help => {

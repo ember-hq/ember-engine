@@ -704,6 +704,15 @@ impl ember_scene::Node for Docks {
                 .tree()
                 .get_as::<Docks>(me)
                 .and_then(|d| d.on_click(ev.button));
+            // The lit icon of the rail hides what it shows.
+            let lit = ctx.tree().get_as::<Button>(ev.button);
+            let lit = lit.is_some_and(|b| b.selected);
+            let command = match command {
+                Some(EditorCommand::OpenDock(DockPlace::Left(_))) if lit => {
+                    Some(EditorCommand::ToggleDock(DockSide::Left))
+                }
+                command => command,
+            };
             if let Some(command) = command {
                 ctx.emit(CommandRequested {
                     sender: me,
