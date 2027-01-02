@@ -674,6 +674,7 @@ impl Icon {
             "Grains2D" => Icon::Particles2D,
             "Matter2D" => Icon::NoiseLayer,
             "Mesh2D" => Icon::Sprite,
+            "NavAgent2D" => Icon::KinematicBody2D,
             "NavMap2D" => Icon::Area2D,
             "Reach2D" => Icon::Node2D,
             "Skeleton2D" => Icon::Node2D,
@@ -689,6 +690,7 @@ pub(crate) enum More {
     Ai,
     Bug,
     Help,
+    NavAgent,
     NavMap,
     StepInto,
     StepOut,
@@ -702,10 +704,11 @@ impl More {
             More::Ai => (1, 8),
             More::Bug => (2, 8),
             More::Help => (3, 8),
-            More::NavMap => (4, 8),
-            More::StepInto => (5, 8),
-            More::StepOut => (6, 8),
-            More::StepOver => (7, 8),
+            More::NavAgent => (4, 8),
+            More::NavMap => (5, 8),
+            More::StepInto => (6, 8),
+            More::StepOut => (7, 8),
+            More::StepOver => (8, 8),
         }
     }
 }

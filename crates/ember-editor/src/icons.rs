@@ -83,6 +83,7 @@ impl Picture {
 
 pub(crate) fn class_picture(class: &str, placed: bool) -> Picture {
     match class {
+        "NavAgent2D" => Picture::More(More::NavAgent, NodeKind::Physics),
         "NavMap2D" => Picture::More(More::NavMap, NodeKind::Physics),
         _ => Picture::Icon(class_icon(class, placed)),
     }

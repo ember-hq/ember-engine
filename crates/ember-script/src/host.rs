@@ -285,7 +285,8 @@ fn read_signals(script: &Script) -> Result<Vec<String>, String> {
             return Err(shape());
         };
         let name = name.to_string_lossy();
-        if ember_scene::script::is_engine_signal(&name) {
+        use ember_scene::script::{is_engine_signal, is_shared_signal};
+        if is_engine_signal(&name) && !is_shared_signal(&name) {
             return Err(format!(
                 "`signals`: `{name}` is an engine signal's name; pick another"
             ));

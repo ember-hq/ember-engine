@@ -11,9 +11,9 @@ use crate::node::{NodeHandle, located, node_arg};
 use ember_core::Variant;
 use ember_scene::{
     AnimatedSprite, AnimationPlayer, Area2D, AudioPlayer, Bone2D, Camera2D, CarvableSprite,
-    ChunkedTileMap, Decals2D, FrameTarget, Grains2D, HingeJoint2D, Matter2D, MusicPlayer, NavMap2D,
-    Node, NoiseLayer, PackedScene, Particles2D, PlayOptions, RigidBody2D, Scatter2D, Sky2D,
-    SurfaceLayer2D, TileMap, Timer, Tween, WeldJoint2D, WorldSeedNode,
+    ChunkedTileMap, Decals2D, FrameTarget, Grains2D, HingeJoint2D, Matter2D, MusicPlayer,
+    NavAgent2D, NavMap2D, Node, NoiseLayer, PackedScene, Particles2D, PlayOptions, RigidBody2D,
+    Scatter2D, Sky2D, SurfaceLayer2D, TileMap, Timer, Tween, WeldJoint2D, WorldSeedNode,
 };
 use glam::Vec2;
 use mlua::{AnyUserData, IntoLua, Lua, Table, Value, Vector};
@@ -123,6 +123,7 @@ const BY_CLASS: &[(&str, &[&str])] = &[
     ("Matter2D", MATTER),
     ("Grains2D", GRAINS),
     ("NavMap2D", NAV),
+    ("NavAgent2D", AGENT),
     ("Area2D", &["overlapping_areas"]),
     (
         "RigidBody2D",
@@ -234,6 +235,17 @@ const NAV: &[&str] = &[
     "nearest",
 ];
 
+/// A `NavAgent2D`'s (ADR-165): where it is sent, and how it gets on.
+const AGENT: &[&str] = &[
+    "go_to",
+    "follow",
+    "stop",
+    "is_walking",
+    "is_blocked",
+    "way",
+    "problem",
+];
+
 /// `node`'s class among [`BY_CLASS`].
 fn class_of(node: &dyn Node) -> Option<&'static str> {
     let n = node.as_any();
@@ -256,6 +268,7 @@ fn class_of(node: &dyn Node) -> Option<&'static str> {
         _ if n.is::<Matter2D>() => "Matter2D",
         _ if n.is::<Grains2D>() => "Grains2D",
         _ if n.is::<NavMap2D>() => "NavMap2D",
+        _ if n.is::<NavAgent2D>() => "NavAgent2D",
         _ if n.is::<Area2D>() => "Area2D",
         _ if n.is::<RigidBody2D>() => "RigidBody2D",
         _ if n.is::<HingeJoint2D>() => "HingeJoint2D",
@@ -405,6 +418,8 @@ pub(crate) fn table(shared: &Rc<Shared>) -> mlua::Result<Table> {
                 } else if let Some(x) = cast::<AnimatedSprite>(n) {
                     x.stop();
                 } else if let Some(x) = cast::<AudioPlayer>(n) {
+                    x.stop();
+                } else if let Some(x) = cast::<NavAgent2D>(n) {
                     x.stop();
                 } else {
                     cast::<MusicPlayer>(n)?.stop();
@@ -793,6 +808,7 @@ pub(crate) fn table(shared: &Rc<Shared>) -> mlua::Result<Table> {
     firewood(shared, &t)?;
     grains(shared, &t)?;
     nav(shared, &t)?;
+    agent(shared, &t)?;
 
     // --- CarvableSprite (v0.5 C1): world positions in, a frame's catch-up out ---
 
@@ -2168,6 +2184,60 @@ fn on_nav<R>(
         ctx.read_nav_map(id, unsafe { &mut *frame.node });
     })?;
     on(lua, ud, method, |n| cast::<NavMap2D>(n).map(f))
+}
+
+fn agent(shared: &Rc<Shared>, t: &Table) -> mlua::Result<()> {
+    let lua = &shared.lua;
+    t.raw_set(
+        "go_to",
+        lua.create_function(|lua, (ud, at): (AnyUserData, Vector)| {
+            on(lua, &ud, "go_to", |n| {
+                cast::<NavAgent2D>(n).map(|a| a.go_to(Vec2::new(at.x(), at.y())))
+            })
+        })?,
+    )?;
+    let s = shared.clone();
+    t.raw_set(
+        "follow",
+        lua.create_function(move |lua, (ud, node): (AnyUserData, Value)| {
+            let id = id_of(lua, &ud, "follow")?;
+            let node = node_arg(&s, lua, id, &node)?;
+            on(lua, &ud, "follow", |n| {
+                cast::<NavAgent2D>(n).map(|a| a.follow(node))
+            })
+        })?,
+    )?;
+    type Asks = fn(&NavAgent2D) -> bool;
+    let asks: [(&str, Asks); 2] = [
+        ("is_walking", NavAgent2D::is_walking),
+        ("is_blocked", NavAgent2D::is_blocked),
+    ];
+    for (name, ask) in asks {
+        t.raw_set(
+            name,
+            lua.create_function(move |lua, ud: AnyUserData| {
+                on(lua, &ud, name, |n| cast::<NavAgent2D>(n).map(|a| ask(a)))
+            })?,
+        )?;
+    }
+    t.raw_set(
+        "way",
+        lua.create_function(|lua, ud: AnyUserData| {
+            let way = on(lua, &ud, "way", |n| {
+                cast::<NavAgent2D>(n).map(|a| a.way().to_vec())
+            })?;
+            lua.create_sequence_from(way.into_iter().map(|p| Vector::new(p.x, p.y, 0.0)))
+        })?,
+    )?;
+    t.raw_set(
+        "problem",
+        lua.create_function(|lua, ud: AnyUserData| {
+            on(lua, &ud, "problem", |n| {
+                cast::<NavAgent2D>(n).map(|a| a.problem().to_string())
+            })
+        })?,
+    )?;
+    Ok(())
 }
 
 fn nav(shared: &Rc<Shared>, t: &Table) -> mlua::Result<()> {

@@ -350,6 +350,11 @@ pub fn class_info(class: &str) -> ClassInfo {
             "A map of the free places in a rectangle, or in an outline, for bodies of agent_radius. A script asks it for the way round the walls with path, and calls refresh when they change.",
             None,
         ),
+        "NavAgent2D" => (
+            "Walks its parent round walls and other agents",
+            "Put it under the node that walks. A script sends it to a place with go_to, or after a node with follow, and hears arrived or blocked. It needs a NavMap2D in the scene.",
+            None,
+        ),
         "CanvasLayer" => (
             "A screen layer for HUDs and menus",
             "Draws its children on a layer of their own, fixed to the screen and not moved by the camera. Put a UiRoot under it for a HUD or a menu.",

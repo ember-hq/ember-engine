@@ -117,6 +117,56 @@ fn a_saved_run_replays_to_the_same_places() {
     let _ = std::fs::remove_dir_all(game);
 }
 
+/// ADR-165: agents sent about by chance walk the same way in a replay.
+#[test]
+fn walking_agents_replay_to_the_same_places() {
+    let game = game("agents");
+    std::fs::write(
+        game.join("scenes/main.escene"),
+        r#"(format: 1, uid: "uid://agents", nodes: [
+            (name: "Main", class: "Node2D", script: "scripts/crowd.luau"),
+            (name: "Nav", class: "NavMap2D", parent: ".", properties: {"size": Vec2(400.0, 300.0), "cell_size": Float(8.0)}),
+            (name: "Wall", class: "StaticBody2D", parent: ".", properties: {"position": Vec2(200.0, 100.0)}),
+            (name: "Shape", class: "CollisionShape2D", parent: "Wall", properties: {"size": Vec2(20.0, 200.0)}),
+        ])"#,
+    )
+    .unwrap();
+    std::fs::write(
+        game.join("scenes/walker.escene"),
+        r#"(format: 1, uid: "uid://walker", nodes: [
+            (name: "Walker", class: "Node2D"),
+            (name: "Agent", class: "NavAgent2D", parent: "."),
+        ])"#,
+    )
+    .unwrap();
+    std::fs::write(
+        game.join("scripts/crowd.luau"),
+        r#"
+        function ready(self)
+          for i = 1, 30 do
+            local walker = tree.spawn("scenes/walker.escene", self)
+            walker.position = vec2(math.random(10, 390), math.random(10, 290))
+            walker:get_node("Agent"):go_to(vec2(math.random(10, 390), math.random(10, 290)))
+          end
+        end
+        "#,
+    )
+    .unwrap();
+    let (doc, map) = open(&game);
+    let first = play(&doc, &map);
+    assert!(first.tree().len() > 60, "{}", first.tree().len());
+    let (end, recording) = (fingerprint(first.tree()), first.recording());
+    drop(first);
+    let mut out = MockRenderer::new();
+    let mut again =
+        PlaySession::start_replay(&doc, Some(&map), &mut out, recording, Default::default())
+            .unwrap();
+    while again.replay_step(&mut out, doc.classes()).is_some() {}
+    assert_eq!(again.replay_differs(), None);
+    assert_eq!(fingerprint(again.tree()), end);
+    let _ = std::fs::remove_dir_all(game);
+}
+
 #[test]
 fn a_changed_script_makes_the_replay_say_where_it_differs() {
     let game = game("differs");

@@ -425,6 +425,13 @@ On a node of that class only. A script's own field or function of the same name 
 | NavMap2D | `nav:nearest(point: vector) → vector?` | The place nearest to a world point where one can stand, such as where to go for a click on a wall. `nil` on a map without any. |
 | NavMap2D | `nav:refresh(center: vector?, size: vector?)` | Reads the scene again, before the map's next answer: in the box of `size` round the world point `center`, where something came, went or moved, or all of it. Call it without either after a change of the map's own properties or place. |
 | NavMap2D | `nav:set_cost(center: vector, size: vector, cost: number)` | What walking costs in a box of the world: 1 is plain ground, 2 is twice as slow, 0.5 a road, 0 blocks; up to 1000. It counts for the cells whose middle is in the box, and stays through `refresh`. Grid mode only. |
+| NavAgent2D | `agent:go_to(point: vector)` | Walks to a world point from the next physics step on, round the walls of its map and clear of the other agents. It emits `arrived` there, or `blocked` when there is no way. Calling it again changes where it goes. |
+| NavAgent2D | `agent:follow(node: Node | string)` | Walks after a node (or the node at a path) until `stop`, and waits `stop_distance` from it while it stands. `arrived` each time it has come up to it. |
+| NavAgent2D | `agent:stop()` | Stops where it is and forgets where it was going. No signal. |
+| NavAgent2D | `agent:is_walking() → boolean` | Whether it is on its way: not stopped, arrived or blocked. |
+| NavAgent2D | `agent:is_blocked() → boolean` | Whether there is no way to where it was sent. It stands, and goes on by itself when the map has a way again. |
+| NavAgent2D | `agent:way() → { vector }` | The world points still before it, the next one first. Empty when it stands. |
+| NavAgent2D | `agent:problem() → string` | Why it is blocked, in words; empty when it is not. |
 | Area2D | `area:overlapping_areas() → { Node }` | The other areas in it after the last physics step: those whose `collision_layer` is in its `collision_mask`. |
 | RigidBody2D | `body:apply_impulse(impulse: vector, at: vector?)` | Pushes the body once at the next step. `impulse` is a `vector` in pixel units: 100 on a 1 kg body adds 100 pixels a second. `at` is a point in the world (pixels); without it the push goes through the centre of mass and does not spin the body. |
 | RigidBody2D | `body:apply_force(force: vector, at: vector?)` | Pushes the body during the next step (pixel units). Call it every physics step for a steady push, like wind or a rocket. |
@@ -485,6 +492,8 @@ Connect a script function to them by name: `self:connect("Start", "clicked", "on
 | `split` | CarvableSprite | a list of the new pieces |
 | `ice_creaked` | Matter2D | the body the ice gives way under, and how much too heavy it is: from 0.7; over 1 the ice breaks within a second |
 | `ice_broke` | Matter2D | the body that broke the ice |
+| `arrived` | NavAgent2D | — |
+| `blocked` | NavAgent2D | — |
 | `clicked` | Button | — |
 | `text_changed` | TextInput | the text |
 | `text_submitted` | TextInput | the text (Enter) |
@@ -1031,6 +1040,21 @@ What `h.name` reads and writes on each built-in class, with its kind, its defaul
 | `volume_group` | string | `""` | The volume group it plays in, from sound.emix. Empty: the file's, else music. |
 | `sound_near` | number | `0` | How far, in pixels, it is heard at full volume. |
 | `sound_reach` | number | `0` | How far it is heard at all. 0: it has no place, as music usually. |
+
+### NavAgent2D
+
+| Property | Kind | Default | What it does |
+|---|---|---|---|
+| `position` | vector | `vec2(0, 0)` | Where the node is, in pixels from its parent's origin. |
+| `rotation` | number | `0` | How far the node is turned, in radians. Positive turns clockwise. |
+| `scale` | vector | `vec2(1, 1)` | How big the node is drawn on each axis: 1 is its own size, -1 flips it. |
+| `speed` | number | `80` | How fast it walks, in pixels a second. |
+| `radius` | number | `8` | Half its width, in pixels: how far it keeps from the other agents. From walls it keeps the map's agent_radius. |
+| `stop_distance` | number | `4` | How near is near enough, in pixels: it stops there and emits arrived. |
+| `moves_parent` | bool | `true` | On: it moves its parent, a KinematicBody2D with move_and_slide, any other node by its position. Off: read velocity and move it yourself. |
+| `avoids` | bool | `true` | On: it and the other agents on its map keep clear of each other. Off: they walk through it, and it through them. |
+| `map` | string | `""` | The path to its NavMap2D. Empty: the map it is on; of several, the one with the smallest agent_radius it fits in. |
+| `velocity` | vector | `vec2(0, 0)` | Where to go now, in pixels a second. The agent sets it each physics step. |
 
 ### NavMap2D
 

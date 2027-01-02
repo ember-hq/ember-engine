@@ -516,6 +516,15 @@ fn register_builtin_signals(map: &mut HashMap<String, Connector>) {
         "ice_broke".into(),
         connector::<crate::IceBroke>(|s| s.matter, |s| vec![ScriptArg::Node(s.body)]),
     );
+    // A NavAgent2D's (ADR-165).
+    map.insert(
+        "arrived".into(),
+        connector::<crate::AgentArrived>(|s| s.agent, |_| Vec::new()),
+    );
+    map.insert(
+        "blocked".into(),
+        connector::<crate::AgentBlocked>(|s| s.agent, |_| Vec::new()),
+    );
 }
 
 /// Let scripts connect to the engine signal `T` as `name`: `from` says
@@ -531,8 +540,8 @@ fn register_builtin_signals(map: &mut HashMap<String, Connector>) {
 /// `surface_needed` (chunk, first column, columns, seed),
 /// `surface_changed` (chunk, from x, to x), `matter_needed` (its place, its
 /// size, seed), `matter_event` (kind, where, how many pixels),
-/// `ice_creaked` (body, strain), `ice_broke` (body), `carved` (pixels taken)
-/// and `split` (the new pieces).
+/// `ice_creaked` (body, strain), `ice_broke` (body), `carved` (pixels taken),
+/// `split` (the new pieces), and `arrived` and `blocked` (a `NavAgent2D`).
 pub fn register_signal<T: Signal>(
     name: &str,
     from: fn(&T) -> NodeId,
@@ -565,6 +574,13 @@ pub fn is_engine_signal(name: &str) -> bool {
         .contains_key(name)
 }
 
+/// `true` for an engine signal whose name scripts may give to one of their
+/// own too: it came after games that use it (ADR-165). Who connects to it
+/// hears both.
+pub fn is_shared_signal(name: &str) -> bool {
+    matches!(name, "arrived" | "blocked")
+}
+
 /// Connect `target`'s script method `method` to the signal `signal`:
 /// an engine signal if one has that name, else a [`ScriptSignal`].
 /// With a `source`, only that node's emits reach it. The handler runs
@@ -582,18 +598,19 @@ pub fn connect_script(
         .unwrap_or_else(PoisonError::into_inner)
         .get(signal)
         .cloned();
-    let id = match engine {
-        Some(connect) => connect(tree, source, target, method.to_string()),
-        None => {
-            let (signal, method) = (signal.to_string(), method.to_string());
-            tree.signals_mut()
-                .connect::<ScriptSignal>(target, move |ctx, s| {
-                    if s.name == signal && source.is_none_or(|from| from == s.from) {
-                        ctx.call_script(target, &method, s.args.clone());
-                    }
-                })
-        }
-    };
-    tree.signals_mut().mark_script(id, source, signal, method);
-    id
+    let own = (engine.is_none() || is_shared_signal(signal)).then(|| {
+        let (signal, method) = (signal.to_string(), method.to_string());
+        tree.signals_mut()
+            .connect::<ScriptSignal>(target, move |ctx, s| {
+                if s.name == signal && source.is_none_or(|from| from == s.from) {
+                    ctx.call_script(target, &method, s.args.clone());
+                }
+            })
+    });
+    let engine = engine.map(|connect| connect(tree, source, target, method.to_string()));
+    let signals = tree.signals_mut();
+    for id in own.into_iter().chain(engine) {
+        signals.mark_script(id, source, signal, method);
+    }
+    engine.or(own).unwrap_or_default()
 }

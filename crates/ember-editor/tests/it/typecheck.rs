@@ -80,10 +80,17 @@ nav:refresh(at, at)
 nav:set_cost(at, at, 2)
 if nav:can_walk(at) then print(nav:nearest(at)) end
 nav:set_cost(at, at, \"mud\")
+local agent = tree.find(\"Agent\") :: NavAgent2D
+agent:go_to(at)
+agent:follow(nav)
+agent.speed = 40
+if agent:is_walking() then agent:stop() end
+print(agent:way()[1].x, agent:problem(), agent:is_blocked())
+agent:go_to(\"door\")
 ",
     );
     let lines: Vec<u32> = check.check("walk.luau").iter().map(|p| p.line).collect();
-    assert_eq!(lines, [9]);
+    assert_eq!(lines, [9, 16]);
 }
 
 #[test]

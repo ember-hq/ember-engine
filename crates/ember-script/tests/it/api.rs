@@ -2216,6 +2216,71 @@ end
     );
 }
 
+/// A `NavAgent2D` in a script (ADR-165): sent, sent after a node, stopped,
+/// and heard. Another script's own `blocked` signal still works.
+#[test]
+fn a_script_sends_an_agent() {
+    let mut tree = rooted("scripts/a.luau");
+    let root = tree.root().unwrap();
+    let mut map = ember_scene::NavMap2D::new();
+    (map.size, map.cell_size, map.agent_radius) = (Vec2::new(200.0, 100.0), 10.0, 5.0);
+    let map = tree.insert(map);
+    tree.attach(map, root).unwrap();
+    let guard = tree.insert(Node2D::default().at(Vec2::new(20.0, 50.0)));
+    tree.get_mut(guard).unwrap().set_name("Guard".into());
+    tree.attach(guard, root).unwrap();
+    let agent = tree.insert(ember_scene::NavAgent2D::new());
+    tree.attach(agent, guard).unwrap();
+    let mut g = Game::new(tree, &[]);
+    let said = Arc::new(Mutex::new(Vec::new()));
+    let sink = said.clone();
+    let script = r#"
+signals = { "blocked" }
+function ready(self)
+  self.agent = self:get_node("Guard/NavAgent2D")
+  self:connect(self.agent, "arrived", "on_arrived")
+  self:connect(self.agent, "blocked", "on_blocked")
+  self:connect(self, "blocked", "on_own")
+  self:emit("blocked", 7)
+  self.agent:go_to(vec2(120, 50))
+  print(self.agent:is_walking(), #self.agent:way(), self.agent:problem() == "")
+end
+function on_own(self, n) print("own", n) end
+function on_arrived(self)
+  print("arrived", self.agent:is_walking(), self:get_node("Guard").position.x > 110)
+  self.agent:go_to(vec2(900, 50))
+end
+function on_blocked(self)
+  print("blocked", self.agent:is_blocked(), self.agent:problem() ~= "")
+  self.agent:stop()
+  print(self.agent:is_blocked())
+  self.agent:follow("../../Nobody")
+end
+"#;
+    g.host = LuaHost::from_sources([("scripts/a.luau", script)])
+        .unwrap()
+        .with_print(move |l| sink.lock().unwrap().push(l.to_string()));
+    let mut tree = std::mem::take(&mut g.tree);
+    for _ in 0..120 {
+        tree.physics_process(&mut g.servers(), 1.0 / 60.0);
+    }
+    let errors = tree.take_script_errors();
+    assert!(
+        errors.len() == 1 && errors[0].contains("no node at"),
+        "{errors:?}"
+    );
+    assert_eq!(
+        *said.lock().unwrap(),
+        [
+            "true\t0\ttrue",
+            "own\t7",
+            "arrived\tfalse\ttrue",
+            "blocked\ttrue\ttrue",
+            "false",
+        ]
+    );
+}
+
 #[test]
 fn a_seed_makes_math_random_draw_the_same_numbers() {
     let draws = |seed: u32| {
