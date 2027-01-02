@@ -2147,6 +2147,75 @@ end
     assert!(area.overlapping_areas().is_empty());
 }
 
+/// A `NavMap2D` in a script (ADR-165): it answers in `ready`, a wall moved
+/// counts after `refresh`, and strange calls say what is wrong.
+#[test]
+fn a_script_finds_its_way() {
+    let mut tree = rooted("scripts/a.luau");
+    let root = tree.root().unwrap();
+    let mut map = ember_scene::NavMap2D::new();
+    (map.size, map.cell_size, map.agent_radius) = (Vec2::new(200.0, 100.0), 10.0, 5.0);
+    let mut wall = ember_scene::StaticBody2D::default().at(Vec2::new(100.0, 40.0));
+    ember_scene::NodeName::set_name(&mut wall, "Wall".into());
+    for node in [Box::new(map) as Box<dyn ember_scene::Node>, Box::new(wall)] {
+        let id = tree.insert_boxed(node);
+        tree.attach(id, root).unwrap();
+        if tree.get(id).unwrap().name() == "Wall" {
+            let shape = ember_scene::CollisionShape2D::rect(Vec2::new(10.0, 80.0));
+            let shape = tree.insert(shape);
+            tree.attach(shape, id).unwrap();
+        }
+    }
+    let mut g = Game::new(tree, &[]);
+    let said = Arc::new(Mutex::new(Vec::new()));
+    let sink = said.clone();
+    let script = r#"
+local function refuses(f, ...)
+  local ok, why = pcall(f, ...)
+  assert(not ok)
+  print((tostring(why):gsub("^.-`set_cost", "`set_cost"):match("^[^\n]*")))
+end
+function ready(self)
+  local nav = self:get_node("NavMap2D")
+  local wall = self:get_node("Wall")
+  local a, b = vec2(15, 15), vec2(185, 15)
+  local way = nav:path(a, b)
+  print(#way > 2, way[1] == a, way[#way] == b)
+  print(nav:can_walk(vec2(100, 40)), nav:can_walk(a), nav:nearest(a) == a)
+  print(nav:path(a, vec2(100, 40)), #nav:path_near(a, vec2(100, 40)) > 1)
+  wall.position = vec2(100, 400)
+  print(#nav:path(a, b) > 2)
+  nav:refresh(vec2(100, 40), vec2(10, 80))
+  print(#nav:path(a, b))
+  nav:set_cost(vec2(100, 50), vec2(10, 100), 0)
+  print(nav:path(a, b))
+  nav:refresh()
+  print(nav:path(a, b), nav:nearest(vec2(0/0, 1)))
+  refuses(nav.set_cost, nav, a, b, -1)
+end
+"#;
+    g.host = LuaHost::from_sources([("scripts/a.luau", script)])
+        .unwrap()
+        .with_print(move |l| sink.lock().unwrap().push(l.to_string()));
+    let mut tree = std::mem::take(&mut g.tree);
+    tree.flush(&mut g.servers());
+    assert_eq!(tree.take_script_errors(), Vec::<String>::new());
+    let said = said.lock().unwrap();
+    assert_eq!(
+        said[..8],
+        [
+            "true\ttrue\ttrue",
+            "false\ttrue\ttrue",
+            "nil\ttrue",
+            "true",
+            "2",
+            "nil",
+            "nil\tnil",
+            "`set_cost`: a cost is from 0 to 1000, not -1",
+        ]
+    );
+}
+
 #[test]
 fn a_seed_makes_math_random_draw_the_same_numbers() {
     let draws = |seed: u32| {

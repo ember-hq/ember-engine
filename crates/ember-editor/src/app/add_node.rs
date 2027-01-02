@@ -31,7 +31,7 @@ use super::style::space;
 use super::{
     CommandRequested, EditorCommand, Panels, add, is_shown, node_mut, place, set_label, set_visible,
 };
-use crate::icons::{IconSheet, class_icon};
+use crate::icons::{Icon, IconSheet, Picture, class_picture};
 use ember_core::Color;
 use ember_core::math::Rect;
 use ember_input::{Input, Key, MouseButton};
@@ -66,11 +66,11 @@ const NAME_X: f32 = ROW_INSET + ROW_ICON + space::SM;
 /// The size, font and colour of the theme's `role` (custom-drawn text
 /// takes the same type scale as labels).
 /// The icon of a row: its class's, or a scene's for a plugin's entry.
-fn entry_icon(class: &str, scene: bool) -> crate::icons::Icon {
+fn entry_icon(class: &str, scene: bool) -> Picture {
     if scene {
-        crate::icons::Icon::FileScene
+        Picture::Icon(Icon::FileScene)
     } else {
-        class_icon(class, false)
+        class_picture(class, false)
     }
 }
 
@@ -343,6 +343,11 @@ pub fn class_info(class: &str) -> ClassInfo {
         "WeldJoint2D" => (
             "Glues two bodies together until it breaks",
             "Joins two bodies at its place so they move as one: a branch on a trunk, a plank on a post. It breaks when pulled or twisted too hard.",
+            None,
+        ),
+        "NavMap2D" => (
+            "Where one can walk, and the way there",
+            "A map of the free places in a rectangle, or in an outline, for bodies of agent_radius. A script asks it for the way round the walls with path, and calls refresh when they change.",
             None,
         ),
         "CanvasLayer" => (
@@ -934,7 +939,7 @@ impl Control for ClassList {
                     if let Some(sheet) = self.icons {
                         let icon = entry_icon(class, *scene);
                         let tint = icon.kind().map_or(p.text_secondary, |k| k.color());
-                        sheet.image(icon).draw(
+                        sheet.picture(icon).draw(
                             ui,
                             Vec2::new(r.x + ROW_INSET + ROW_ICON / 2.0, mid),
                             ROW_ICON,
@@ -1087,7 +1092,7 @@ impl Control for ClassCard {
         let tile = Rect::new(x, rect.y + pad, 48.0, 48.0);
         ui.draw_background_rounded(tile, 12.0, Color::new(tint.r, tint.g, tint.b, 0.16));
         if let Some(sheet) = self.icons {
-            sheet.image(icon).draw(
+            sheet.picture(icon).draw(
                 ui,
                 Vec2::new(tile.x + tile.w / 2.0, tile.y + tile.h / 2.0),
                 26.0,
@@ -1179,9 +1184,9 @@ impl Control for ClassCard {
         let mid = pill.y + pill.h / 2.0;
         let mut tx = pill.x + space::MD;
         if let Some(sheet) = self.icons {
-            let icon = class_icon(&self.target_class, true);
+            let icon = class_picture(&self.target_class, true);
             let tint = icon.kind().map_or(p.text_secondary, |k| k.color());
-            sheet.image(icon).draw(
+            sheet.picture(icon).draw(
                 ui,
                 Vec2::new(tx + space::ICON / 2.0, mid),
                 space::ICON,
@@ -1382,7 +1387,7 @@ impl AddNodeDialog {
     pub fn set_icons(&mut self, tree: &mut NodeTree, sheet: IconSheet) {
         self.icons = Some(sheet);
         if let Some(f) = node_mut::<TextInput>(tree, self.search) {
-            f.icon = Some(sheet.image(crate::icons::Icon::Search));
+            f.icon = Some(sheet.image(Icon::Search));
         }
         super::dialog::paint_close(tree, self.close, sheet);
         if let Some(l) = node_mut::<ClassList>(tree, self.list) {

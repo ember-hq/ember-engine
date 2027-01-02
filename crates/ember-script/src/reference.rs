@@ -1546,6 +1546,42 @@ pub const ENTRIES: &[Entry] = &[
         "Blows on the embers in a disc, for this frame: they glow hotter, burn faster, light the wood beside them and flame up. `hard` is 0 to 1 (1). Call it each physics step for as long as somebody blows.",
     ),
     class(
+        "NavMap2D",
+        "path",
+        "nav:path(from: vector, to: vector) → { vector }?",
+        "The way between two world points: both, and the corners between them, pulled tight. `nil` when there is none. From a little inside a wall, as a body that leans on it is, the way first leads out.",
+    ),
+    class(
+        "NavMap2D",
+        "path_near",
+        "nav:path_near(from: vector, to: vector) → { vector }?",
+        "As `path`, but where there is no way it goes as near as one can get. `nil` only on a map without any free place.",
+    ),
+    class(
+        "NavMap2D",
+        "can_walk",
+        "nav:can_walk(point: vector) → boolean",
+        "Whether one can stand at a world point: on the map, and `agent_radius` away from everything in the way.",
+    ),
+    class(
+        "NavMap2D",
+        "nearest",
+        "nav:nearest(point: vector) → vector?",
+        "The place nearest to a world point where one can stand, such as where to go for a click on a wall. `nil` on a map without any.",
+    ),
+    class(
+        "NavMap2D",
+        "refresh",
+        "nav:refresh(center: vector?, size: vector?)",
+        "Reads the scene again, before the map's next answer: in the box of `size` round the world point `center`, where something came, went or moved, or all of it. Call it without either after a change of the map's own properties or place.",
+    ),
+    class(
+        "NavMap2D",
+        "set_cost",
+        "nav:set_cost(center: vector, size: vector, cost: number)",
+        "What walking costs in a box of the world: 1 is plain ground, 2 is twice as slow, 0.5 a road, 0 blocks; up to 1000. It counts for the cells whose middle is in the box, and stays through `refresh`. Grid mode only.",
+    ),
+    class(
         "Area2D",
         "overlapping_areas",
         "area:overlapping_areas() → { Node }",

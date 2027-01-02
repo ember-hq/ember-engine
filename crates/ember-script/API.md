@@ -419,6 +419,12 @@ On a node of that class only. A script's own field or function of the same name 
 | Matter2D | `matter:room_under(sprite: Node) → number?` | How many pixels a `CarvableSprite` could go down from where it is before it meets something solid: 0 where it lies on something. `nil` where something is in its way now. To show where a piece will come to lie. |
 | Matter2D | `matter:spark(at: vector, radius: number?) → boolean` | A spark lands: one pixel of dry tinder or char within `radius` pixels (1) begins to glow. `false` when nothing there takes it: wet bark, a log. |
 | Matter2D | `matter:blow(at: vector, radius: number, hard: any)` | Blows on the embers in a disc, for this frame: they glow hotter, burn faster, light the wood beside them and flame up. `hard` is 0 to 1 (1). Call it each physics step for as long as somebody blows. |
+| NavMap2D | `nav:path(from: vector, to: vector) → { vector }?` | The way between two world points: both, and the corners between them, pulled tight. `nil` when there is none. From a little inside a wall, as a body that leans on it is, the way first leads out. |
+| NavMap2D | `nav:path_near(from: vector, to: vector) → { vector }?` | As `path`, but where there is no way it goes as near as one can get. `nil` only on a map without any free place. |
+| NavMap2D | `nav:can_walk(point: vector) → boolean` | Whether one can stand at a world point: on the map, and `agent_radius` away from everything in the way. |
+| NavMap2D | `nav:nearest(point: vector) → vector?` | The place nearest to a world point where one can stand, such as where to go for a click on a wall. `nil` on a map without any. |
+| NavMap2D | `nav:refresh(center: vector?, size: vector?)` | Reads the scene again, before the map's next answer: in the box of `size` round the world point `center`, where something came, went or moved, or all of it. Call it without either after a change of the map's own properties or place. |
+| NavMap2D | `nav:set_cost(center: vector, size: vector, cost: number)` | What walking costs in a box of the world: 1 is plain ground, 2 is twice as slow, 0.5 a road, 0 blocks; up to 1000. It counts for the cells whose middle is in the box, and stays through `refresh`. Grid mode only. |
 | Area2D | `area:overlapping_areas() → { Node }` | The other areas in it after the last physics step: those whose `collision_layer` is in its `collision_mask`. |
 | RigidBody2D | `body:apply_impulse(impulse: vector, at: vector?)` | Pushes the body once at the next step. `impulse` is a `vector` in pixel units: 100 on a 1 kg body adds 100 pixels a second. `at` is a point in the world (pixels); without it the push goes through the centre of mass and does not spin the body. |
 | RigidBody2D | `body:apply_force(force: vector, at: vector?)` | Pushes the body during the next step (pixel units). Call it every physics step for a steady push, like wind or a rocket. |
@@ -1025,6 +1031,21 @@ What `h.name` reads and writes on each built-in class, with its kind, its defaul
 | `volume_group` | string | `""` | The volume group it plays in, from sound.emix. Empty: the file's, else music. |
 | `sound_near` | number | `0` | How far, in pixels, it is heard at full volume. |
 | `sound_reach` | number | `0` | How far it is heard at all. 0: it has no place, as music usually. |
+
+### NavMap2D
+
+| Property | Kind | Default | What it does |
+|---|---|---|---|
+| `position` | vector | `vec2(0, 0)` | Where the node is, in pixels from its parent's origin. |
+| `rotation` | number | `0` | How far the node is turned, in radians. Positive turns clockwise. |
+| `scale` | vector | `vec2(1, 1)` | How big the node is drawn on each axis: 1 is its own size, -1 flips it. |
+| `size` | vector | `vec2(320, 180)` | How big the map is, in pixels, from the node's place to the right and down. |
+| `mode` | string | `"Grid"` | Grid: square cells, for rooms, mazes and tiles. Mesh: an outline cut into pieces, for large open places and slanted edges. |
+| `cell_size` | number | `16` | Grid: the side of a cell, in pixels. Keep it at most twice agent_radius, or a thin wall may slip between two cells. |
+| `agent_radius` | number | `8` | How far from everything the middle of what walks stays, in pixels: half its width. |
+| `collision_mask` | integer | `1` | The layers that block the way, as bits: 1 is layer 1, 2 is layer 2, 4 is layer 3, and they add up. |
+| `diagonals` | string | `"WhenFree"` | Grid: whether a way goes slanted. WhenFree: only where both cells beside it are free. Never: it keeps to rows and columns. Always: between two blocked cells too. |
+| `outline` | array | `{}` | Mesh: the corners round the place to walk in, in pixels from the node. Without them it is the rectangle of size. |
 
 ### NinePatch
 

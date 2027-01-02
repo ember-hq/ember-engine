@@ -20,6 +20,17 @@ the starter kit.
   `area_exited`, with the other area, and `overlapping_areas()`. A script
   that declares a signal of its own with one of these two names has to rename
   it.
+- **A map to walk on** (ADR-165): the node `NavMap2D` knows where one can
+  walk and finds the way round the walls, over a grid of cells or inside an
+  outline (`mode`). In a script: `path`, `path_near`, `can_walk`, `nearest`,
+  `refresh` when something moved, and `set_cost` for mud and roads. Static and
+  rigid bodies, tile maps and matter block; areas and kinematic bodies do not.
+  See `docs/guides/finding-a-way.md`.
+
+### Fixed
+
+- A `CollisionShape2D` whose size is not a number no longer stops the game
+  when its corners are needed, as to draw the collision shapes.
 
 ## [0.6.41] — 2027-01-02
 

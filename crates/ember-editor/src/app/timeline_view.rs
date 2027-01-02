@@ -16,7 +16,7 @@ use super::molecules;
 use super::shell_view::{StripTabs, dock_frame, head_button, head_icons};
 use super::style::space;
 use super::{BottomTab, EditorCommand, EditorLayout, node_mut, pin_panel, set_visible, style};
-use crate::icons::{Icon, IconSheet};
+use crate::icons::{Icon, IconSheet, Picture};
 use ember_core::Color;
 use ember_core::math::Rect;
 use ember_input::MouseButton;
@@ -68,7 +68,7 @@ pub(super) struct KeysMore {
     pub animations: Vec<String>,
     pub eases: Vec<String>,
     /// Each lane's.
-    pub icons: Vec<Icon>,
+    pub icons: Vec<Picture>,
 }
 
 /// One lane.
@@ -845,9 +845,9 @@ impl TimelinePanel {
             f.set_text(format!("{}", show.length));
         }
         let icons = self.sheet.map_or_else(Vec::new, |sheet| {
-            let tint = |i: &Icon| i.kind().map_or(style::palette().text_muted, |k| k.color());
+            let tint = |i: &Picture| i.kind().map_or(style::palette().text_muted, |k| k.color());
             let all = self.more.icons.iter();
-            all.map(|i| (sheet.image(*i), tint(i))).collect()
+            all.map(|i| (sheet.picture(*i), tint(i))).collect()
         });
         if let Some(l) = node_mut::<Lanes>(tree, self.lanes) {
             l.show = show.clone();

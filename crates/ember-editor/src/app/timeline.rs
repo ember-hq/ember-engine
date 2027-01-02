@@ -6,6 +6,7 @@ use super::machine_view::GraphCommand;
 use super::timeline_view::{KeysMore, Lane, TimelineCommand, TimelineShow};
 use super::{BottomTab, EditorApp};
 use crate::animations;
+use crate::icons::{Icon, Picture, class_picture};
 use ember_core::Variant;
 use ember_scene::AnimationPlayer;
 use ember_scene::NodeId;
@@ -558,10 +559,10 @@ impl EditorApp {
                 let placed = id
                     .and_then(|id| tree.get(id))
                     .is_some_and(|n| n.get_property("position").is_some());
-                crate::icons::class_icon(class, placed)
+                class_picture(class, placed)
             }
-            Track::Call { .. } => crate::icons::Icon::Script,
-            Track::Sound { .. } => crate::icons::Icon::AudioPlayer,
+            Track::Call { .. } => Picture::Icon(Icon::Script),
+            Track::Sound { .. } => Picture::Icon(Icon::AudioPlayer),
         };
         KeysMore {
             animations: t.data.animations.keys().cloned().collect(),

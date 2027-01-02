@@ -11,8 +11,8 @@ use crate::node::{NodeHandle, located, node_arg};
 use ember_core::Variant;
 use ember_scene::{
     AnimatedSprite, AnimationPlayer, Area2D, AudioPlayer, Bone2D, Camera2D, CarvableSprite,
-    ChunkedTileMap, Decals2D, FrameTarget, Grains2D, HingeJoint2D, Matter2D, MusicPlayer, Node,
-    NoiseLayer, PackedScene, Particles2D, PlayOptions, RigidBody2D, Scatter2D, Sky2D,
+    ChunkedTileMap, Decals2D, FrameTarget, Grains2D, HingeJoint2D, Matter2D, MusicPlayer, NavMap2D,
+    Node, NoiseLayer, PackedScene, Particles2D, PlayOptions, RigidBody2D, Scatter2D, Sky2D,
     SurfaceLayer2D, TileMap, Timer, Tween, WeldJoint2D, WorldSeedNode,
 };
 use glam::Vec2;
@@ -122,6 +122,7 @@ const BY_CLASS: &[(&str, &[&str])] = &[
     ("SurfaceLayer2D", SURFACE),
     ("Matter2D", MATTER),
     ("Grains2D", GRAINS),
+    ("NavMap2D", NAV),
     ("Area2D", &["overlapping_areas"]),
     (
         "RigidBody2D",
@@ -223,6 +224,16 @@ const GRAINS: &[&str] = &[
     "count_grains",
 ];
 
+/// A `NavMap2D`'s (ADR-165): where one can walk, and the way there.
+const NAV: &[&str] = &[
+    "refresh",
+    "set_cost",
+    "path",
+    "path_near",
+    "can_walk",
+    "nearest",
+];
+
 /// `node`'s class among [`BY_CLASS`].
 fn class_of(node: &dyn Node) -> Option<&'static str> {
     let n = node.as_any();
@@ -244,6 +255,7 @@ fn class_of(node: &dyn Node) -> Option<&'static str> {
         _ if n.is::<SurfaceLayer2D>() => "SurfaceLayer2D",
         _ if n.is::<Matter2D>() => "Matter2D",
         _ if n.is::<Grains2D>() => "Grains2D",
+        _ if n.is::<NavMap2D>() => "NavMap2D",
         _ if n.is::<Area2D>() => "Area2D",
         _ if n.is::<RigidBody2D>() => "RigidBody2D",
         _ if n.is::<HingeJoint2D>() => "HingeJoint2D",
@@ -780,6 +792,7 @@ pub(crate) fn table(shared: &Rc<Shared>) -> mlua::Result<Table> {
     matter(shared, &t)?;
     firewood(shared, &t)?;
     grains(shared, &t)?;
+    nav(shared, &t)?;
 
     // --- CarvableSprite (v0.5 C1): world positions in, a frame's catch-up out ---
 
@@ -2132,6 +2145,87 @@ fn surface(lua: &Lua, t: &Table) -> mlua::Result<()> {
         lua.create_function(|lua, (ud, col): (AnyUserData, f64)| {
             let col = cell(lua, "column_x", col)?;
             layer(lua, &ud, "column_x", |l| l.column_x(col))
+        })?,
+    )?;
+    Ok(())
+}
+
+// --- Ways (ADR-165) ---
+
+/// Runs `f` on the `NavMap2D` of `ud`, up to date with the scene.
+fn on_nav<R>(
+    lua: &Lua,
+    shared: &Rc<Shared>,
+    ud: &AnyUserData,
+    method: &str,
+    f: impl FnOnce(&mut NavMap2D) -> R,
+) -> mlua::Result<R> {
+    let id = id_of(lua, ud, method)?;
+    shared.with_ctx(|ctx, frame| {
+        // SAFETY: the running frame's node, lent by `LuaHost::run` for as
+        // long as the frame is set; the borrow ends with the call, which
+        // runs no Lua.
+        ctx.read_nav_map(id, unsafe { &mut *frame.node });
+    })?;
+    on(lua, ud, method, |n| cast::<NavMap2D>(n).map(f))
+}
+
+fn nav(shared: &Rc<Shared>, t: &Table) -> mlua::Result<()> {
+    let lua = &shared.lua;
+    let place = |v: Vector| Vec2::new(v.x(), v.y());
+    let vector = |p: Vec2| Vector::new(p.x, p.y, 0.0);
+    t.raw_set(
+        "refresh",
+        lua.create_function(
+            move |lua, (ud, center, size): (AnyUserData, Option<Vector>, Option<Vector>)| {
+                on(lua, &ud, "refresh", |n| {
+                    let map = cast::<NavMap2D>(n)?;
+                    match center {
+                        Some(at) => map.refresh_at(place(at), size.map_or(Vec2::ZERO, place)),
+                        None => map.refresh(),
+                    }
+                    Some(())
+                })
+            },
+        )?,
+    )?;
+    t.raw_set(
+        "set_cost",
+        lua.create_function(
+            move |lua, (ud, center, size, cost): (AnyUserData, Vector, Vector, f32)| {
+                on(lua, &ud, "set_cost", |n| {
+                    cast::<NavMap2D>(n).map(|m| m.set_cost(place(center), place(size), cost))
+                })?
+                .map_err(|e| located(lua, format!("`set_cost`: {e}")))
+            },
+        )?,
+    )?;
+    type Find = fn(&mut NavMap2D, Vec2, Vec2) -> Option<Vec<Vec2>>;
+    let finds: [(&str, Find); 2] = [("path", NavMap2D::path), ("path_near", NavMap2D::path_near)];
+    for (name, find) in finds {
+        let s = shared.clone();
+        t.raw_set(
+            name,
+            lua.create_function(move |lua, (ud, from, to): (AnyUserData, Vector, Vector)| {
+                let way = on_nav(lua, &s, &ud, name, |m| find(m, place(from), place(to)))?;
+                way.map(|way| lua.create_sequence_from(way.into_iter().map(vector)))
+                    .transpose()
+            })?,
+        )?;
+    }
+    let s = shared.clone();
+    t.raw_set(
+        "can_walk",
+        lua.create_function(move |lua, (ud, at): (AnyUserData, Vector)| {
+            on_nav(lua, &s, &ud, "can_walk", |m| m.can_walk(place(at)))
+        })?,
+    )?;
+    let s = shared.clone();
+    t.raw_set(
+        "nearest",
+        lua.create_function(move |lua, (ud, at): (AnyUserData, Vector)| {
+            let found = on_nav(lua, &s, &ud, "nearest", |m| m.nearest(place(at)))?;
+            Ok(found.map(vector))
         })?,
     )?;
     Ok(())

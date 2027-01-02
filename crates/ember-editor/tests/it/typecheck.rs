@@ -64,6 +64,28 @@ physics.in_circle(at, \"3\")
     assert_eq!(lines, [7]);
 }
 
+/// The map to walk on (ADR-165).
+#[test]
+fn the_way_is_typed() {
+    let mut check = checker();
+    check.set_file(
+        "walk.luau",
+        "--!strict
+local nav = tree.find(\"Nav\") :: NavMap2D
+local at = vector.create(1, 2)
+local way = nav:path(at, at)
+if way then print(way[1].x, #way) end
+nav:refresh()
+nav:refresh(at, at)
+nav:set_cost(at, at, 2)
+if nav:can_walk(at) then print(nav:nearest(at)) end
+nav:set_cost(at, at, \"mud\")
+",
+    );
+    let lines: Vec<u32> = check.check("walk.luau").iter().map(|p| p.line).collect();
+    assert_eq!(lines, [9]);
+}
+
 #[test]
 fn a_games_check_editor_call_and_definitions() {
     let dir = std::env::temp_dir().join(format!("ember-editor-types-{}", std::process::id()));
