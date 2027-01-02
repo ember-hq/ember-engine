@@ -233,6 +233,30 @@ impl Control for GameCard {
 
 ember_ui::control_node!(GameCard);
 
+/// A card's place in its line. It takes no account of what it holds, so
+/// a long name or path never makes one card wider than the others.
+struct CardSlot {
+    name: String,
+    base: ControlBase,
+}
+
+editor_control!(CardSlot, "EditorCardSlot");
+
+impl Control for CardSlot {
+    fn base(&self) -> &ControlBase {
+        &self.base
+    }
+    fn base_mut(&mut self) -> &mut ControlBase {
+        &mut self.base
+    }
+    fn wants_mouse(&self) -> bool {
+        false
+    }
+    fn draw_control(&self, _ui: &mut UiDrawContext) {}
+}
+
+ember_ui::control_node!(CardSlot);
+
 type CardPicture = (String, Option<Arc<Picture>>);
 
 /// What a card shows of the game in `dir`: its canvas's size and its
@@ -501,14 +525,22 @@ impl StartScreen {
             self.lines.push(line);
             for game in games {
                 let exists = game.exists();
-                let row = ctx.spawn_child(
+                let slot = ctx.spawn_child(
                     line,
+                    CardSlot {
+                        name: "CardSlot".into(),
+                        base: ControlBase::new(),
+                    }
+                    .with_min_size(Vec2::new(CARD_W, CARD_H))
+                    .expanding(),
+                );
+                let row = ctx.spawn_child(
+                    slot,
                     Panel::new()
                         .with_background(p.chrome)
                         .with_border(1.0, Some(p.line))
                         .with_corner_radius(12.0)
-                        .with_min_size(Vec2::new(CARD_W, CARD_H))
-                        .expanding(),
+                        .with_anchors(Anchors::FULL_RECT),
                 );
                 // The card covers its words: they are for the keyboard
                 // and for who reads the tree.
@@ -1110,7 +1142,8 @@ pub fn build_start_into(tree: &mut NodeTree, screen: StartScreen) -> NodeId {
         root,
         UiRoot::new(theme.clone())
             .register::<super::flame::FlameMark>()
-            .register::<GameCard>(),
+            .register::<GameCard>()
+            .register::<CardSlot>(),
     );
 
     // Home: two columns.
