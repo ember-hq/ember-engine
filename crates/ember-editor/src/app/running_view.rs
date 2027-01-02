@@ -156,7 +156,7 @@ impl EditorApp {
         }
     }
 
-    fn put_back(&mut self) {
+    pub(super) fn put_back(&mut self) {
         if let Some((shapes, free)) = self.running_view.once.take() {
             self.running_view.shapes = shapes;
             self.running_view.free = free;

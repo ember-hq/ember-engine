@@ -6,14 +6,15 @@ use ember_core::MainLoop;
 use ember_core::math::Rect;
 use ember_editor::Document;
 use ember_editor::app::{
-    BottomTab, DockPlace, EditorApp, EditorCommand, SoundCommand, SoundPanel, Strips,
+    BottomTab, DockPlace, EditorApp, EditorCommand, Knob, SoundCommand, SoundPanel, Strips,
     build_app_tree, panel,
 };
 use ember_editor::listening::wav;
-use ember_input::{Input, InputSink};
+use ember_input::{Input, InputSink, Key};
 use ember_scene::SceneLoop;
 use ember_scene::sound_mix::{MixEffect, MixFile};
 use ember_servers::{MockAudio, MockRenderer};
+use ember_ui::prelude::*;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU32, Ordering};
 
@@ -275,4 +276,57 @@ fn play_shows_what_sounds_and_mute_keeps_the_file() {
         "music"
     );
     std::fs::remove_dir_all(&dir).unwrap();
+}
+
+#[test]
+fn a_broken_mix_is_left_alone() {
+    let (mut e, dir) = editor();
+    let broken = "(format: 1, groups: { \"cave\": (volume: 0.5) ";
+    std::fs::write(dir.join("sound.emix"), broken).unwrap();
+    sound(&mut e, SoundCommand::Set("music".into(), Knob::Volume, 0.2));
+    let text = std::fs::read_to_string(dir.join("sound.emix")).unwrap();
+    assert_eq!(text, broken);
+}
+
+/// The faders keep their order, and Undo is the mix's after a press on
+/// them.
+#[test]
+fn a_change_moves_no_fader_and_cmd_z_takes_it_back() {
+    let (mut e, dir) = editor();
+    std::fs::remove_file(dir.join("sound.emix")).ok();
+    for _ in 0..40 {
+        step(&mut e, Input::default());
+    }
+    let places = |e: &Editor| ["music", "effects", "voice"].map(|n| strip_of(e, n));
+    let before = places(&e);
+    assert_eq!(before, [0, 1, 2]);
+    sound(&mut e, SoundCommand::Set("voice".into(), Knob::Volume, 0.3));
+    assert_eq!(places(&e), before);
+    let r = strips(&e).rect();
+    click_at(&mut e, glam::Vec2::new(r.x + r.w - 3.0, r.y + r.h - 3.0));
+    step(
+        &mut e,
+        Input {
+            keys_down: [Key::LeftControl, Key::Z].into_iter().collect(),
+            keys_pressed: [Key::Z].into_iter().collect(),
+            ..Input::default()
+        },
+    );
+    settle(&mut e);
+    assert!(!dir.join("sound.emix").exists(), "no file, as before");
+}
+
+#[test]
+fn ducking_passes_over_the_groups_inside_this_one() {
+    let (mut e, dir) = editor();
+    std::fs::write(
+        dir.join("sound.emix"),
+        "(format: 1, groups: { \"cave\": (parent: \"music\"), \"music\": () })",
+    )
+    .unwrap();
+    for name in ["effects", "voice", ""] {
+        sound(&mut e, SoundCommand::DuckUnder("music".into(), 1));
+        let now = file(&dir).ducking.first().map(|d| d.under.clone());
+        assert_eq!(now.unwrap_or_default(), name);
+    }
 }

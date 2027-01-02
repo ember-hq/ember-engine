@@ -76,6 +76,8 @@ pub fn columns(layout: &EditorLayout) -> usize {
 /// can; rows after the first keep the first's indent, so a reply reads
 /// as one block. `cols` 0 (not placed yet) keeps it whole.
 pub fn wrap(text: &str, cols: usize) -> Vec<String> {
+    // The font has no tab.
+    let text = &text.replace('\t', "    ");
     if cols == 0 || text.chars().count() <= cols {
         return vec![text.to_string()];
     }
@@ -1207,6 +1209,8 @@ impl super::EditorApp {
             self.hover = None;
             self.last_cell = None;
             self.swap_scene_view(from);
+            self.lock_nodes = None;
+            self.review_scene_swapped();
             self.status = format!(
                 "Opened {}",
                 self.doc

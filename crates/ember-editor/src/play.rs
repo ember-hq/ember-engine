@@ -358,7 +358,7 @@ impl PlaySession {
                         .with_time_limit(SCRIPT_LIMIT)
                         .with_print(move |line| {
                             if let Ok(mut out) = sink.lock() {
-                                out.push(OutputLine::Print(line.to_string()));
+                                out.extend(line.split('\n').map(|l| OutputLine::Print(l.into())));
                             }
                         });
                     let host = match debugger {

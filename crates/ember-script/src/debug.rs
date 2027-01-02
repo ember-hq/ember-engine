@@ -17,7 +17,7 @@ use std::cell::{Cell, RefCell};
 use std::collections::{BTreeMap, HashMap};
 use std::ffi::{CStr, c_int};
 use std::rc::{Rc, Weak};
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 /// Where the hook is kept for the VM's C callbacks.
 const HOOK: &CStr = c"ember.debug";
@@ -119,6 +119,9 @@ impl Stopped<'_> {
         })
     }
 }
+
+/// How long an expression typed at a stop may run.
+const EVAL_LIMIT: Duration = Duration::from_secs(2);
 
 type Handler = Box<dyn FnMut(&Stopped) -> Resume>;
 /// How a userdata (a node) reads.
@@ -365,6 +368,13 @@ impl Inner {
 
     fn eval(&self, lua: &Lua, scope: &Table, source: &str) -> Result<Value, String> {
         let was = self.busy.replace(true);
+        let clock = self.host.borrow().as_ref().map(|host| {
+            let was = (host.deadline.get(), host.overtime.get());
+            host.deadline
+                .set(was.0.map(|_| Instant::now() + EVAL_LIMIT));
+            host.overtime.set(false);
+            was
+        });
         // The script's limit is for the script: a fresh one for this.
         let load = |text: String| {
             lua.load(text)
@@ -375,6 +385,10 @@ impl Inner {
             .into_function()
             .or_else(|_| load(source.to_string()).into_function());
         let value = chunk.and_then(|f| f.call::<Value>(()));
+        if let (Some((deadline, overtime)), Some(host)) = (clock, self.host.borrow().as_ref()) {
+            host.deadline.set(deadline);
+            host.overtime.set(overtime);
+        }
         self.busy.set(was);
         value.map_err(|e| crate::ScriptError::from(e).message)
     }
@@ -398,8 +412,30 @@ impl Inner {
             let env: Table = f.get("env")?;
             let scope = lua.create_table()?;
             let meta = lua.create_table()?;
-            meta.raw_set("__index", env.clone())?;
-            meta.raw_set("__newindex", env)?;
+            // A local that holds nil is not in `scope`, and is not the
+            // global of its name either.
+            let locals = lua.create_table()?;
+            let names = locals.clone();
+            let globals = env.clone();
+            meta.raw_set(
+                "__index",
+                lua.create_function(move |_, (_, key): (Value, Value)| {
+                    if names.raw_get::<Option<bool>>(key.clone())?.is_some() {
+                        return Ok(Value::Nil);
+                    }
+                    globals.get::<Value>(key)
+                })?,
+            )?;
+            let names = locals.clone();
+            meta.raw_set(
+                "__newindex",
+                lua.create_function(move |_, (scope, key, value): (Table, Value, Value)| {
+                    if names.raw_get::<Option<bool>>(key.clone())?.is_some() {
+                        return scope.raw_set(key, value);
+                    }
+                    env.set(key, value)
+                })?,
+            )?;
             scope.set_metatable(Some(meta))?;
             let vars = |key: &str| -> mlua::Result<Vec<Var>> {
                 let mut out = Vec::new();
@@ -407,6 +443,7 @@ impl Inner {
                     let name: String = pair.get(1)?;
                     let value: Value = pair.get(2)?;
                     out.push(self.var(name.clone(), &value));
+                    locals.raw_set(name.as_str(), true)?;
                     scope.raw_set(name, value)?;
                 }
                 Ok(out)

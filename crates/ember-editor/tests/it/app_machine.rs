@@ -439,3 +439,71 @@ fn a_condition_is_added_changed_and_dropped_in_the_details() {
     let m = machine(&dir);
     assert_eq!(write_conditions(&m.transitions[0].when), "jump, speed > 10");
 }
+
+/// What is changed in one condition leaves the others as they were.
+#[test]
+fn a_text_of_digits_or_with_a_comma_is_read_as_it_was() {
+    use ember_core::Variant::{Int, String as Text};
+    let when = vec![
+        Condition::Is("weapon".into(), Text("2".into())),
+        Condition::Is("say".into(), Text("a, \"b\" != c".into())),
+        Condition::Not("no".into(), Text(String::new())),
+        Condition::Is("n".into(), Int(2)),
+    ];
+    let text = write_conditions(&when);
+    assert_eq!(read_conditions(&text).unwrap(), when, "{text}");
+    assert_eq!(
+        read_conditions("mode == 2").unwrap(),
+        [Condition::Is("mode".into(), Int(2))]
+    );
+    for wrong in ["hp >= 3", "hp <= 3", "a ! b"] {
+        assert!(read_conditions(wrong).is_err(), "{wrong}");
+    }
+}
+
+/// States without a place of their own stay put when one is renamed, and
+/// a new one never lands on another.
+#[test]
+fn a_renamed_state_moves_no_box() {
+    let (mut e, dir) = editor();
+    let text = HERO.replace(
+        "\"walk\": (length: 1.0, tracks: []),\n}",
+        "\"walk\": (length: 1.0, tracks: []),\n}, machines: { \"hero\": (start: \"a\", states: {\n\
+         \"a\": (animation: \"idle\"), \"b\": (animation: \"walk\"), \"c\": (animation: \"walk\") }) }",
+    );
+    std::fs::write(dir.join("hero.eanim"), text).unwrap();
+    for _ in 0..30 {
+        idle(&mut e);
+    }
+    switch_view(&mut e);
+    let before: Vec<Rect> = ["a", "b", "c"]
+        .iter()
+        .map(|n| graph(&e).box_of(n).unwrap())
+        .collect();
+    ask(&mut e, GraphCommand::SelectState("a".into()));
+    ask(&mut e, GraphCommand::RenameState("z".into()));
+    let after: Vec<Rect> = ["z", "b", "c"]
+        .iter()
+        .map(|n| graph(&e).box_of(n).unwrap())
+        .collect();
+    assert_eq!(after, before);
+}
+
+/// A file that does not read is never written over.
+#[test]
+fn a_broken_animation_file_is_left_alone() {
+    let (mut e, dir) = editor();
+    let broken = HERO.replacen("tracks: [])", "tracks: []", 1);
+    std::fs::write(dir.join("hero.eanim"), &broken).unwrap();
+    command(
+        &mut e,
+        EditorCommand::Timeline(TimelineCommand::New("jump".into())),
+    );
+    let text = std::fs::read_to_string(dir.join("hero.eanim")).unwrap();
+    assert_eq!(text, broken);
+    assert!(
+        app(&e).timeline.note.contains("mend"),
+        "{}",
+        app(&e).timeline.note
+    );
+}

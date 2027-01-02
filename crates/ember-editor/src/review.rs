@@ -52,7 +52,7 @@ pub struct FileChange {
     /// From the game folder, with `/`.
     pub path: String,
     pub change: Change,
-    /// The user saved it during the task too.
+    /// The user changed it during the task too.
     pub you_saved: bool,
     /// Differs in the editor only: nothing on disk changed.
     pub unsaved: bool,
@@ -102,6 +102,30 @@ pub fn files(root: &Path) -> BTreeMap<String, (u64, Option<SystemTime>)> {
         }
     }
     out
+}
+
+/// Remove the copies in `store` whose editor ended without doing so.
+pub fn remove_left_copies(store: &Path) {
+    for entry in std::fs::read_dir(store).into_iter().flatten().flatten() {
+        let name = entry.file_name().to_string_lossy().into_owned();
+        let pid = name.split_once('-').and_then(|(pid, _)| pid.parse().ok());
+        // Without process numbers to ask, a copy a day old is a left one.
+        if pid.is_some_and(|pid: u32| pid != std::process::id() && !copy_in_use(pid, &entry.path()))
+        {
+            let _ = std::fs::remove_dir_all(entry.path());
+        }
+    }
+}
+
+fn copy_in_use(pid: u32, copy: &Path) -> bool {
+    if cfg!(unix) {
+        return crate::recovery::process_alive(pid, copy);
+    }
+    std::fs::metadata(copy)
+        .and_then(|m| m.modified())
+        .ok()
+        .and_then(|t| t.elapsed().ok())
+        .is_none_or(|age| age.as_secs() < 24 * 3600)
 }
 
 /// Put `bytes` at `rel` under `root`, or remove the file for `None`.
@@ -162,14 +186,43 @@ impl Snapshot {
         &self.game
     }
 
-    /// A file as it was.
+    /// A file as it was. By its name as listed: a disk that ignores case
+    /// would read `Hero.luau` for `hero.luau`.
     pub fn old(&self, rel: &str) -> Option<Vec<u8>> {
+        self.seen.get(rel)?;
         std::fs::read(self.copy.join(rel)).ok()
     }
 
     /// A file as it is.
     pub fn now(&self, rel: &str) -> Option<Vec<u8>> {
+        files(&self.game).get(rel)?;
         std::fs::read(self.game.join(rel)).ok()
+    }
+
+    /// `paths` in the order to reject them: new files first, with the
+    /// names that differ from one of them in case only, so that putting
+    /// the old name back does not write into the new one.
+    pub fn in_order(&self, paths: &[String]) -> Vec<String> {
+        let mut all: BTreeSet<String> = paths.iter().cloned().collect();
+        let renamed: Vec<String> = files(&self.game)
+            .into_keys()
+            .filter(|n| !self.seen.contains_key(n))
+            .collect();
+        for new in &renamed {
+            for old in self
+                .seen
+                .keys()
+                .filter(|o| o.to_lowercase() == new.to_lowercase())
+            {
+                if all.contains(old) || all.contains(new) {
+                    all.extend([old.clone(), new.clone()]);
+                }
+            }
+        }
+        let (old, mut new): (Vec<String>, Vec<String>) =
+            all.into_iter().partition(|p| self.seen.contains_key(p));
+        new.extend(old);
+        new
     }
 
     /// The files that differ on disk, by path.
@@ -183,7 +236,11 @@ impl Snapshot {
         paths
             .into_iter()
             .filter_map(|path| {
-                let (old, now) = (self.old(path), self.now(path));
+                let old = self.old(path);
+                let now = now
+                    .contains_key(path)
+                    .then(|| std::fs::read(self.game.join(path)).ok())
+                    .flatten();
                 describe(path.clone(), old.as_deref(), now.as_deref())
             })
             .collect()
@@ -191,8 +248,11 @@ impl Snapshot {
 
     /// Put `rel` back as it was. What it held, to be restored.
     pub fn reject(&self, rel: &str) -> Result<Option<Vec<u8>>, String> {
-        let now = self.now(rel);
-        put(&self.game, rel, self.old(rel).as_deref())?;
+        let (old, now) = (self.old(rel), self.now(rel));
+        // Nothing to remove: a name that differs in case may be there.
+        if old.is_some() || now.is_some() {
+            put(&self.game, rel, old.as_deref())?;
+        }
         Ok(now)
     }
 }
@@ -408,4 +468,59 @@ pub fn with_report<T>(report: Option<Variant>, run: impl FnOnce() -> T) -> T {
 /// The report [`with_report`] set.
 pub fn current_report() -> Option<Variant> {
     CURRENT.with_borrow(Clone::clone)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn temp(name: &str) -> PathBuf {
+        let dir = std::env::temp_dir().join(format!("ember-review-{name}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        dir
+    }
+
+    #[test]
+    fn a_rename_in_case_only_is_seen_and_put_back() {
+        let dir = temp("case");
+        let game = dir.join("game");
+        std::fs::create_dir_all(&game).unwrap();
+        std::fs::write(game.join("Helper.luau"), "return 1").unwrap();
+        let snapshot = Snapshot::take(&game, &dir.join("copy")).unwrap();
+        std::fs::rename(game.join("Helper.luau"), game.join("helper.luau")).unwrap();
+        let paths: Vec<String> = snapshot.changes().into_iter().map(|c| c.path).collect();
+        assert_eq!(paths, ["Helper.luau", "helper.luau"]);
+        let order = snapshot.in_order(&["Helper.luau".into()]);
+        assert_eq!(order, ["helper.luau", "Helper.luau"]);
+        for path in &order {
+            snapshot.reject(path).unwrap();
+        }
+        assert_eq!(
+            files(&game).into_keys().collect::<Vec<_>>(),
+            ["Helper.luau"]
+        );
+        assert_eq!(snapshot.changes(), []);
+        drop(snapshot);
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn copies_of_an_editor_that_ended_are_removed() {
+        let store = temp("left");
+        let mut ended = std::process::Command::new("true").spawn().unwrap();
+        ended.wait().unwrap();
+        let (left, mine) = (
+            store.join(format!("{}-0", ended.id())),
+            store.join(format!("{}-7", std::process::id())),
+        );
+        let other = store.join("notes");
+        for dir in [&left, &mine, &other] {
+            std::fs::create_dir_all(dir).unwrap();
+        }
+        remove_left_copies(&store);
+        assert!(!left.exists() && mine.exists() && other.exists());
+        let _ = std::fs::remove_dir_all(store);
+    }
 }

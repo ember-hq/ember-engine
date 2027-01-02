@@ -180,6 +180,7 @@ impl SpritePanel {
             head,
             Label::new("")
                 .with_min_size(Vec2::new(0.0, CONTROL_H))
+                .with_ellipsis()
                 .expanding(),
         );
         let small = |t: &str| {
@@ -515,6 +516,15 @@ impl ember_scene::Node for SpritePanel {
             let command = tree
                 .get_as::<SpritePanel>(me)
                 .and_then(|p| p.on_click(ev.button, tree));
+            if let Some(EditorCommand::SpriteEdit(SpriteField::NewClip, _)) = &command {
+                // Taken, as with Enter.
+                let field = tree
+                    .get_as::<SpritePanel>(me)
+                    .map(|p| p.field(SpriteField::NewClip));
+                if let Some(f) = field.and_then(|f| node_mut::<TextInput>(tree, f)) {
+                    f.set_text("");
+                }
+            }
             if let Some(command) = command {
                 ctx.emit(CommandRequested {
                     sender: me,

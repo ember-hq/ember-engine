@@ -68,6 +68,8 @@ pub(super) struct ReviewState {
     list: Option<NodeId>,
     page: Option<NodeId>,
     look: Option<String>,
+    /// A reject or a restore is showing a scene.
+    showing: bool,
     actions: Vec<(NodeId, ReviewAction)>,
     changes: Vec<FileChange>,
     looked: Option<Instant>,
@@ -79,19 +81,59 @@ struct Task {
     by: String,
     reason: String,
     snapshot: Snapshot,
-    /// The open scene when the task began: its file and its text as on
-    /// screen.
-    scene: Option<(PathBuf, String)>,
-    /// Files the user saved during the task.
-    saved: BTreeSet<String>,
+    /// The scene open when the task began, and those opened since.
+    scenes: BTreeMap<PathBuf, Before>,
+    /// Files the user changed during the task too.
+    yours: BTreeSet<String>,
+    /// The open scene and its revision after the last call that may have
+    /// changed it: another revision is the user's work.
+    at: Option<(PathBuf, u64)>,
+    /// The open scene's texts the client left, so that the user's undo
+    /// back to one is not taken for work of theirs.
+    left: BTreeSet<u64>,
+}
+
+/// A scene before the task touched it.
+struct Before {
+    text: String,
+    /// It was on screen when the task began, so `text` may hold work the
+    /// user had not saved.
+    first: bool,
 }
 
 #[derive(Default)]
 struct Rejected {
-    files: Vec<(String, Option<Vec<u8>>)>,
-    /// The open scene as it was on screen.
-    scene: Option<(PathBuf, String)>,
+    files: Vec<GoneFile>,
+    /// The scenes as they were on screen.
+    scenes: Vec<GoneScene>,
     game: PathBuf,
+}
+
+struct GoneFile {
+    path: String,
+    bytes: Option<Vec<u8>>,
+    /// What the reject left there.
+    left: Option<Vec<u8>>,
+}
+
+struct GoneScene {
+    path: PathBuf,
+    text: String,
+    /// What the reject left on screen.
+    left: Option<String>,
+}
+
+impl Rejected {
+    /// A later reject of the same task: both can be restored.
+    fn add(&mut self, later: Rejected) {
+        self.game = later.game;
+        self.files
+            .retain(|f| later.files.iter().all(|l| l.path != f.path));
+        self.files.extend(later.files);
+        self.scenes
+            .retain(|s| later.scenes.iter().all(|l| l.path != s.path));
+        self.scenes.extend(later.scenes);
+    }
 }
 
 impl ReviewState {
@@ -146,18 +188,27 @@ impl EditorApp {
             Some(SessionAt::In(dir)) => dir.clone(),
             _ => crate::recent::config_dir(),
         };
+        review::remove_left_copies(&store.join("review"));
         let copy = store.join("review").join(format!(
             "{}-{}",
             std::process::id(),
             COPIES.fetch_add(1, Ordering::Relaxed)
         ));
+        let snapshot = Snapshot::take(&game, &copy)?;
+        let scene = self.scene_text();
         self.review.task = Some(Task {
             by: by.into(),
             reason: reason.into(),
-            snapshot: Snapshot::take(&game, &copy)?,
-            scene: self.scene_text(),
-            saved: BTreeSet::new(),
+            snapshot,
+            scenes: scene
+                .into_iter()
+                .map(|(path, text)| (path, Before { text, first: true }))
+                .collect(),
+            yours: BTreeSet::new(),
+            at: None,
+            left: BTreeSet::new(),
         });
+        self.note_client_work();
         self.review.rejected = None;
         self.review.changes.clear();
         self.review.stale = true;
@@ -172,10 +223,82 @@ impl EditorApp {
             "held" => self.frame.hold_in = 8,
             "review" => {
                 let _ = self.begin_task("Claude", "Make the title breathe");
+                if let Some(task) = &mut self.review.task {
+                    task.at = None;
+                }
                 self.request(EditorCommand::Rename("Title by Claude".into()));
                 self.pending.push(Request::Review(ReviewAction::Open));
             }
             _ => {}
+        }
+    }
+
+    /// The open scene is as a client's call left it.
+    fn note_client_work(&mut self) {
+        let Some((path, text)) = self.scene_text() else {
+            return;
+        };
+        let revision = self.doc.revision();
+        if let Some(task) = &mut self.review.task {
+            task.at = Some((path, revision));
+            task.left.insert(crate::recovery::fingerprint(&text));
+        }
+    }
+
+    /// What changed in the open scene since a client's last call is the
+    /// user's.
+    fn note_user_work(&mut self) {
+        let Some((path, revision)) = self.review.task.as_ref().and_then(|t| t.at.clone()) else {
+            return;
+        };
+        let now = self.doc.revision();
+        if now == revision || self.doc.path() != Some(path.as_path()) {
+            return;
+        }
+        let text = self.scene_text().map(|(_, text)| text);
+        let Some(task) = &mut self.review.task else {
+            return;
+        };
+        task.at = Some((path.clone(), now));
+        if text.is_some_and(|t| !task.left.contains(&crate::recovery::fingerprint(&t)))
+            && let Some(rel) = crate::scene_rel_path(task.snapshot.game(), &path)
+        {
+            task.yours.insert(rel);
+        }
+    }
+
+    /// Another scene was opened: what it is compared with.
+    pub(super) fn review_scene_opened(&mut self) {
+        if self.review.task.is_none() {
+            return;
+        }
+        if !self.review.showing
+            && let Some((path, text)) = self.scene_text()
+            && let Some(task) = &mut self.review.task
+        {
+            task.scenes.insert(path, Before { text, first: false });
+        }
+        self.note_client_work();
+    }
+
+    /// A script opened another scene, and may have changed it already:
+    /// it is compared with its file.
+    pub(super) fn review_scene_swapped(&mut self) {
+        if self.review.task.is_none() {
+            return;
+        }
+        let (Some(path), Some(root)) = (self.doc.path(), self.scene_root.clone()) else {
+            return;
+        };
+        let path = path.to_path_buf();
+        let text = AssetServer::new(&root)
+            .ok()
+            .and_then(|assets| {
+                crate::Document::open_with(&path, self.doc.shared_classes(), assets).ok()
+            })
+            .and_then(|doc| Some(doc.to_scene().ok()?.to_ron()));
+        if let (Some(text), Some(task)) = (text, &mut self.review.task) {
+            task.scenes.insert(path, Before { text, first: false });
         }
     }
 
@@ -186,16 +309,24 @@ impl EditorApp {
             return Vec::new();
         };
         let mut changes = task.snapshot.changes();
-        if let (Some((path, before)), Some((now_path, now))) = (&task.scene, self.scene_text())
-            && *path == now_path
-            && *before != now
-            && let Some(rel) = crate::scene_rel_path(task.snapshot.game(), path)
+        if let Some((path, now)) = self.scene_text()
+            && let Some(before) = task.scenes.get(&path)
+            && before.text != now
+            && let Some(rel) = crate::scene_rel_path(task.snapshot.game(), &path)
         {
             match changes.iter_mut().find(|c| c.path == rel) {
-                Some(entry) => entry.nodes = review::node_changes(before, &now),
+                Some(entry) if before.first => {
+                    entry.nodes = review::node_changes(&before.text, &now);
+                }
+                // Opened after the client changed its file, maybe.
+                Some(entry) => {
+                    if let Some(old) = task.snapshot.old(&rel) {
+                        entry.nodes = review::node_changes(&String::from_utf8_lossy(&old), &now);
+                    }
+                }
                 None => {
                     if let Some(mut entry) =
-                        review::describe(rel, Some(before.as_bytes()), Some(now.as_bytes()))
+                        review::describe(rel, Some(before.text.as_bytes()), Some(now.as_bytes()))
                     {
                         entry.unsaved = true;
                         changes.push(entry);
@@ -204,12 +335,13 @@ impl EditorApp {
             }
         }
         for change in &mut changes {
-            change.you_saved = task.saved.contains(&change.path);
+            change.you_saved = task.yours.contains(&change.path);
         }
         changes
     }
 
     fn refresh_changes(&mut self) {
+        self.note_user_work();
         let changes = self.task_changes();
         if changes != self.review.changes {
             self.review.changes = changes;
@@ -227,6 +359,7 @@ impl EditorApp {
     /// Before a client's call that may change the game: a task to compare
     /// with. Whether this call began it.
     pub(super) fn before_change(&mut self, call: &Call) -> Result<bool, String> {
+        self.note_user_work();
         if self.review.task.is_some()
             || !CHANGING.contains(&call.op.as_str())
             || self.game_dir().is_none()
@@ -245,6 +378,7 @@ impl EditorApp {
         if !CHANGING.contains(&call.op.as_str()) {
             return;
         }
+        self.note_client_work();
         self.refresh_changes();
         if began && self.review.changes.is_empty() {
             self.review.task = None;
@@ -314,7 +448,7 @@ impl EditorApp {
         };
         for (path, stamp) in review::files(task.snapshot.game()) {
             if before.get(&path) != Some(&stamp) {
-                task.saved.insert(path);
+                task.yours.insert(path);
                 self.review.stale = true;
             }
         }
@@ -346,6 +480,9 @@ impl EditorApp {
                     .filter(|c| !c.you_saved)
                     .map(|c| c.path.clone())
                     .collect();
+                if paths.is_empty() {
+                    self.status = "You changed these too: reject them one by one".into();
+                }
                 self.reject(&paths, ctx);
             }
             ReviewAction::Restore => self.restore(ctx),
@@ -367,12 +504,13 @@ impl EditorApp {
         if self.running() {
             self.stop("Stopped to put files back");
         }
+        self.note_user_work();
         let screen = self.scene_text();
         let Some(task) = &self.review.task else {
             return;
         };
         let game = task.snapshot.game().to_path_buf();
-        let before_scene = task.scene.clone();
+        let paths = &task.snapshot.in_order(paths);
         let mut gone = Rejected {
             game: game.clone(),
             ..Rejected::default()
@@ -388,21 +526,45 @@ impl EditorApp {
                 continue;
             }
             match task.snapshot.reject(path) {
-                Ok(bytes) => gone.files.push((path.clone(), bytes)),
+                Ok(bytes) => gone.files.push(GoneFile {
+                    path: path.clone(),
+                    bytes,
+                    left: task.snapshot.now(path),
+                }),
                 Err(e) => problems.push(e),
             }
         }
         // The open scene goes back on screen too.
-        let open = screen
-            .as_ref()
-            .and_then(|(p, _)| crate::scene_rel_path(&game, p));
-        if let Some((path, before)) = before_scene
-            && open.is_some_and(|rel| paths.contains(&rel))
+        let gone_scene = |path: &PathBuf| {
+            crate::scene_rel_path(&game, path).is_some_and(|rel| paths.contains(&rel))
+        };
+        if let Some((path, text)) = screen
+            && gone_scene(&path)
         {
-            gone.scene = screen;
-            self.show_scene_text(path, &before, ctx);
+            // Only the first scene may have held unsaved work; a scene
+            // the client made has no file left to show.
+            let first = task.scenes.iter().find(|(_, b)| b.first);
+            let back = match task.scenes.get(&path) {
+                Some(b) if b.first => Some((path.clone(), Some(b.text.clone()))),
+                _ if path.is_file() => Some((path.clone(), None)),
+                _ => first
+                    .filter(|(p, _)| p.is_file())
+                    .map(|(p, b)| (p.clone(), gone_scene(p).then(|| b.text.clone()))),
+            };
+            if let Some((path, text)) = back {
+                self.show_scene_text(path, text.as_deref(), ctx);
+            }
+            let left = self.scene_text().filter(|(p, _)| *p == path);
+            gone.scenes.push(GoneScene {
+                path,
+                text,
+                left: left.map(|(_, text)| text),
+            });
         }
-        self.review.rejected = Some(gone);
+        match &mut self.review.rejected {
+            Some(before) => before.add(gone),
+            None => self.review.rejected = Some(gone),
+        }
         self.after_files_moved();
         self.refresh_changes();
         // Nothing left to judge: the task is over.
@@ -418,34 +580,77 @@ impl EditorApp {
     }
 
     fn restore(&mut self, ctx: &mut NodeContext) {
-        let Some(gone) = self.review.rejected.take() else {
+        let Some(mut gone) = self.review.rejected.take() else {
             return;
         };
         if self.running() {
             self.stop("Stopped to put files back");
         }
+        // What changed since the reject is the user's: it stays, and so
+        // does what was rejected, to be restored later.
+        let names = review::files(&gone.game);
+        let mut kept: BTreeSet<String> = gone
+            .files
+            .iter()
+            .filter(|f| {
+                let now = names
+                    .contains_key(&f.path)
+                    .then(|| std::fs::read(gone.game.join(&f.path)).ok())
+                    .flatten();
+                now != f.left
+            })
+            .map(|f| f.path.clone())
+            .collect();
+        let screen = self.scene_text();
+        for scene in &gone.scenes {
+            let changed = match &screen {
+                Some((path, now)) if *path == scene.path => scene.left.as_ref() != Some(now),
+                _ => self.doc.is_dirty(),
+            };
+            if changed && let Some(rel) = crate::scene_rel_path(&gone.game, &scene.path) {
+                kept.insert(rel);
+            }
+        }
+        let game = gone.game.clone();
+        let stays = |path: &PathBuf| {
+            crate::scene_rel_path(&game, path).is_some_and(|rel| kept.contains(&rel))
+        };
+        let (left_files, files) = gone.files.into_iter().partition(|f| kept.contains(&f.path));
+        gone.files = left_files;
+        let (left_scenes, scenes) = gone.scenes.into_iter().partition(|s| stays(&s.path));
+        gone.scenes = left_scenes;
+        let (files, scenes): (Vec<GoneFile>, Vec<GoneScene>) = (files, scenes);
+
         let mut problems = Vec::new();
-        for (path, bytes) in &gone.files {
-            if let Err(e) = review::put(&gone.game, path, bytes.as_deref()) {
+        // Backwards: a name that differs in case only is made last.
+        for file in files.iter().rev() {
+            if let Err(e) = review::put(&game, &file.path, file.bytes.as_deref()) {
                 problems.push(e);
             }
         }
-        if let Some((path, text)) = &gone.scene {
-            self.show_scene_text(path.clone(), text, ctx);
+        for scene in &scenes {
+            self.show_scene_text(scene.path.clone(), Some(&scene.text), ctx);
+        }
+        if !kept.is_empty() {
+            self.review.rejected = Some(gone);
         }
         self.after_files_moved();
         self.refresh_changes();
         self.review.outcome = Some("the user restored your changes");
         self.status = match problems.first() {
             Some(e) => format!("Not everything was restored: {e}"),
+            None if !kept.is_empty() => format!(
+                "Not restored, you changed it since: {}",
+                kept.iter().cloned().collect::<Vec<_>>().join(", ")
+            ),
             None => "Restored".into(),
         };
         self.review.stale = true;
     }
 
-    /// Open `text` as the scene of `path`: from the file when they agree,
-    /// else as unsaved changes.
-    fn show_scene_text(&mut self, path: PathBuf, text: &str, ctx: &mut NodeContext) {
+    /// Open `text` as the scene of `path`: from the file when they agree
+    /// or for no text, else as unsaved changes.
+    fn show_scene_text(&mut self, path: PathBuf, text: Option<&str>, ctx: &mut NodeContext) {
         let Some(root) = self.scene_root.clone() else {
             return;
         };
@@ -454,6 +659,7 @@ impl EditorApp {
             .map_err(|e| crate::EditorError::Io(e.to_string()))
             .and_then(|assets| {
                 let disk = crate::Document::open_with(&path, classes.clone(), assets);
+                let Some(text) = text else { return disk };
                 if let Ok(doc) = disk
                     && doc.to_scene().is_ok_and(|s| s.to_ron() == text)
                 {
@@ -464,7 +670,11 @@ impl EditorApp {
                 crate::Document::open_recovered(&path, text, classes.clone(), assets)
             });
         match opened {
-            Ok(doc) => self.install_doc(doc, ctx),
+            Ok(doc) => {
+                self.review.showing = true;
+                self.install_doc(doc, ctx);
+                self.review.showing = false;
+            }
             Err(e) => self.output.push(OutputLine::Error(format!(
                 "Review: the scene did not open: {e}"
             ))),
@@ -768,7 +978,10 @@ impl EditorApp {
         };
         let (old, now) = if change.unsaved {
             (
-                task.scene.as_ref().map(|(_, t)| t.clone()),
+                self.doc
+                    .path()
+                    .and_then(|p| task.scenes.get(p))
+                    .map(|b| b.text.clone()),
                 self.scene_text().map(|(_, t)| t),
             )
         } else {
@@ -907,7 +1120,14 @@ fn summary(change: &FileChange) -> String {
         parts.push("not saved".into());
     }
     if change.you_saved {
-        parts.push("you saved this too".into());
+        parts.push(
+            if change.unsaved {
+                "you changed this too"
+            } else {
+                "you saved this too"
+            }
+            .into(),
+        );
     }
     parts.join(" · ")
 }

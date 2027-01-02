@@ -1136,6 +1136,13 @@ impl Inspector {
 
     /// Show `selected`: rebuild the rows if the node, its property shape
     /// or a fold changed, else update them in place.
+    /// The name typed for the shown node and not taken yet.
+    pub(super) fn typed_name(&self, tree: &NodeTree) -> Option<(NodeId, String)> {
+        let text = tree.get_as::<TextInput>(self.name_input)?.text();
+        (self.name_focused && !text.trim().is_empty() && text != self.name_shown)
+            .then(|| Some((self.node?, text.to_string())))?
+    }
+
     pub fn show(
         &mut self,
         ctx: &mut NodeContext,
@@ -1222,7 +1229,11 @@ impl Inspector {
             .map(|n| n.name().to_string())
             .unwrap_or_default();
         // A name being typed stays, unless the selection changed.
-        let typing = self.name_focused && self.node == selected;
+        let typing = self.name_focused
+            && self.node == selected
+            && tree
+                .get_as::<TextInput>(self.name_input)
+                .is_some_and(|f| f.text() != self.name_shown);
         if !typing {
             set_field(tree, self.name_input, name.clone());
         }

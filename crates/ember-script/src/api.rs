@@ -1567,11 +1567,15 @@ fn require(lua: &Lua, shared: &Rc<Shared>) -> mlua::Result<mlua::Function> {
             .insert(path.clone(), text.clone());
         // Not borrowed while the module runs: it may require another.
         let debugger = s.debugger.borrow().clone();
-        let result = lua
-            .load(text.as_str())
-            .set_name(format!("@{path}"))
-            .set_environment(env)
-            .into_function()
+        let load = |text: &str| {
+            lua.load(text)
+                .set_name(format!("@{path}"))
+                .set_environment(env.clone())
+                .into_function()
+        };
+        // A module may be one expression, without its `return`.
+        let result = load(&format!("return {text}"))
+            .or_else(|_| load(&text))
             .and_then(|function| {
                 if let Some(debugger) = &debugger {
                     debugger.loaded(lua, &path, &text, &function);

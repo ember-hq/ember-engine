@@ -338,7 +338,9 @@ impl EditorApp {
             let Some(drive) = &mut self.control.drive else {
                 return;
             };
-            if drive.done >= drive.total {
+            // A breakpoint or the user's leaving took the game away: the
+            // caller is told why where the buttons are kept.
+            if drive.done >= drive.total || self.play.is_none() {
                 break;
             }
             if fast {

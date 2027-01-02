@@ -198,11 +198,17 @@ impl Lanes {
 
     /// The screen y of the middle of lane `i`.
     pub fn lane_y(&self, i: usize) -> f32 {
-        self.rect().y + RULER_H + LANE_H * (i as f32 + 0.5) - self.held().scroll
+        self.rect().y + RULER_H + LANE_H * (i as f32 + 0.5) - self.scroll()
+    }
+
+    /// How far the lanes are scrolled: another animation may have fewer.
+    fn scroll(&self) -> f32 {
+        let most = (self.show.lanes.len() as f32 * LANE_H + RULER_H - self.rect().h).max(0.0);
+        self.held().scroll.clamp(0.0, most)
     }
 
     fn lane_at(&self, y: f32) -> Option<usize> {
-        let below = y - self.rect().y - RULER_H + self.held().scroll;
+        let below = y - self.rect().y - RULER_H + self.scroll();
         let i = (below / LANE_H).floor();
         (below >= 0.0 && (i as usize) < self.show.lanes.len()).then_some(i as usize)
     }
@@ -346,8 +352,8 @@ impl Control for Lanes {
 
     fn on_mouse_wheel(&mut self, delta: f32) {
         let most = (self.show.lanes.len() as f32 * LANE_H + RULER_H - self.rect().h).max(0.0);
-        let mut held = self.held();
-        held.scroll = (held.scroll - delta).clamp(0.0, most);
+        let now = self.scroll();
+        self.held().scroll = (now - delta).clamp(0.0, most);
     }
 
     fn draw_control(&self, ui: &mut UiDrawContext) {
@@ -531,6 +537,8 @@ pub struct TimelinePanel {
     add_animation: NodeId,
     /// A new animation is being named.
     naming: bool,
+    /// The new animation's field takes the keys once it shows.
+    focus_name: bool,
     states_view: StatesPanel,
     shown: Option<TimelineShow>,
     more: KeysMore,
@@ -636,7 +644,7 @@ impl TimelinePanel {
                 .with_tooltip("How long the animation is, in seconds")
                 .with_min_size(Vec2::new(48.0, style::CONTROL_H)),
         );
-        let repeat = picker(tree, "At its end: stop, start again, or go back", 76.0);
+        let repeat = picker(tree, "At its end: stop, start again, or go back", 88.0);
         if let Some(o) = node_mut::<OptionButton>(tree, repeat) {
             o.set_options(["Once", "Loop", "PingPong"].map(String::from).to_vec());
         }
@@ -682,6 +690,7 @@ impl TimelinePanel {
             delete,
             add_animation,
             naming: false,
+            focus_name: false,
             states_view,
             shown: None,
             more: KeysMore::default(),
@@ -692,7 +701,17 @@ impl TimelinePanel {
     }
 
     pub fn place(&self, tree: &mut NodeTree, layout: &EditorLayout) {
-        pin_panel(tree, self.panel, timeline_rect(layout), layout.window);
+        let rect = timeline_rect(layout);
+        pin_panel(tree, self.panel, rect, layout.window);
+        // A narrow dock still holds the whole row.
+        let narrow = rect.w < 560.0;
+        if let Some(f) = node_mut::<TextInput>(tree, self.event) {
+            f.placeholder = if narrow { "Call" } else { "Call or sound" }.into();
+            f.base_mut().min_size.x = if narrow { 52.0 } else { 104.0 };
+        }
+        if let Some(o) = node_mut::<OptionButton>(tree, self.ease) {
+            o.base_mut().min_size.x = if narrow { 72.0 } else { 104.0 };
+        }
         self.states_view.place(tree, layout);
     }
 
@@ -802,6 +821,16 @@ impl TimelinePanel {
         ] {
             set_visible(tree, id, keys && on);
         }
+        if std::mem::take(&mut self.focus_name) {
+            let mut at = tree.parent(self.new_name);
+            while let Some(id) = at {
+                if let Some(r) = node_mut::<UiRoot>(tree, id) {
+                    r.request_focus(Some(self.new_name));
+                    break;
+                }
+                at = tree.parent(id);
+            }
+        }
         set_visible(tree, self.lanes, keys);
         set_visible(tree, self.mode, keys);
         // Typed text stays until the value it stands for changes.
@@ -869,6 +898,7 @@ impl ember_scene::Node for TimelinePanel {
                     p.editing = !p.editing;
                 } else {
                     p.naming = !p.naming;
+                    p.focus_name = p.naming;
                 }
                 // Shown again with the change.
                 p.shown = None;

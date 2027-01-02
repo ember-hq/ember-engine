@@ -125,7 +125,7 @@ pub use script_view::ScriptPanel;
 pub use settings_panel::{ActionEdit, Listen, SettingsPage, SettingsPanel};
 pub use shell_view::{OpenShell, ShellPanel, ShellTabs, TerminalView, shell_rect};
 pub use sound::Sound;
-pub use sound_view::{SoundCommand, SoundPanel, Strips};
+pub use sound_view::{Knob, SoundCommand, SoundPanel, Strips};
 pub use sprite_view::{FramePreview, SpriteField, SpritePanel, SpriteShow};
 pub use tile_view::{AutotileGrid, SlotPicked, TileField, TilePanel, TileShow};
 pub use timeline::Timeline;
@@ -748,6 +748,9 @@ pub struct EditorApp {
     pub autosave: autosave::Autosave,
     /// Nodes locked in the scene view, per scene (editor-only, D7.5).
     pub locks: crate::locks::SceneLocks,
+    /// The locked nodes of the scene file named, the ones an undo may
+    /// bring back included.
+    lock_nodes: Option<(String, std::collections::HashSet<NodeId>)>,
     /// The Project tab lists the files again on the next sync.
     files_stale: bool,
     /// A scene or image row being dragged towards the preview.
@@ -824,6 +827,8 @@ pub struct EditorApp {
     layout_saved: Option<serde_json::Value>,
     /// The layout the panels were last placed for.
     placed: Option<EditorLayout>,
+    /// The bottom tab scrolled into its strip, and the strip's width then.
+    chip_shown: Option<(BottomTab, f32)>,
     /// The console's lines and history (kept across Play), D2.
     pub console: crate::console::Console,
     /// Frames the console's line waits for the focus it asked for.
@@ -949,6 +954,7 @@ impl EditorApp {
             plugin_job: None,
             autosave: Default::default(),
             locks: Default::default(),
+            lock_nodes: None,
             files_stale: true,
             dragging: None,
             mode: gizmo::Mode::Move,
@@ -983,6 +989,7 @@ impl EditorApp {
             output_errors_seen: 0,
             layout_saved: None,
             placed: None,
+            chip_shown: None,
             console: crate::console::Console::default(),
             console_focus_pending: 0,
             profiling_by_tab: false,
@@ -2705,6 +2712,7 @@ impl EditorApp {
                 let Some(d) = self.sprites.as_mut() else {
                     return;
                 };
+                let was = d.frames.texture.clone();
                 let (from, to) = if command == C::UndoSprites {
                     (&mut d.undo, &mut d.redo)
                 } else {
@@ -2716,7 +2724,10 @@ impl EditorApp {
                     d.note.clear();
                 }
                 let texture = d.frames.texture.clone();
-                if d.texture.is_some() != !texture.is_empty() || d.texture_handle.is_none() {
+                if texture != was
+                    || d.texture.is_some() != !texture.is_empty()
+                    || d.texture_handle.is_none()
+                {
                     self.load_sprite_texture(ctx.render());
                 }
             }
@@ -4451,6 +4462,7 @@ impl EditorApp {
     pub(crate) fn install_doc(&mut self, doc: Document, ctx: &mut NodeContext) {
         let from = self.doc.path().map(Path::to_path_buf);
         self.doc = doc;
+        self.lock_nodes = None;
         self.ready_doc(ctx.render());
         self.swap_scene_view(from);
         self.selected = None;
@@ -4463,6 +4475,7 @@ impl EditorApp {
         self.outline_stale = true;
         self.inspector_stale = true;
         self.show_dock(ctx, DockTab::Scene);
+        self.review_scene_opened();
     }
 
     /// Arm placing: the next click in the preview places `rel`.
@@ -4602,6 +4615,8 @@ impl EditorApp {
         };
         let r = self.doc.rename_node(id, name.trim());
         self.report(&format!("Renamed to {}", name.trim()), r);
+        // Its name field shows the name it has, if this one was refused.
+        self.inspector_stale = true;
     }
 
     fn shift_selected(&mut self, shift: Shift) {
@@ -5201,6 +5216,23 @@ impl EditorApp {
     fn sync(&mut self, ctx: &mut NodeContext) {
         let Some(p) = self.panels else { return };
         self.show_cursor(ctx);
+        // A name typed for a node is its own, whatever took the
+        // selection away.
+        if let Some((node, name)) = panel_of::<Inspector>(ctx.tree(), p.inspector)
+            .filter(|i| i.node != self.selected)
+            .cloned()
+            .and_then(|i| i.typed_name(ctx.tree()))
+            && self.doc.is_live(node)
+        {
+            let r = self.doc.rename_node(node, name.trim());
+            self.report(&format!("Renamed to {}", name.trim()), r);
+            self.outline_stale = true;
+        }
+        if self.outline_stale {
+            self.follow_locks();
+        }
+        let rebuild = std::mem::take(&mut self.outline_stale);
+        let locked = self.locked_nodes();
         // The scene's UI, laid out on the game's canvas (U4).
         let canvas = match self.viewport {
             Some(v) => Rect::new(0.0, 0.0, v.x, v.y),
@@ -5288,9 +5320,7 @@ impl EditorApp {
         if let Some(t) = node_mut::<ToolStrip>(tree, p.tools).cloned() {
             t.sync(tree, scene_front && !brushing, area, mode);
         }
-        let rebuild = std::mem::take(&mut self.outline_stale);
         let files = std::mem::take(&mut self.files_stale);
-        let locked = self.locked_nodes();
         with_panel::<Outline>(ctx, p.outline, |o, ctx| {
             o.locked = locked;
             if files {
@@ -5458,6 +5488,10 @@ impl EditorApp {
             panel.sync(ctx, show.as_ref());
             panel.place(ctx.tree(), &layout);
         });
+        let graph = panel_of::<TimelinePanel>(ctx.tree(), p.timeline).map(|t| t.graph);
+        if let Some(g) = graph.and_then(|g| panel_of::<machine_view::Graph>(ctx.tree(), g)) {
+            self.timeline.places = g.places();
+        }
         if let Some(d) = self.settings.clone() {
             with_panel::<SettingsPanel>(ctx, p.settings, |sp, ctx| sp.sync(ctx, &d));
         }
@@ -6656,7 +6690,29 @@ impl Node for EditorApp {
         // something is not saved.
         let close = input.close_requested || (ctrl && pressed(Key::Q) && !modal);
         let tree = ctx.tree();
-        let focused = node_mut::<UiRoot>(tree, panels.ui_root).and_then(|r| r.focused());
+        let mut focused = node_mut::<UiRoot>(tree, panels.ui_root).and_then(|r| r.focused());
+        // A press on a list, the lanes or the faders takes the keys from
+        // the field that had them; they take no focus of their own.
+        if input.is_mouse_pressed(ember_input::MouseButton::Left) {
+            let pos = input.mouse_pos;
+            self.sound.focused = self.sound_shown() && self.layout.bottom_dock().contains(pos);
+            let off = focused.is_some_and(|f| {
+                let rect = tree
+                    .get_as::<TextInput>(f)
+                    .map(|t| t.rect())
+                    .or_else(|| tree.get_as::<TextEdit>(f).map(|t| t.rect()));
+                rect.is_some_and(|r| !r.contains(pos))
+            });
+            let listed = self.layout.outline().contains(pos);
+            if off
+                && !modal
+                && (listed || self.sound.focused || self.in_timeline(pos))
+                && let Some(root) = node_mut::<UiRoot>(tree, panels.ui_root)
+            {
+                root.request_focus(None);
+                focused = None;
+            }
+        }
         let in_code =
             focused.is_some_and(|f| tree.get(f).is_some_and(|n| n.as_any().is::<TextEdit>()));
         // The timeline has the keys from a click in it to one elsewhere.
@@ -6741,6 +6797,14 @@ impl Node for EditorApp {
             }
             // Only undo and redo are the timeline's: saving is the scene's.
             (save, false, false)
+        } else if self.sound.focused && self.sound_shown() && !modal && !in_field {
+            for (asked, command) in [(undo, SoundCommand::Undo), (redo, SoundCommand::Redo)] {
+                if asked {
+                    let command = EditorCommand::Sound(command);
+                    self.pending.push(Request::Command(command));
+                }
+            }
+            (save, false, false)
         } else if scripting {
             let code = panel_of::<ScriptPanel>(tree, panels.script).map(|v| (v.editor, v.find));
             if let Some((editor, find)) = code {
@@ -6787,6 +6851,11 @@ impl Node for EditorApp {
             self.pending
                 .push(Request::Command(EditorCommand::Leave(StartMode::NewGame)));
         }
+        // An open row menu acts on the selection, which the keys would
+        // change under it.
+        let typing = typing
+            || panel_of::<Outline>(tree, panels.outline)
+                .is_some_and(|o| o.menu.is_open() || o.project.menu.is_open());
         let plain = !typing && !ctrl;
         if self.brush_map().is_some() && plain {
             for (key, tool) in [

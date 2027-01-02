@@ -216,6 +216,14 @@ impl Graph {
         }
     }
 
+    /// Where each state is shown.
+    pub(super) fn places(&self) -> std::collections::BTreeMap<String, (f32, f32)> {
+        let states = self.show.states.iter().enumerate();
+        states
+            .map(|(i, s)| (s.name.clone(), self.place(i).into()))
+            .collect()
+    }
+
     /// The `i`th place of the rows.
     fn slot(&self, i: usize) -> Vec2 {
         let columns = (((self.rect().w - FIRST_X) / STEP_X).floor() as usize).max(1);
@@ -389,8 +397,18 @@ impl Graph {
         let label = &self.show.arrows[i].label;
         let gap = if label.is_empty() { 0.0 } else { space::XS };
         let w = wide(&(i + 1).to_string()) + gap + wide(label) + 2.0 * space::SM;
+        // One of a pair that climbs is beside its curve, on the side it
+        // bends to: between two states there is no room for both.
+        let arrow = &self.show.arrows[i];
+        let back = |a: &Arrow| a.from == arrow.to && a.to == arrow.from;
+        let paired = steep && self.show.arrows.iter().any(back);
+        let left = match paired {
+            true if way.y > 0.0 => middle.x - w,
+            true => middle.x,
+            false => middle.x - w / 2.0,
+        };
         Some(Rect::new(
-            (middle.x - w / 2.0).round(),
+            left.round(),
             (middle.y - CHIP_H / 2.0).round(),
             w,
             CHIP_H,
@@ -561,9 +579,18 @@ impl Control for Graph {
         }
         if self.show.states.is_empty() {
             let size = ui.theme().font_size;
-            let w = ui.render().measure_line(None, &self.show.empty, size).width;
-            let at = Vec2::new(r.x + (r.w - w) / 2.0, r.y + r.h / 2.0);
-            text_sized(ui, FontRole::Body, &self.show.empty, at, size, p.text_muted);
+            let wide = |t: &str| ui.render().measure_line(None, t, size).width;
+            let room = (r.w - 2.0 * space::LG).max(1.0);
+            let lines: Vec<(f32, String)> = super::add_node::wrap_to(&self.show.empty, room, wide)
+                .into_iter()
+                .map(|l| (ui.render().measure_line(None, &l, size).width, l))
+                .collect();
+            let line_h = size * 1.5;
+            let top = r.y + (r.h - line_h * lines.len().saturating_sub(1) as f32) / 2.0;
+            for (i, (w, line)) in lines.iter().enumerate() {
+                let at = Vec2::new(r.x + (r.w - w) / 2.0, top + line_h * i as f32);
+                text_sized(ui, FontRole::Body, line, at, size, p.text_muted);
+            }
         }
         let drag = self.held().drag.clone();
         let edge = |i: usize| {
@@ -741,10 +768,10 @@ pub(super) fn states_rects(layout: &EditorLayout, small: bool) -> (Rect, Rect) {
 /// `speed > 10` in its parts: the parameter, its place in [`COMPARES`],
 /// and the value.
 fn condition_parts(one: &str) -> (String, usize, String) {
-    for how in [2, 1, 3, 4] {
-        if let Some((name, value)) = one.split_once(COMPARES[how].1) {
-            return (name.trim().into(), how, value.trim().into());
-        }
+    if let Some((name, op, value)) = super::machine::split_compare(one)
+        && let Some(how) = COMPARES.iter().position(|c| c.1 == op)
+    {
+        return (name.into(), how, value.into());
     }
     (one.trim().into(), 0, String::new())
 }
@@ -758,8 +785,8 @@ fn condition_text(name: &str, how: usize, value: &str) -> String {
 }
 
 fn conditions_of(when: &str) -> Vec<String> {
-    let parts = when.split(',').map(str::trim);
-    parts.filter(|p| !p.is_empty()).map(Into::into).collect()
+    let parts = super::machine::split_conditions(when);
+    parts.into_iter().map(Into::into).collect()
 }
 
 /// One condition's controls.
@@ -881,7 +908,7 @@ impl StatesPanel {
                 .with_min_size(Vec2::new(0.0, BAR_H - 1.0)),
         );
         let mode = add(tree, bar, Segmented::new(["Keys", "States"], 1));
-        let wide = Vec2::new(112.0, CONTROL_H);
+        let wide = Vec2::new(76.0, CONTROL_H);
         let machine = add(
             tree,
             bar,

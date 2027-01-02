@@ -222,3 +222,56 @@ fn over_a_wire_the_game_waits_and_answers() {
         "{said:?}"
     );
 }
+
+#[test]
+fn a_nil_local_is_not_the_global_of_its_name() {
+    const NIL: &str = "function process(self, dt)\n  local time = nil\n  self.t = time\nend\n";
+    assert_eq!(look_at(NIL, 3, "time"), ["nil"]);
+}
+
+/// An expression that never ends is stopped, and the script goes on.
+#[test]
+fn an_endless_expression_does_not_end_the_script() {
+    const LOOP: &str =
+        "function process(self, dt)\n  self.a = 1\n  for i = 1, 1000 do end\n  self.b = 2\nend\n";
+    let seen = look_at(LOOP, 2, "(function() while true do end end)()");
+    assert_eq!(seen, ["-"]);
+}
+
+/// What `look` reads at `line` of a script, which must end well.
+fn look_at(source: &'static str, line: u32, look: &'static str) -> Vec<String> {
+    let seen = Rc::new(RefCell::new(Vec::new()));
+    let log = seen.clone();
+    let debugger = Debugger::new(move |stop| {
+        let value = stop.eval(0, look).map_or("-".into(), |a| a.value.value);
+        log.borrow_mut().push(value);
+        Resume::Continue
+    });
+    let at = Breakpoint {
+        line,
+        condition: None,
+    };
+    debugger.set_breakpoints("scripts/a.luau", vec![at]);
+    let host = LuaHost::from_sources([("scripts/a.luau", source)])
+        .unwrap()
+        .with_time_limit(std::time::Duration::from_secs(1))
+        .with_debugger(&debugger);
+    let mut tree = NodeTree::with_root(Node2D::default());
+    tree.set_script(tree.root().unwrap(), ScriptRef::new("scripts/a.luau"));
+    let (mut render, mut audio, mut physics) =
+        (MockRenderer::new(), MockAudio::new(), LinearPhysics::new());
+    let input = Input::default();
+    let mut servers = Servers {
+        rendering: &mut render,
+        audio: &mut audio,
+        physics: &mut physics,
+        input: &input,
+        assets: None,
+        scripts: Some(&host),
+    };
+    tree.flush(&mut servers);
+    tree.process(&mut servers, 0.1);
+    let errors = tree.take_script_errors();
+    assert!(errors.is_empty(), "{errors:?}");
+    seen.take()
+}

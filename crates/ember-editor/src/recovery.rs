@@ -126,7 +126,7 @@ fn read_manifest(dir: &Path) -> Option<Manifest> {
 
 /// Is the process `pid` running? (`lock` is the lock file, for systems
 /// where only its heartbeat can tell.)
-fn process_alive(pid: u32, lock: &Path) -> bool {
+pub(crate) fn process_alive(pid: u32, lock: &Path) -> bool {
     #[cfg(unix)]
     {
         let _ = lock;

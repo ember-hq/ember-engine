@@ -71,6 +71,20 @@ the starter kit.
 - An animation that a state machine plays can no longer be removed, which
   left the machine broken.
 
+- **Editor, AI changes**: Reject no longer undoes what you changed yourself
+  since, puts back a scene opened half-way through a task, and can be
+  restored after a second Reject.
+- **Editor, scene tree and inspector**: folds stay when a scene reloads, the
+  selected node scrolls into view, and a name being typed goes to the node it
+  was typed for.
+- **Editor, animation and sound**: a file that cannot be read is never saved
+  over, a condition's text keeps its quotes, faders keep their places, Cmd+Z
+  in the mixer undoes the mix, and ducking skips a group's own children.
+- **Editor, small windows**: the tile editor, the States view and the bottom
+  dock's tabs fit at 1100 x 700.
+- **Scripts**: `require` reads a file whose `return` comes first, and a watch
+  in the debugger has two seconds to answer.
+
 ## [0.6.3] — 2027-01-01
 
 Living worlds and animation: matter made of live pixels, loose grains, a
